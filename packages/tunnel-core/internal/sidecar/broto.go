@@ -110,6 +110,9 @@ func (r *runtimeState) brotoCommand(ctx context.Context, cmd string, raw json.Ra
 			shell := r.brotos.Shell(d.ID)
 			if shell == "" {
 				shell = "/bin/sh"
+				if strings.EqualFold(d.Platform, "android") {
+					shell = "/system/bin/sh"
+				}
 				if strings.EqualFold(d.Platform, "windows") {
 					shell = "powershell.exe"
 				}

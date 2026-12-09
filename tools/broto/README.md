@@ -80,6 +80,11 @@ agendamento usam o verificador Go embutido.
 encena Tor e licenças. Os alvos são macos-arm64, macos-x64, linux-x64 e
 windows-x64. Linux ARM64 está fora porque falta bundle Tor oficial.
 
+O Android tem script próprio, `tools/broto/build-android.sh DIRETORIO_NO_SSD`,
+com `ANDROID_HOME`, NDK, JDK 17 e as dependências npm de `@cialai/broto`
+instaladas. Ele compila o serviço com CGO pelo NDK, monta a janela e gera o
+APK; detalhes em `apps/broto-android/README.md`.
+
 O workflow aceita tags `broto-v*` de mantenedores autorizados, exige o ambiente
 protegido e a chave Broto independente, assina o payload service antes de
 embuti-lo no monitor e compila o pin com `CIALAI_BROTO_SERVICE_PUBLIC_KEY`.

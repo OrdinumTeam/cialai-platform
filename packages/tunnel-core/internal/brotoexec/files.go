@@ -97,6 +97,16 @@ func (e *Executor) fileRoot(path string) (*os.Root, string, error) {
 	// Hold the actual parent directory while transferring. This keeps staging,
 	// locking and publication together even if a parent link is later changed.
 	root, err := os.OpenRoot(parent)
+	if err != nil && name != "." && (errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrNotExist)) {
+		// Android lets an app enter "/" and /storage/emulated without reading
+		// them, so /system and /sdcard have parents it cannot open. A folder
+		// is still listed and inspected from itself.
+		if info, statErr := os.Stat(resolved); statErr == nil && info.IsDir() {
+			if self, selfErr := os.OpenRoot(resolved); selfErr == nil {
+				return self, ".", nil
+			}
+		}
+	}
 	return root, name, err
 }
 func fileInfo(info os.FileInfo) map[string]any {
@@ -196,6 +206,9 @@ func (e *Executor) files(verb string, raw json.RawMessage) (result any, err erro
 		}
 		if verb == "files.stat" {
 			out := fileInfo(info)
+			if name == "." {
+				out["name"] = filepath.Base(root.Name())
+			}
 			if info.Mode().IsRegular() {
 				h := sha256.New()
 				if _, err = io.Copy(h, io.LimitReader(f, limit+1)); err != nil {

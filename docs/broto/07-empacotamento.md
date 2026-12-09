@@ -47,6 +47,17 @@ aninhados são assinados antes do manifesto do serviço. Os arquivos tar
 suprimem atributos estendidos e AppleDouble para não introduzir arquivos extras
 depois da assinatura.
 
+## Android
+
+O app fica em `apps/broto-android` e segue a [decisão 081](../produto/12-decisoes.md#081-broto-no-android-com-a-janela-do-desktop-e-alvo-28).
+`tools/broto/build-android.sh SAIDA` compila o `cialai-broto` com CGO pelo NDK
+para arm64, armv7 e x86_64, monta a janela de `apps/broto` com a ponte de
+`apps/broto-android/web` e gera o APK. O serviço roda como processo filho de um
+serviço em primeiro plano do app, na conta do app, com o alvo 28 para a IA
+executar programas da própria pasta. Sem `--release` sai um APK de depuração;
+o release exige uma chave de assinatura própria do Broto, que ainda não existe.
+O APK não tem atualização automática nesta primeira versão. O Tor do `tor-android` vai junto, só como reserva para quando o computador está em outra rede. O serviço grava em `~/bin` o comando `broto-camera`, que pede ao app uma foto da câmera frontal ou traseira e imprime o caminho do JPEG em `DCIM/Broto`; a permissão da câmera é pedida na abertura do app. O release sai com `--release` e a chave do Broto Android, que fica fora do Git, e vai para `downloads/broto/CialaiBroto_android.apk` no site; a soma SHA256 da página do Broto precisa acompanhar cada troca do arquivo. Um aparelho com o APK de depuração precisa desinstalá-lo antes, porque as assinaturas diferem.
+
 ## Instalação integrada
 
 O instalador nativo instala o monitor. Se o serviço não estiver disponível, a

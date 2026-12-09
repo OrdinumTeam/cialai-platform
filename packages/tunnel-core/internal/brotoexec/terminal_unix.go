@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"runtime"
 	"sync"
 	"syscall"
 
@@ -32,7 +33,7 @@ type unixTerminal struct {
 
 func startTerminal(shell, dir string, cols, rows int) (terminal, error) {
 	if shell == "" {
-		shell = "/bin/sh"
+		shell = DefaultUnixShell(runtime.GOOS)
 	}
 	cmd := exec.Command(shell)
 	cmd.Dir = dir

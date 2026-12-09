@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="Theme.Broto" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+    <item name="android:windowBackground">@color/broto_background</item>
+    <item name="android:colorAccent">@color/broto_accent</item>
+  </style>
+  <color name="broto_background">#F8FAFF</color>
+  <color name="broto_accent">#E23B84</color>
+</resources>

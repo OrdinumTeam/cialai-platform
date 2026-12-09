@@ -441,6 +441,15 @@ func (e *Executor) ExecShell() string {
 	if s := os.Getenv("SHELL"); s != "" {
 		return s
 	}
+	return DefaultUnixShell(runtime.GOOS)
+}
+
+// DefaultUnixShell is the shell every system of the family has. Android keeps
+// it in /system/bin and has no /bin at all.
+func DefaultUnixShell(goos string) string {
+	if strings.EqualFold(goos, "android") {
+		return "/system/bin/sh"
+	}
 	return "/bin/sh"
 }
 

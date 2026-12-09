@@ -17,6 +17,7 @@ import (
 	"github.com/Cialai/cialai/packages/tunnel-core/internal/brotoclient"
 	"github.com/Cialai/cialai/packages/tunnel-core/internal/brotoinstall"
 	"github.com/Cialai/cialai/packages/tunnel-core/internal/brotoupdate"
+	"github.com/Cialai/cialai/packages/tunnel-core/internal/tor"
 	"github.com/Cialai/cialai/packages/tunnel-core/internal/transport/candidates"
 )
 
@@ -29,7 +30,12 @@ func main() {
 func run() error {
 	flags := flag.NewFlagSet("cialai-broto", flag.ContinueOnError)
 	dir := flags.String("state-dir", "", "Diretório privado do Broto")
-	tor := flags.String("tor", "", "Executável Tor do pacote")
+	torExe := flags.String("tor", "", "Executável Tor do pacote")
+	// Um app que já roda o tor, como o Broto do Android, entrega os ouvintes
+	// em vez do executável.
+	torSOCKS := flags.String("tor-socks", "", "Ouvinte SOCKS de um tor já aberto, 127.0.0.1:PORTA")
+	torControl := flags.String("tor-control", "", "Controle desse tor, 127.0.0.1:PORTA ou unix:/caminho")
+	name := flags.String("name", os.Getenv("CIALAI_BROTO_NAME"), "Nome do Broto no hospedeiro, vazio usa o nome da máquina")
 	stun := flags.String("stun", strings.Join(candidates.DefaultSTUNServers, ","), "Servidores STUN separados por vírgula, vazio desliga")
 	updateURL := os.Getenv("CIALAI_BROTO_UPDATE_URL")
 	if updateURL == "" {
@@ -125,7 +131,7 @@ func run() error {
 		fmt.Println(string(raw))
 		return nil
 	}
-	if *tor == "" {
+	if *torExe == "" {
 		if exe, err := os.Executable(); err == nil {
 			for _, relative := range []string{filepath.Join("tor", "tor", "tor"), filepath.Join("tor", "tor")} {
 				candidate := filepath.Join(filepath.Dir(exe), relative)
@@ -133,7 +139,7 @@ func run() error {
 					candidate += ".exe"
 				}
 				if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-					*tor = candidate
+					*torExe = candidate
 					break
 				}
 			}
@@ -144,7 +150,12 @@ func run() error {
 		if *stun != "" {
 			servers = strings.Split(*stun, ",")
 		}
-		client, err := brotoclient.New(ctx, brotoclient.Config{Dir: *dir, TorExecutable: *tor, STUNServers: servers})
+		config := brotoclient.Config{Dir: *dir, TorExecutable: *torExe, Name: *name, STUNServers: servers}
+		if *torSOCKS != "" {
+			config.TorExecutable = ""
+			config.TorEndpoints = &tor.Endpoints{SOCKS: *torSOCKS, Control: *torControl}
+		}
+		client, err := brotoclient.New(ctx, config)
 		if err != nil {
 			return err
 		}

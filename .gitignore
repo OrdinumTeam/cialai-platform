@@ -21,6 +21,9 @@ apps/mobile/modules/cialai-tunnel/ios/Tunnelcore.xcframework/
 apps/mobile/modules/cialai-tunnel/ios/Tunnelcore.xcframework.zip
 apps/mobile/modules/cialai-tunnel/android/libs/tunnelcore.aar
 apps/mobile/modules/cialai-tunnel/android/build/
+apps/broto-android/.gradle/
+apps/broto-android/app/build/
+apps/broto-android/local.properties
 apps/desktop/src-tauri/binaries/
 apps/desktop/src-tauri/gen/
 apps/desktop/src-tauri/resources/mobile/

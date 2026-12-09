@@ -280,6 +280,9 @@ func (c CLI) execute(ctx context.Context, args []string, j bool) (int, error) {
 			shell := d.Shell
 			if shell == "" {
 				shell = "/bin/sh"
+				if strings.EqualFold(d.Platform, "android") {
+					shell = "/system/bin/sh"
+				}
 			}
 			a["command"] = shell
 			a["args"] = []string{"-lc", p[2]}

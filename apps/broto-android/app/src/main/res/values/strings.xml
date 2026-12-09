@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name" translatable="false">Cialai Broto</string>
+  <string name="notification_channel">Broto connection</string>
+  <string name="notification_starting">Starting Broto</string>
+  <string name="notification_connected">Connected to %1$s</string>
+  <string name="notification_paused">Paused on this device</string>
+  <string name="notification_waiting">Waiting for approval on the host</string>
+  <string name="notification_idle">Open to link to a Cialai</string>
+</resources>

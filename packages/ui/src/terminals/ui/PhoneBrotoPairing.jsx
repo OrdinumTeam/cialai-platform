@@ -22,7 +22,7 @@ const ERROR_KEYS = Object.freeze({
 });
 const ENDED = new Set(['done', 'denied', 'expired', 'error']);
 // Nome do sistema como o Broto informa; o Go chama o macOS de darwin.
-const PLATFORM_NAMES = Object.freeze({ windows: 'Windows', linux: 'Linux', darwin: 'macOS', macos: 'macOS' });
+const PLATFORM_NAMES = Object.freeze({ windows: 'Windows', linux: 'Linux', darwin: 'macOS', macos: 'macOS', android: 'Android' });
 
 export function brotoPlatformName(platform) {
   const value = String(platform || '');

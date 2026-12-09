@@ -45,7 +45,7 @@ O Broto resolve isso sem servidor e sem porta aberta. A outra máquina instala u
 
 | Item | Motivo |
 | --- | --- |
-| Android, Android TV e tablets | O controle é parcial, limitado ao que um app consegue; entra numa fase seguinte |
+| Android TV | O app Android saiu pela [decisão 081](../produto/12-decisoes.md#081-broto-no-android-com-a-janela-do-desktop-e-alvo-28), com rede local, caminho direto e reserva pelo Tor; a TV fica para depois |
 | iPhone, iPad e Apple TV | A Apple não deixa um app rodar terminal; sem caminho viável |
 | TVs Samsung e LG | Sistemas muito fechados; sem caminho viável hoje |
 | Linux ARM64 | O Tor Expert Bundle não tem versão oficial para esse alvo, como registra `tools/fetch-tor.mjs` |

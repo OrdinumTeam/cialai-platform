@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+// O build completo, com o serviço Go e a janela, fica em
+// tools/broto/build-android.sh. Este arquivo só monta o APK com o que o script
+// gerou: os binários em brotoJniLibs e a interface em brotoWebAssets.
+plugins {
+  id 'com.android.application'
+}
+
+def outside = System.getenv('CIALAI_BROTO_ANDROID_BUILD_DIR')
+if (outside) {
+  layout.buildDirectory = file("${outside}/app")
+}
+def jniDir = project.findProperty('brotoJniLibs') ?: layout.buildDirectory.dir('broto/jniLibs').get().asFile.path
+def webDir = project.findProperty('brotoWebAssets') ?: layout.buildDirectory.dir('broto/assets').get().asFile.path
+def keystore = project.findProperty('brotoKeystore')
+
+android {
+  namespace 'br.com.ordinum.cialai.broto'
+  // O tor-android exige compilar contra a API 37, que o SDK publica como android-37.0.
+  compileSdkVersion 'android-37.0'
+
+  defaultConfig {
+    applicationId 'br.com.ordinum.cialai.broto'
+    minSdk 26
+    // Alvo 28 de propósito, como o Termux: a partir do 29 o Android proíbe
+    // executar programas da pasta do app, e a partir do 30 esconde as
+    // interfaces de rede. Os dois cortariam o que a IA faz no Broto.
+    targetSdk 28
+    versionCode Integer.parseInt((project.findProperty('brotoVersionCode') ?: '1').toString())
+    versionName((project.findProperty('brotoVersion') ?: '0.0.0-local').toString())
+    ndk {
+      abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+    }
+  }
+
+  signingConfigs {
+    if (keystore) {
+      release {
+        storeFile file(keystore)
+        storePassword System.getenv('CIALAI_BROTO_KEYSTORE_PASSWORD')
+        keyAlias System.getenv('CIALAI_BROTO_KEY_ALIAS')
+        keyPassword System.getenv('CIALAI_BROTO_KEY_PASSWORD') ?: System.getenv('CIALAI_BROTO_KEYSTORE_PASSWORD')
+      }
+    }
+  }
+
+  buildTypes {
+    release {
+      minifyEnabled false
+      if (keystore) {
+        signingConfig signingConfigs.release
+      }
+    }
+  }
+
+  sourceSets {
+    main {
+      jniLibs.srcDirs = [jniDir]
+      assets.srcDirs = [webDir]
+    }
+  }
+
+  // O serviço Go vai como libcialai_broto.so e precisa existir em disco para
+  // o app executá-lo, então as bibliotecas saem extraídas do APK.
+  packaging {
+    jniLibs {
+      useLegacyPackaging = true
+    }
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+
+  lint {
+    checkReleaseBuilds false
+    disable 'ExpiredTargetSdkVersion', 'OldTargetApi'
+  }
+}
+
+dependencies {
+  // Tor em processo, a mesma versão do app do celular; só serve de reserva.
+  implementation 'info.guardianproject:tor-android:0.4.9.11'
+  implementation 'info.guardianproject:jtorctl:0.4.5.7'
+}

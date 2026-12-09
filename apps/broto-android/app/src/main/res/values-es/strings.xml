@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="notification_channel">Conexión del Broto</string>
+  <string name="notification_starting">Iniciando el Broto</string>
+  <string name="notification_connected">Conectado a %1$s</string>
+  <string name="notification_paused">Pausado en este dispositivo</string>
+  <string name="notification_waiting">Esperando aprobación en el anfitrión</string>
+  <string name="notification_idle">Abre para vincular a un Cialai</string>
+</resources>
