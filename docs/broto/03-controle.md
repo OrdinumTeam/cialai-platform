@@ -59,7 +59,7 @@ O Broto precisa da própria camada de PTY, em Go, porque a do hospedeiro é Rust
 
 ## Como as sessões do Broto aparecem
 
-O estúdio e o celular mostram as sessões porque o laço `syncSharedSessions()` consulta `pty_list` a cada 3 s e adota qualquer PTY que ainda não conhece. Se o hospedeiro listar os terminais do Broto nesse mesmo `pty_list`, eles aparecem no desktop e no celular sem tela nova. Essa é a maior economia do desenho.
+O estúdio e o celular mostram as sessões porque o laço `syncSharedSessions()` consulta `pty_list` a cada 3 s, ou a cada 10 s depois de um minuto sem ninguém usar o app, e adota qualquer PTY que ainda não conhece. Se o hospedeiro listar os terminais do Broto nesse mesmo `pty_list`, eles aparecem no desktop e no celular sem tela nova. Essa é a maior economia do desenho.
 
 O hospedeiro implementa três peças para isso:
 

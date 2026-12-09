@@ -231,6 +231,12 @@ O registro do Claude Code não tem estado de concluído: um `idle` cujo carimbo 
 
 Depois de reconectar, o vínculo do fluxo de saída continua sendo assunto de cada cliente, mas o estado é do computador. Uma sessão estacionada com PTY vivo segundo `pty_list` na conexão atual recebe métricas e mostra o estado certo sem ser reanexada e sem repetir o replay de 256 KiB. Na queda da ponte a evidência de atividade de cada sessão é invalidada, então nada anima até chegar amostra nova.
 
+### Ritmo das leituras
+
+Com alguém usando o app, a interface lê CPU e memória a cada 2 s com a janela visível e a cada 6 s escondida, o uso do plano a cada 5 s e `pty_list` a cada 3 s. Depois de um minuto sem tecla, clique, rolagem ou saída de terminal, entra o modo ocioso: métricas a cada 10 s, uso a cada minuto e `pty_list` a cada 10 s. Qualquer atividade, inclusive a troca de turno de um agente anunciada pela Barra de IA, volta o ritmo normal na hora. Os tempos ficam em `packages/ui/src/terminals/cadence.js`. O card só redesenha quando muda o texto que ele mostra: `shown-metrics.js` compara CPU, memória e estado já formatados, e o relógio do job anda num timer próprio, no passo em que o número na tela muda. A lista de sessões só é gravada e anunciada quando muda.
+
+No Rust, o `sessions/<pid>.json` do Claude Code, lido pelas métricas e pela Barra de IA, passa por `workspace/small_file.rs`: data e tamanho iguais devolvem o texto guardado, e um arquivo modificado menos de um segundo antes da leitura é sempre relido, como o git faz com o índice. A pasta resolvida de um perfil de agente vale 30 s.
+
 ### Colunas laterais
 
 `sessionsCollapsed` e `explorerCollapsed` ficam em `cialai_terminals_layout`, e `panels.js` recolhe sozinho abaixo de 720 px para as sessões e 980 px para os arquivos, sem tocar na preferência. Todo mostrar e esconder passa por `showPanel` em `Workbench.jsx`, que grava a preferência, vence o recolhimento automático e, na primeira vez de cada coluna, mostra o aviso de onde reabrir. Cada coluna mostra um botão por vez. Recolhida, só a faixa da lateral a reabre, com a contagem do Git ou das sessões; a faixa dos arquivos fica desligada na sessão de outro aparelho, como o alternador antigo. Aberta, só o alternador do cabeçalho da área de trabalho a recolhe. Os atalhos Mod Shift J e Mod Shift E e a paleta valem nos dois estados.

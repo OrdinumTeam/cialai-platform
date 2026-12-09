@@ -67,7 +67,7 @@ Um computador com Cialai anterior à 0.6.0 serve a página antiga, que não conh
 
 ## As sessões do Broto na lista
 
-As sessões do estúdio vivem no painel de sessões, à esquerda da área de trabalho, alimentado pelo laço que consulta `pty_list` a cada 3 s. O hospedeiro lista os terminais do Broto nesse mesmo `pty_list`, e eles aparecem na lista sem tela nova.
+As sessões do estúdio vivem no painel de sessões, à esquerda da área de trabalho, alimentado pelo laço que consulta `pty_list` a cada 3 s, ou a cada 10 s depois de um minuto sem ninguém usar o app,. O hospedeiro lista os terminais do Broto nesse mesmo `pty_list`, e eles aparecem na lista sem tela nova.
 
 Abrir terminal, na linha do Broto, abre um PTY no Broto e leva à tela de Terminais com essa sessão já selecionada, como um terminal local. O card leva o nome da máquina do Broto. A pessoa digita direto, sem confirmação; o nível pedir confirmação segura só o que a IA pede, pela decisão 064.
 

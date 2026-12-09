@@ -153,7 +153,9 @@ primeiro do `PATH`. Sem `curl` a fonte fica indisponível com estado
 
 ### Ritmo
 
-Sessões a cada 1 s, uso a cada 10 s decidindo pela loja: relê quando há sessão
+Sessões a cada 1 s, com o registro de cada Claude Code lido da memória enquanto
+data e tamanho do arquivo não mudam, em `workspace/small_file.rs`. Uso a cada
+10 s decidindo pela loja: relê quando há sessão
 trabalhando e passou um minuto, quando passam cinco minutos sem leitura, ou no
 instante em que uma janela vira. A primeira leitura acontece na abertura. A
 última leitura boa fica em `notch/usage.json` na pasta de dados do app e volta
