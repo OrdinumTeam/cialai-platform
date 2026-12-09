@@ -36,7 +36,7 @@ const mocks = {
     export const chooseDirectory = async () => null;`,
   downloads: 'export const openExternal = async () => {};',
   theme: 'export const buildTheme = () => ({}); export const terminalFont = () => "monospace"; export const watchTheme = () => () => {}; export const watchTerminalTheme = () => () => {};',
-  files: 'export const baseName = p => String(p).split("/").at(-1); export const fs = {}; export const isInside=()=>false; export const shellQuote=p=>p;',
+  files: 'export const baseName = p => String(p).split("/").at(-1); export const fs = {}; export const isInside=()=>false; export const shellQuote=p=>p; export const fmtElapsed=ms=>`${Math.floor((ms||0)/1000)} s`; export const fmtCpu=v=>v==null?null:`${Math.round(v*10)/10}%`; export const fmtMemory=b=>`${Math.round((b||0)/1048576)} MB`;',
   layout: 'export const getLayout = () => ({fontSize:13}); export const subscribeLayout = () => () => {};',
   remote: 'export const state = () => fixture.remoteState; export const subscribeState = handler => {fixture.remoteListener=handler; return () => {};};',
   shell: 'export const isPhone = () => fixture.phone; export const onShellLock = () => () => {}; export const isMobileShell = () => false;',

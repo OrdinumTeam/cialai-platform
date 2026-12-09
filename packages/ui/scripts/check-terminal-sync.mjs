@@ -22,7 +22,7 @@ const mocks = {
   } export class FitAddon {fit(){const size=fixture.fitSize||{cols:45,rows:28};this.term.resize(size.cols,size.rows);} proposeDimensions(){return {...(fixture.fitSize||{cols:45,rows:28})};}} export class SearchAddon {} export class WebglAddon {constructor(){this._renderer={_gl:{getExtension:(name)=>name==='WEBGL_lose_context'?{loseContext(){fixture.contextsLost=(fixture.contextsLost||0)+1;}}:{UNMASKED_RENDERER_WEBGL:37446},getParameter:()=>fixture.glRenderer||'Apple M2'}};} onContextLoss(handler){fixture.webglLoss=handler;} dispose(){fixture.webglDisposed=(fixture.webglDisposed||0)+1;}} export class WebLinksAddon {}`,
   downloads: 'export const openExternal = async () => {};',
   theme: 'export const buildTheme = () => ({}); export const terminalFont = () => "mono"; export const watchTheme = () => () => {}; export const watchTerminalTheme = () => () => {};',
-  files: 'export const baseName = p => p.split("/").at(-1); export const fs = {}; export const isInside=()=>false; export const shellQuote=p=>p;',
+  files: 'export const baseName = p => p.split("/").at(-1); export const fs = {}; export const isInside=()=>false; export const shellQuote=p=>p; export const fmtElapsed=ms=>`${Math.floor((ms||0)/1000)} s`; export const fmtCpu=v=>v==null?null:`${Math.round(v*10)/10}%`; export const fmtMemory=b=>`${Math.round((b||0)/1048576)} MB`;',
   layout: 'export const getLayout = () => ({fontSize:13}); export const subscribeLayout = () => () => {};',
   remote: 'export const state = () => fixture.remoteState; export const subscribeState = handler => {fixture.remoteListener=handler; return () => {};};',
   shell: 'export const isPhone = () => !fixture.desktop; export const onShellLock = () => () => {}; export const isMobileShell = () => false;',
@@ -106,17 +106,19 @@ test('default profile aliases refresh on desktop and phone even without usage da
     s.fixture.metrics = [{ id: 1, tag: mac.tag, available: true, agent: 'Codex', agentProfile: null }];
     s.fixture.accounts = [{ id: 'codex', label: 'Minha eQUIPE', alias: 'Minha eQUIPE' }];
     await s.runtime.hydrate();
-    await s.advance(90_000);
+    // Sem tecla nem saida o runtime entra no modo ocioso depois de um minuto e
+    // le uso e contas a cada minuto: cada etapa cobre duas leituras dessas.
+    await s.advance(150_000);
     const session = s.runtime.getSession(mac.tag);
     assert.equal(s.runtime.sessionProfileLabel(session.activity), 'Minha eQUIPE');
     const events = [];
     s.runtime.subscribe((event) => events.push(event));
     s.fixture.accounts = [{ id: 'codex', label: 'Outra Conta', alias: 'Outra Conta' }];
-    await s.advance(90_000);
+    await s.advance(150_000);
     assert.equal(s.runtime.sessionProfileLabel(session.activity), 'Outra Conta');
     assert.ok(events.some((event) => event.type === 'activity' && event.id === mac.tag), 'alias-only changes redraw the card');
     s.fixture.accounts = [{ id: 'codex', label: 'pessoa' }];
-    await s.advance(90_000);
+    await s.advance(150_000);
     assert.equal(s.runtime.sessionProfileLabel(session.activity), null);
   }
 });
@@ -973,5 +975,5 @@ test('o xterm sabe que o PTY do Windows e ConPTY, com o build do sistema', () =>
   assert.deepEqual(windowsPty({ os: 'linux', osBuild: null }), {});
   const runtime = readFileSync(new URL('../src/terminals/runtime.js', import.meta.url), 'utf8');
   assert.match(runtime, /windowsPty: windowsPty\(platform\(\), \{ phone: isPhone\(\) \}\)/, 'todo terminal nasce com a informacao');
-  assert.match(runtime, /session\.deviceId = info\.deviceId \|\| null;\n\s+session\.term\.options\.windowsPty = windowsPty\(platform\(\), \{ phone: isPhone\(\), remote: Boolean\(session\.deviceId\) \}\);/, 'a sessao de Broto perde a informacao');
+  assert.match(runtime, /session\.deviceId = info\.deviceId \|\| null;\n(?:\s+\/\/.*\n)*\s+const pty = windowsPty\(platform\(\), \{ phone: isPhone\(\), remote: Boolean\(session\.deviceId\) \}\);\n\s+if \(JSON\.stringify\(session\.term\.options\.windowsPty \|\| \{\}\) !== JSON\.stringify\(pty\)\) session\.term\.options\.windowsPty = pty;/, 'a sessao de Broto perde a informacao');
 });

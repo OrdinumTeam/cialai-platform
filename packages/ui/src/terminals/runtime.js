@@ -46,7 +46,9 @@ import { isTauri, hasBridge, NATIVE_ONLY_MESSAGE, invoke, listen, createChannel,
 import { openExternal } from '../lib/downloads.js';
 import { buildTheme, terminalFont, watchTerminalTheme } from './theme.js';
 import { windowsPty } from './pty-compat.js';
-import { baseName, fs, isInside, shellQuote } from './files.js';
+import { baseName, fmtElapsed, fs, isInside, shellQuote } from './files.js';
+import { nextElapsedChangeMs, shownMetrics } from './shown-metrics.js';
+import { isIdle, metricsDelay, sessionsPollDue, SESSIONS_POLL_MS, usageDue } from './cadence.js';
 import { createPathLinkProvider } from './path-link-provider.js';
 import { portablePath } from '../lib/paths.js';
 import { getLayout, subscribeLayout } from './layout.js';
@@ -88,19 +90,15 @@ const RECENT_LIMIT = 10;
 const ACK_THRESHOLD = 32 * 1024;
 const ACK_DELAY_MS = 100;
 const FIT_DEBOUNCE_MS = 50;
-// Metricas: a cada 2 s com a secao visivel, a cada 6 s em segundo plano.
-// O uso do plano e lido junto das metricas enquanto ha um agente rodando,
-// para o numero acompanhar a sessao. O Rust guarda a resposta por dois
-// segundos e revarre as pastas do Codex a cada quinze, entao a leitura
-// frequente custa pouco.
-const USAGE_MS = 5000;
+// Metricas e uso do plano seguem o ritmo de cadence.js: 2 s com a secao
+// visivel, 6 s em segundo plano e mais espacado no modo ocioso. O uso do plano
+// e lido junto das metricas enquanto ha um agente rodando, para o numero
+// acompanhar a sessao.
 // As contas custam mais que o uso: no macOS a checagem de credencial consulta
 // o chaveiro por um processo `security` para cada perfil. Elas mudam devagar,
 // entao uma leitura por minuto basta para o card. A tela de contas pede a
 // lista fresca toda vez que abre, e tem botao proprio para reler.
 const ACCOUNTS_MS = 60_000;
-const METRICS_VISIBLE_MS = 2000;
-const METRICS_HIDDEN_MS = 6000;
 // Saida recente conta como "recebendo saida" por este tempo.
 // Um job que durou menos que isto nao vira "concluido" no card.
 const FINISHED_MIN_MS = 4000;
@@ -139,6 +137,15 @@ const state = {
   accountsAt: 0,
   usageAt: 0,
   metricsBusy: false,
+  // Ultimo sinal de atividade: tecla, clique, rolagem, saida de terminal ou
+  // mudanca de turno. Sem sinal por um minuto, as amostras se espacam.
+  lastActivityAt: Date.now(),
+  metricsIdle: false,
+  sessionsPolledAt: 0,
+  // Forma da lista na ultima varredura que redesenhou, e o relogio do tempo
+  // decorrido dos jobs.
+  sessionsShape: null,
+  elapsedTimer: null,
   viewMounted: false,
   viewVisible: false,
   windowFocused: typeof document !== 'undefined' ? document.hasFocus() : true,
@@ -249,8 +256,18 @@ function readStore() {
   return { version: 2, sessions: [], selectedId: null, recent: [] };
 }
 
+// Ultimo conteudo gravado. A varredura de 3 s pede `persist` sempre, como rede
+// de seguranca para qualquer mudanca que nao gravou sozinha, e so o que mudou
+// de fato chega ao armazenamento.
+let storedJson = null;
+
 function writeStore(store) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(store)); } catch (_error) { /* sem storage */ }
+  try {
+    const json = JSON.stringify(store);
+    if (json === storedJson) return;
+    localStorage.setItem(STORAGE_KEY, json);
+    storedJson = json;
+  } catch (_error) { /* sem storage */ }
 }
 
 function serializeSession(session) {
@@ -650,6 +667,7 @@ function createSession({ id, cwd: rawCwd, name, customName = false, subtitle = '
     if (session.inputTransform && !session.pasting) data = session.inputTransform(data);
     if (!data) return;
     if (session.attention) clearAttention(session);
+    noteActivity();
     writeTerminal(session, data);
   }));
   session.disposables.push(term.onBinary((data) => {
@@ -659,6 +677,7 @@ function createSession({ id, cwd: rawCwd, name, customName = false, subtitle = '
     // acima de U+00FF nesse canal, então nenhum outro conteúdo binário passa
     // por ele, senão um ç cairia no truncamento Latin-1.
     if (!MOUSE_REPORT.test(data)) return;
+    noteActivity();
     writeTerminal(session, data, true);
   }));
   session.disposables.push(term.onResize(({ cols, rows }) => {
@@ -744,6 +763,7 @@ function scheduleAck(session) {
 function touchOutput(session) {
   if (session.replaying) return;
   session.lastOutputAt = Date.now();
+  noteActivity();
   if (!session.activity?.foreground) return;
   if (!session.activityTimer) {
     emitActivity(session);
@@ -1441,11 +1461,17 @@ function applyMetrics(list) {
       session.jobStartedAt = now;
       session.jobLabel = foreground.agent || foreground.command || foreground.name;
     }
-    // Um card so redesenha quando algo que ele mostra mudou.
+    // Um card so redesenha quando algo que ele mostra mudou. CPU e memoria
+    // entram como aparecem na tela, ja arredondadas: o numero cru muda em quase
+    // toda amostra e o texto quase nunca. O estado derivado entra inteiro,
+    // porque o piso de CPU e a idade da saida mudam rotulo e animacao sem mudar
+    // o texto do numero. O tempo decorrido do job tem relogio proprio.
+    const status = describe(session);
+    const shown = `${shownMetrics(next)}|${status.code}|${status.tone}|${status.animated}|${status.waitingFor || ''}`;
+    const shownBefore = session.shownMetrics;
+    session.shownMetrics = shown;
     const changed = !before
-      || before.available !== next.available
-      || before.cpu !== next.cpu
-      || before.memory !== next.memory
+      || shown !== shownBefore
       || before.agent !== next.agent
       || before.profile !== next.profile
       || before.usage !== next.usage
@@ -1453,14 +1479,42 @@ function applyMetrics(list) {
       || before.agentSessionId !== next.agentSessionId
       || !sameForeground(before.foreground, next.foreground)
       || turnBefore?.state !== session.agentTurn?.state
-      || turnBefore?.waitingFor !== session.agentTurn?.waitingFor
-      || Boolean(session.jobStartedAt);
+      || turnBefore?.waitingFor !== session.agentTurn?.waitingFor;
     if (changed) emitActivity(session);
     // O explorador acompanha o diretorio do shell quando a sessao pediu.
     if (session.explorer.followCwd && next.shellCwd && next.shellCwd !== session.explorer.root) {
       setExplorerRoot(session.id, next.shellCwd, { keepFollow: true });
     }
   });
+  scheduleElapsedClock();
+}
+
+// Relogio do tempo decorrido dos jobs. O card mostra segundos no primeiro
+// minuto e minutos depois; cada card redesenha so quando o texto dele vira,
+// sem depender do ritmo das amostras.
+function scheduleElapsedClock() {
+  if (state.elapsedTimer) {
+    clearTimeout(state.elapsedTimer);
+    state.elapsedTimer = null;
+  }
+  const now = Date.now();
+  let wait = Infinity;
+  state.sessions.forEach((session) => {
+    if (session.jobStartedAt && session.status === 'running') wait = Math.min(wait, nextElapsedChangeMs(now - session.jobStartedAt));
+  });
+  if (!Number.isFinite(wait)) return;
+  state.elapsedTimer = setTimeout(() => {
+    state.elapsedTimer = null;
+    const at = Date.now();
+    state.sessions.forEach((session) => {
+      if (!session.jobStartedAt || session.status !== 'running') return;
+      const text = fmtElapsed(at - session.jobStartedAt);
+      if (text === session.shownElapsed) return;
+      session.shownElapsed = text;
+      emitActivity(session);
+    });
+    scheduleElapsedClock();
+  }, wait + 20);
 }
 
 /* ── uso do plano dos agentes ─────────────────────────────────────── */
@@ -1658,23 +1712,41 @@ async function sampleMetrics() {
   }
 }
 
+async function metricsTick() {
+  state.metricsTimer = null;
+  const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+  if (![...state.sessions.values()].some(measurable)) return;
+  const idle = isIdle(state.lastActivityAt, Date.now());
+  // No aplicativo a amostra continua, devagar, com a pagina oculta: e ela
+  // que traz a vez do agente e o fim do processo, que viram aviso enquanto
+  // o sistema mantem o app vivo em segundo plano.
+  if (!hidden || isMobileShell()) await sampleMetrics();
+  if (!hidden && usageDue({ usageAt: state.usageAt, now: Date.now(), idle })) {
+    if (await sampleUsage()) state.usageAt = Date.now();
+  }
+  if (state.metricsTimer) return;
+  // A atividade pode ter chegado durante a amostra: o ritmo e decidido agora.
+  const visible = state.viewMounted && state.viewVisible && !hidden;
+  const idleNow = isIdle(state.lastActivityAt, Date.now());
+  state.metricsIdle = visible && idleNow;
+  state.metricsTimer = setTimeout(metricsTick, metricsDelay({ visible, idle: idleNow }));
+}
+
 function ensureMetrics() {
   if (state.metricsTimer) return;
-  const tick = async () => {
-    state.metricsTimer = null;
-    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
-    if (![...state.sessions.values()].some(measurable)) return;
-    // No aplicativo a amostra continua, devagar, com a pagina oculta: e ela
-    // que traz a vez do agente e o fim do processo, que viram aviso enquanto
-    // o sistema mantem o app vivo em segundo plano.
-    if (!hidden || isMobileShell()) await sampleMetrics();
-    if (!hidden && Date.now() - state.usageAt > USAGE_MS) {
-      if (await sampleUsage()) state.usageAt = Date.now();
-    }
-    const interval = state.viewMounted && state.viewVisible && !hidden ? METRICS_VISIBLE_MS : METRICS_HIDDEN_MS;
-    state.metricsTimer = setTimeout(tick, interval);
-  };
-  state.metricsTimer = setTimeout(tick, 250);
+  state.metricsTimer = setTimeout(metricsTick, 250);
+}
+
+// Sinal de atividade: tecla, clique, rolagem, saida de terminal, foco da
+// janela ou mudanca de turno de um agente. Fora do modo ocioso so anota a hora;
+// dentro dele, antecipa a proxima amostra para ja, e o ritmo volta ao normal.
+function noteActivity() {
+  state.lastActivityAt = Date.now();
+  if (!state.metricsIdle) return;
+  state.metricsIdle = false;
+  if (!state.metricsTimer) return;
+  clearTimeout(state.metricsTimer);
+  state.metricsTimer = setTimeout(metricsTick, 250);
 }
 
 function ensureWatchers() {
@@ -1699,9 +1771,13 @@ function ensureWatchers() {
   if (typeof window !== 'undefined' && !state.focusWatcher) {
     state.focusWatcher = true;
     watchPixelRatio();
-    window.addEventListener('focus', () => { state.windowFocused = true; onViewedChange(); });
+    window.addEventListener('focus', () => { state.windowFocused = true; noteActivity(); onViewedChange(); });
     window.addEventListener('blur', () => { state.windowFocused = false; });
+    // Qualquer gesto na janela tira o app do modo ocioso: cards, menus,
+    // explorador e editor contam, nao so o terminal.
+    for (const type of ['keydown', 'pointerdown', 'wheel']) window.addEventListener(type, noteActivity, { capture: true, passive: true });
     document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') noteActivity();
       state.viewVisible = state.viewMounted && document.visibilityState === 'visible';
       if (!state.viewVisible) state.sessions.forEach(session => session.viewport?.release());
       try { browserHooks.visibility?.(state.viewVisible); } catch (_error) { /* sem browser */ }
@@ -1711,6 +1787,10 @@ function ensureWatchers() {
   }
   if (!state.exitListener && hasBridge()) {
     state.exitListener = true;
+    // A Barra de IA publica cada mudanca de turno dos agentes, lida pelo Rust
+    // a cada segundo. Ela acorda o ritmo, entao o fim de um turno sem saida
+    // nova no terminal tambem chega na amostra seguinte.
+    listen('notch://sessions', () => noteActivity()).catch(() => {});
     listen('pty://view', (view) => {
       const session = [...state.sessions.values()].find(entry => entry.ptyId === view?.id);
       if (session) viewportFor(session)?.receive(view);
@@ -1782,6 +1862,22 @@ export function orderedSessions() {
 
 // Both screens adopt live PTYs. Browser storage contains presentation metadata,
 // never ownership or permission to terminate a process.
+// O que a lista de sessoes mostra e o que a varredura pode mudar sem avisar:
+// ordem, escolhida, nome e aparencia, estado, PTY, Broto e atencao.
+function sessionsShape() {
+  return JSON.stringify([state.selectedId, state.order.map((id) => {
+    const session = state.sessions.get(id);
+    if (!session) return id;
+    return [
+      session.id, session.cwd, session.name, session.customName, session.subtitle, session.color, session.icon,
+      session.pinned, session.collapsed, session.status, session.exitCode, session.signal, session.error,
+      session.ptyId, session.pid, session.shellFlavor, session.deviceId, session.brotoName,
+      session.remoteOrder ?? null, session.presentationRevision, measurable(session),
+      session.attention?.kind || null, session.attention?.message || null,
+    ];
+  })]);
+}
+
 async function syncSharedSessions() {
   if (state.sessionsSyncing || state.demo) return;
   state.sessionsSyncing = true;
@@ -1829,7 +1925,10 @@ async function syncSharedSessions() {
         adopted.push(session);
       }
       session.deviceId = info.deviceId || null;
-      session.term.options.windowsPty = windowsPty(platform(), { phone: isPhone(), remote: Boolean(session.deviceId) });
+      // Opcao nova a cada varredura dispararia a troca de opcao no xterm: so
+      // grava quando o valor muda de fato.
+      const pty = windowsPty(platform(), { phone: isPhone(), remote: Boolean(session.deviceId) });
+      if (JSON.stringify(session.term.options.windowsPty || {}) !== JSON.stringify(pty)) session.term.options.windowsPty = pty;
       if (info.brotoName && info.brotoName !== session.brotoName) {
         const oldName = info.tag?.endsWith(':ia') ? translate('desktop.brotos.aiName', { name: session.brotoName || session.deviceId }) : session.brotoName;
         if (!session.name || session.name === oldName) session.name = info.tag?.endsWith(':ia') ? translate('desktop.brotos.aiName', { name: info.brotoName }) : info.brotoName;
@@ -1867,7 +1966,14 @@ async function syncSharedSessions() {
     });
     if (!state.selectedId) state.selectedId = state.order[0] || null;
     persist();
-    emitSessions();
+    // A lista so redesenha quando algo que ela mostra mudou. Na maior parte das
+    // varreduras nada muda, e redesenhar todos os cards a cada 3 s refazia o
+    // layout da coluna inteira.
+    const shape = sessionsShape();
+    if (shape !== state.sessionsShape) {
+      state.sessionsShape = shape;
+      emitSessions();
+    }
     // Primeira sincronizacao desta conexao: mede na hora, para a lista se
     // corrigir sem esperar um ciclo inteiro do laco.
     if (state.metricsEpoch !== connectionEpoch) {
@@ -1925,8 +2031,12 @@ export function hydrate() {
     });
     // Keep discovery alive even while the local session list is empty.
     if (!state.sessionsPoll) state.sessionsPoll = setInterval(() => {
-      if ((isTauri() || remote.state().status === 'connected') && document.visibilityState !== 'hidden') syncSharedSessions().catch(() => {});
-    }, 3000);
+      if (!(isTauri() || remote.state().status === 'connected') || document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (!sessionsPollDue({ polledAt: state.sessionsPolledAt, now, idle: isIdle(state.lastActivityAt, now) })) return;
+      state.sessionsPolledAt = now;
+      syncSharedSessions().catch(() => {});
+    }, SESSIONS_POLL_MS);
     if (isTauri() || remote.state().status === 'connected') {
       await syncSharedSessions().catch((error) => dispatch({ type: 'error', message: messageOf(error) }));
     }

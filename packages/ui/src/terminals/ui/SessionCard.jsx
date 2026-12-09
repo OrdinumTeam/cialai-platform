@@ -13,7 +13,7 @@
 // terminais e as metricas dos outros cards nao o redesenham. As barras de
 // atividade so animam com um processo rodando de verdade.
 
-import React, { memo, useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useReducer, useRef, useState } from 'react';
 import { Bell, CheckCircle2, ChevronDown, ChevronUp, MoreHorizontal, Pin, Power, Sparkles, XCircle } from 'lucide-react';
 import { fmtCost, fmtCpu, fmtElapsed, fmtMemory, fmtPlan, fmtResetAt, shortPath } from '../files.js';
 import { describe, runningLabel, sessionPlan, sessionProfileLabel, sessionUsage, toggleCollapsed } from '../runtime.js';
@@ -154,6 +154,9 @@ function SessionCard({
   // Atividade da propria sessao e os eventos de lista, raros, que trazem
   // nome, subtitulo, cor e fixacao mudados no mesmo objeto.
   useRuntimeEvents(['activity', 'sessions'], session.id);
+  // A dica do plano diz ha quanto tempo o numero foi lido. O card so redesenha
+  // quando algo visivel muda, entao a dica se refaz quando o ponteiro chega.
+  const [, refreshTitle] = useReducer((count) => count + 1, 0);
   const [draft, setDraft] = useState(session.name);
   const inputRef = useRef(null);
   // Toque longo no card abre o mesmo menu do botao de tres pontos. O timer e
@@ -302,7 +305,7 @@ function SessionCard({
         <div className="terminais-card__running-row">
           <span className={`terminais-card__running${running.agent ? ' is-agent' : ''}`} title={running.agent && missing ? missingTitle(activity) : undefined}>{running.text}</span>
           {running.agent && planWindow ? (
-            <span className={`terminais-card__plan terminais-card__plan--${planTone(planWindow.percent)}${plan.stale ? ' is-stale' : ''}`} title={planTitle(plan, activity, model)}>
+            <span className={`terminais-card__plan terminais-card__plan--${planTone(planWindow.percent)}${plan.stale ? ' is-stale' : ''}`} title={planTitle(plan, activity, model)} onPointerEnter={refreshTitle}>
               {fmtPlan(planWindow.percent)}
             </span>
           ) : null}
