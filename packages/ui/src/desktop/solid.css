@@ -199,12 +199,11 @@ html[data-shell="desktop"][data-theme] .mac-window.is-booting .mac-toolbar__bran
 /* ── barra lateral ──────────────────────────────────────────────── */
 
 html[data-shell="desktop"][data-theme] .mac-sidebar{background:var(--mac-sidebar-bg);box-shadow:inset -1px 0 0 var(--mac-sidebar-line)}
-html[data-shell="desktop"][data-theme] .mac-sidebar__brand{padding:4px 20px 20px}
 /* Sem semaforos, a marca comeca alinhada a toolbar, com respiro no topo.
-   Desde a 0.7.2 o Mac tambem desenha os botoes da janela na toolbar; sem
-   ele aqui, a regra de 4 px acima vencia a de platform.css e a antena da
-   marca encostava na borda da janela. */
-html[data-shell="desktop"][data-theme]:is([data-platform="macos"],[data-platform="windows"],[data-platform="linux"]) .mac-sidebar__brand{padding-top:18px}
+   Desde a 0.7.2 todo sistema desenha os botoes da janela na toolbar; o Mac
+   tinha ficado nos 4 px de antes, que venciam o padding de platform.css, e a
+   antena da marca encostava na borda da janela. */
+html[data-shell="desktop"][data-theme] .mac-sidebar__brand{padding:18px 20px 20px}
 /* A assinatura oficial: o lockup inteiro no claro e, no escuro, a mesma
    peca com as letras em branco. 120 px de largura, o minimo da marca. */
 html[data-shell="desktop"][data-theme] .mac-sidebar__lockup{display:block;width:120px;height:auto;flex:0 0 auto;user-select:none;-webkit-user-drag:none}
