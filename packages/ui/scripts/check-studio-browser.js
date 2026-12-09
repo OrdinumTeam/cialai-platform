@@ -46,6 +46,10 @@ async function assertBrandLockup(dark) {
   assert(visible.alt === 'Cialai', 'Cialai lockup must name the brand');
   assert(/cialai-lockup(-dark)?\.png|data:image\/png/.test(visible.src), 'Cialai lockup must use the official asset');
   assert(visible.getBoundingClientRect().width >= 120, 'Cialai lockup below the brand minimum width');
+  // Os botoes da janela moraram na toolbar desde a 0.7.2, em todo sistema: a
+  // marca precisa de respiro no topo da lateral, senao a antena encosta na borda.
+  const gap = visible.getBoundingClientRect().top - visible.closest('.mac-sidebar').getBoundingClientRect().top;
+  assert(gap >= 16, `Cialai lockup ${gap}px from the top edge of the window on ${document.documentElement.dataset.platform}`);
   assert(!document.querySelector(`.mac-sidebar__lockup--${dark ? 'light' : 'dark'}`), 'Only the lockup of the current theme may load: a hidden image is still downloaded');
   assert(!document.querySelector('.mac-sidebar__logo, .mac-sidebar__brand-name'), 'Old hollow mark or typed brand name is back');
 }
