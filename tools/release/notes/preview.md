@@ -1,16 +1,20 @@
 ## Cialai {{version}} preview
 
-Search, the app menu and the window buttons now share the same toolbar on macOS, Windows and Linux. On Linux, the graph no longer keeps refreshing on its own.
+Cialai now stays close to idle when nothing is happening: with nine terminals running a resting Claude Code and the window in front, the page and the GPU drop to under 1 % of CPU. The activity bars of a working agent no longer redraw the whole page on every frame.
 
 **macOS is signed with the Ordinum Developer ID and notarized by Apple.** **The Windows installers are not signed with a code signing certificate yet**, so SmartScreen warns you before the first launch. In app updates are verified with the Cialai updater key on every system.
 
 ### What is new
 
-* **Window buttons in the toolbar.** Close, minimize and the third button sit after search and the app menu, on every system. On a Mac they keep the red, yellow and green colors and the green one toggles full screen; on Windows and Linux the middle button maximizes and restores. On narrow windows search turns into an icon.
-* **Linux window without the system title bar.** The toolbar draws the buttons and the window can be resized from its eight edges and corners. If the interface fails to load, the system frame comes back so the window can still be moved and closed.
-* **Graph refresh on Linux.** Reading the folders to build the graph was reported as a change and started another scan, so the Refreshing notice blinked without end. Reads are now ignored, while creating, writing, renaming and removing files still refresh the graph.
+* **Activity bars on the compositor.** The three bars on a card and in the AI bar animated their height, which recalculated the layout of the whole page on every frame while an agent worked. Each bar is now a fixed rounded clip with the colour sliding inside it, so the work stays on the compositor. Shape, colours and timing are the same.
+* **Slower reads when nobody is using the app.** After a minute with no key, click, scroll or terminal output, CPU and memory are read every 10 seconds instead of every 2, plan usage every minute and the shared session list every 10 seconds. The first key, click or output, or a change of agent turn, restores the normal pace at once, so the end of turn and process exit notices arrive as before.
+* **Cards redraw only when what they show changes.** CPU, memory, state and the job clock are compared as they are displayed, and the session list is saved and announced only when it changes.
+* **Fewer disk reads for Claude Code sessions.** The session record that the metrics and the AI bar read every round comes from memory while the file is unchanged.
+* **Coloured mark on the welcome screen.** The dark theme painted the Cialai mark white during onboarding. It now shows the official coloured mark.
+* **Room above the mark on macOS.** The Cialai mark at the top of the sidebar touched the window edge. It now has the same 18 px of space as on Windows and Linux.
+* **Android Brotos.** The computer opens their terminal in the system shell of the device and the pairing dialog names Android.
 
-The toolbar was checked in Chromium on the production build for the three systems, with the window bridge simulated; the native window behavior was not tested on each system before release. The graph fix was checked on Linux with 125 reads in 45 seconds and no false change.
+These numbers come from an isolated copy of the app on a Mac with nine terminals and an idle Claude Code in each, measured for two minutes per scenario with `top` before and after the change.
 
 Broto has its own version, 0.2.1, and release tag `broto-v0.2.1`. Its Windows and Linux installers are separate from the Cialai host installers below. Visit https://cialai.com.br/broto for downloads. Connecting a Broto by QR needs Cialai 0.6.0 on the computer and on the phone and Broto 0.2.0.
 

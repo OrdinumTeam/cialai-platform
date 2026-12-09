@@ -74,6 +74,22 @@ The format follows Keep a Changelog, and the project intends to use Semantic Ver
 
 Version 1.0.0 has not been published. Signed installers, native mobile archives, physical device testing, store review and the external release gates remain pending.
 
+## 0.7.3 · 2026-12-09
+
+### Changed
+
+* The activity bars on the session cards and in the AI bar no longer animate their height. Each bar is a fixed rounded clip and its colour slides inside it with `translateY`, which runs on the compositor, so an agent at work no longer forces style, layout and paint of the whole page on every frame. Shape, colours and timing are the same
+* After a minute with no key, click, scroll or terminal output, the studio reads CPU and memory every 10 s instead of every 2 s, the plan usage every minute instead of every 5 s and the shared session list every 10 s instead of every 3 s. Any activity, including a change of agent turn reported by the AI bar, brings the normal pace back at once
+* A session card redraws only when the text it shows changes. CPU, memory and state are compared as they are displayed, and the job clock ticks on its own timer
+* The session list is written to storage and announced to the interface only when it really changes
+* The Claude Code session record, read by the metrics and by the AI bar, comes from memory while its modification date and size are unchanged, and a file modified less than a second before it was read is always read again. The resolved folder of an agent profile is kept for 30 s
+* The computer opens the terminal of an Android Broto in `/system/bin/sh`, and the pairing dialog names the system Android
+
+### Fixed
+
+* In the dark theme the welcome screen and the onboarding rail painted the Cialai mark white. They now show the official coloured mark, as the sidebar does
+* On macOS the Cialai mark at the top of the sidebar sat 4 px from the window edge, because a 4 px rule overrode the spacing planned in 0.7.2. It now starts 18 px down, as on Windows and Linux
+
 ## 0.7.2 · 2026-11-16
 
 ### Changed
