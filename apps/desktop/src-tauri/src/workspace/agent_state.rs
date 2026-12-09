@@ -395,8 +395,10 @@ pub fn parse_proc_start(text: &str) -> Option<u64> {
 }
 
 /// Le o registro `<perfil>/sessions/<pid>.json` de uma sessao do Claude Code.
+/// O texto vem de [`super::small_file`], que so volta ao disco quando o
+/// arquivo muda.
 pub fn claude_record(path: &Path) -> Option<SessionRecord> {
-    let raw = std::fs::read_to_string(path).ok()?;
+    let raw = super::small_file::read(path, super::small_file::AGENT_RECORD_LIMIT)?;
     parse_record(&raw)
 }
 

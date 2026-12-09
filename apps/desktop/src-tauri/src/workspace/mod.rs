@@ -66,6 +66,7 @@ pub mod pty;
 pub mod replies;
 pub mod repos;
 pub mod resume;
+pub mod small_file;
 pub mod terminal;
 pub mod watch;
 

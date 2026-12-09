@@ -270,7 +270,12 @@ pub fn scan(
         if path.extension().and_then(|value| value.to_str()) != Some("json") {
             continue;
         }
-        let Ok(raw) = std::fs::read_to_string(&path) else {
+        // A varredura roda a cada segundo: o texto so e relido quando o
+        // arquivo muda.
+        let Some(raw) = crate::workspace::small_file::read(
+            &path,
+            crate::workspace::small_file::AGENT_RECORD_LIMIT,
+        ) else {
             continue;
         };
         let Some(record) = parse_record(&raw) else {

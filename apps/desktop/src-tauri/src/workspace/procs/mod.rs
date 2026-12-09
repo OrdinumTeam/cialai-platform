@@ -285,7 +285,7 @@ pub fn agent_profile(command: &CommandLine, agent: &str, home: &Path) -> Option<
         .map(PathBuf::from);
     let explicit = configured.is_some();
     let dir = configured.unwrap_or_else(|| home.join(default));
-    let resolved = dir.canonicalize().unwrap_or(dir);
+    let resolved = canonical_profile_dir(dir);
     Some(AgentProfile {
         // No Windows o canonicalize devolve \\?\C:\...; o caminho portátil serve ao shell e à interface.
         config_dir: crate::platform::to_portable(&resolved),
@@ -297,6 +297,36 @@ pub fn agent_profile(command: &CommandLine, agent: &str, home: &Path) -> Option<
             .filter(|value| !value.is_empty()),
         explicit,
     })
+}
+
+/// Quanto tempo vale um caminho de perfil ja resolvido. Cada amostra de
+/// metricas pergunta o mesmo diretorio varias vezes por sessao, e o
+/// `canonicalize` percorre o caminho inteiro no disco a cada vez. Um link
+/// trocado ou um perfil criado aparece no maximo depois deste prazo.
+const PROFILE_DIR_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn canonical_profile_dir(dir: PathBuf) -> PathBuf {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Instant;
+    type Resolved = HashMap<PathBuf, (PathBuf, Instant)>;
+    static CACHE: OnceLock<Mutex<Resolved>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let now = Instant::now();
+    if let Some((resolved, _)) = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&dir)
+        .filter(|(_, at)| now.duration_since(*at) < PROFILE_DIR_TTL)
+    {
+        return resolved.clone();
+    }
+    let resolved = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.retain(|_, (_, at)| now.duration_since(*at) < PROFILE_DIR_TTL);
+    cache.insert(dir, (resolved.clone(), now));
+    resolved
 }
 
 const AGENTS: &[(&str, &[&str])] = &[

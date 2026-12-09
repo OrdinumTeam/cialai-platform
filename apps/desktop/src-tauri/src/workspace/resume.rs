@@ -444,12 +444,8 @@ fn first_codex_record(path: &Path) -> Option<CodexRecord> {
     serde_json::from_str(&line).ok()
 }
 
-fn read_small(path: &Path) -> Option<String> {
-    let meta = fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > SESSION_FILE_LIMIT {
-        return None;
-    }
-    fs::read_to_string(path).ok()
+fn read_small(path: &Path) -> Option<std::sync::Arc<str>> {
+    super::small_file::read(path, SESSION_FILE_LIMIT)
 }
 
 /// Conversa que o proprio Codex anunciou ao sair, com perfil, pasta e opcoes
