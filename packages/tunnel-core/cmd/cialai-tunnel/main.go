@@ -17,6 +17,7 @@ import (
 	"github.com/Cialai/cialai/packages/tunnel-core/internal/brotocli"
 	"github.com/Cialai/cialai/packages/tunnel-core/internal/logx"
 	"github.com/Cialai/cialai/packages/tunnel-core/internal/mdns"
+	"github.com/Cialai/cialai/packages/tunnel-core/internal/sessaocli"
 	"github.com/Cialai/cialai/packages/tunnel-core/internal/sidecar"
 	"github.com/Cialai/cialai/packages/tunnel-core/internal/statedir"
 	"github.com/Cialai/cialai/packages/tunnel-core/internal/tor"
@@ -43,6 +44,10 @@ func run(args []string, stdio streams, alive func(int) bool) int {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		return brotocli.Run(ctx, args[1:], stdio.out, stdio.err)
+	case "sessao":
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return sessaocli.Run(ctx, args[1:], stdio.out, stdio.err)
 	case "version":
 		if len(args) != 1 {
 			return 2

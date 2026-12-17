@@ -189,10 +189,29 @@ pub fn validate(
     }?;
     drop(cached);
     validate_help(session, &capabilities.help)?;
-    let executable_text = executable.to_str().ok_or_else(|| {
-        "O caminho do CLI não pode ser representado pelo shell com segurança.".to_string()
-    })?;
-    let command = super::resume_command_for(&effective, shell_cwd, flavor, Some(executable_text))
+    // Um perfil aberto por um lançador, como o `wr-claude`, declara o lançador
+    // na própria pasta (decisão 082). A conferência acima continua no CLI de
+    // verdade; só a linha digitada passa pelo lançador, sem a pasta do perfil,
+    // que ele mesmo define junto com a credencial da conta.
+    let launcher = match declared_launcher(&config) {
+        Some(name) => Some(which::which_in(&name, Some(&search_path), cwd).map_err(|_| {
+            format!("O lançador {name}, declarado no perfil do agente, não foi encontrado no PATH do terminal.")
+        })?),
+        None => None,
+    };
+    let mut launch = effective.clone();
+    if launcher.is_some() {
+        launch.config_dir = None;
+        launch.profile_name = None;
+    }
+    let executable_text = launcher
+        .as_ref()
+        .unwrap_or(&executable)
+        .to_str()
+        .ok_or_else(|| {
+            "O caminho do CLI não pode ser representado pelo shell com segurança.".to_string()
+        })?;
+    let command = super::resume_command_for(&launch, shell_cwd, flavor, Some(executable_text))
         .ok_or_else(|| "Os argumentos salvos da conversa são inválidos.".to_string())?;
     // Use only the CLI's existing update cache. No internet or startup update
     // check; an absent/stale cache means unknown, not 'up to date'.
@@ -236,6 +255,50 @@ pub fn validate(
     })
 }
 
+/// Arquivo da pasta do perfil em que um lançador se declara:
+/// `{"launcher": "wr-claude"}`. Vale só um nome simples de programa, achado
+/// depois no PATH do terminal; caminho, espaço ou outra chave invalidam.
+pub(crate) const LAUNCHER_FILE: &str = ".cialai.json";
+
+pub(crate) fn declared_launcher(config: &Path) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Declared {
+        launcher: String,
+    }
+    let path = config.join(LAUNCHER_FILE);
+    let meta = fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > 4096 {
+        return None;
+    }
+    let declared: Declared = serde_json::from_str(&fs::read_to_string(&path).ok()?).ok()?;
+    let name = declared.launcher;
+    let plain = !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('-')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-'));
+    plain.then_some(name)
+}
+
+/// A ajuda anuncia a opção, inclusive na forma `--opcao[-sufixo]`, com que o
+/// Claude Code descreve `--append-system-prompt[-file]`.
+fn announced(help: &str, flag: &str) -> bool {
+    help.split_whitespace().any(|word| {
+        let word = word.trim_matches([',', '.', ';', '(', ')']);
+        if word.trim_matches(['[', ']']) == flag {
+            return true;
+        }
+        match word.split_once('[') {
+            Some((base, rest)) => rest
+                .strip_suffix(']')
+                .is_some_and(|suffix| base == flag || format!("{base}{suffix}") == flag),
+            None => false,
+        }
+    })
+}
+
 fn validate_help(session: &AgentSession, help: &str) -> Result<(), String> {
     let expected = if session.agent == CODEX {
         "SESSION_ID"
@@ -252,10 +315,7 @@ fn validate_help(session: &AgentSession, help: &str) -> Result<(), String> {
     };
     let flags = super::keep_flags(&session.args, spec);
     for flag in flags.iter().filter(|arg| arg.starts_with("--")) {
-        if !help
-            .split_whitespace()
-            .any(|word| word.trim_matches([',', '[', ']']) == flag)
-        {
+        if !announced(help, flag) {
             return Err(format!(
                 "A versão instalada não suporta a opção salva {flag}. Revise o CLI antes de retomar; as permissões não foram alteradas."
             ));
@@ -887,6 +947,117 @@ mod tests {
             .unwrap();
         assert!(result.status.success());
         assert_eq!(String::from_utf8(result.stdout).unwrap(), "unset|unset");
+    }
+
+    fn launcher_fixture() -> Fixture {
+        let mut fixture = Fixture::new(CLAUDE);
+        fixture.session.args = vec![
+            "--permission-mode".into(),
+            "plan".into(),
+            "--append-system-prompt-file".into(),
+            "/fixture/fluxo.md".into(),
+        ];
+        fixture.executable("printf x >> probes\ncase \"$1\" in --version) echo 'claude 2.1.351';; *) echo '--resume --permission-mode  --bare: only --system-prompt[-file], --append-system-prompt[-file], --add-dir';; esac");
+        fixture
+    }
+
+    #[test]
+    fn a_profile_launcher_resumes_through_the_launcher_without_the_profile_folder() {
+        let fixture = launcher_fixture();
+        let config = fixture.root.join("profile");
+        fs::write(config.join(LAUNCHER_FILE), r#"{"launcher":"wr-claude"}"#).unwrap();
+        let launcher = fixture.root.join("bin").join("wr-claude");
+        fs::write(
+            &launcher,
+            "#!/bin/sh\nprintf '%s|' \"${CLAUDE_CONFIG_DIR-unset}\" \"$@\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+        let checked = fixture.validate().unwrap();
+        assert!(checked.command.contains("wr-claude"), "{}", checked.command);
+        assert!(
+            !checked.command.contains("CLAUDE_CONFIG_DIR="),
+            "{}",
+            checked.command
+        );
+        assert!(
+            !checked.command.contains("/bin/claude"),
+            "{}",
+            checked.command
+        );
+        let result = Command::new("/bin/sh")
+            .args(["-c", &checked.command])
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert_eq!(
+            String::from_utf8(result.stdout).unwrap(),
+            format!(
+                "unset|--resume|{ID}|--permission-mode|plan|--append-system-prompt-file|/fixture/fluxo.md|"
+            )
+        );
+        // The help and the version were read from the real CLI, never from the launcher.
+        assert_eq!(fs::read(fixture.root.join("probes")).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_declared_launcher_missing_from_the_path_refuses_instead_of_falling_back() {
+        let fixture = launcher_fixture();
+        fs::write(
+            fixture.root.join("profile").join(LAUNCHER_FILE),
+            r#"{"launcher":"wr-claude"}"#,
+        )
+        .unwrap();
+        assert!(fixture.validate().unwrap_err().contains("wr-claude"));
+    }
+
+    #[test]
+    fn only_a_plain_program_name_counts_as_a_launcher() {
+        let fixture = launcher_fixture();
+        let file = fixture.root.join("profile").join(LAUNCHER_FILE);
+        for body in [
+            r#"{"launcher":"/usr/local/bin/wr-claude"}"#,
+            r#"{"launcher":"wr claude"}"#,
+            r#"{"launcher":"-c"}"#,
+            r#"{"launcher":"wr-claude","args":["x"]}"#,
+            "not json",
+        ] {
+            fs::write(&file, body).unwrap();
+            assert_eq!(
+                declared_launcher(&fixture.root.join("profile")),
+                None,
+                "{body}"
+            );
+            let checked = fixture.validate().unwrap();
+            assert!(
+                checked.command.contains("/bin/claude"),
+                "{body}: {}",
+                checked.command
+            );
+        }
+    }
+
+    #[test]
+    fn bracket_suffix_in_the_help_announces_the_file_option() {
+        assert!(announced(
+            "--append-system-prompt[-file],",
+            "--append-system-prompt-file"
+        ));
+        assert!(announced(
+            "--append-system-prompt[-file],",
+            "--append-system-prompt"
+        ));
+        assert!(announced("  --resume [value]", "--resume"));
+        assert!(!announced(
+            "--append-system-prompt <prompt>",
+            "--append-system-prompt-file"
+        ));
+        let checked = launcher_fixture().validate().unwrap();
+        assert!(
+            checked.command.contains("--append-system-prompt-file"),
+            "{}",
+            checked.command
+        );
     }
 }
 

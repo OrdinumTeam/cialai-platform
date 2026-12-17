@@ -88,10 +88,13 @@ pub fn encode_request(id: u64, command: &str, args: Value) -> Result<String, Str
 }
 
 /// Canal `tunnel://*` de cada evento do sidecar: pareamento em `pair`,
-/// celulares e sessões em `devices`, e `net.state`, `tor.state`,
-/// `path.changed` e o estado do próprio supervisor em `state`.
+/// celulares e sessões em `devices`, pedidos de programas locais ao estúdio
+/// em `studio`, e `net.state`, `tor.state`, `path.changed` e o estado do
+/// próprio supervisor em `state`.
 pub fn event_channel(name: &str) -> &'static str {
-    if name.starts_with("broto.") {
+    if name.starts_with("studio.") {
+        "tunnel://studio"
+    } else if name.starts_with("broto.") {
         "tunnel://broto"
     } else if name.starts_with("pair.") {
         "tunnel://pair"
@@ -130,6 +133,7 @@ mod tests {
             ("devices.changed", "tunnel://devices"),
             ("session.opened", "tunnel://devices"),
             ("session.closed", "tunnel://devices"),
+            ("studio.session.open", "tunnel://studio"),
         ] {
             assert_eq!(event_channel(event), channel, "{event}");
         }

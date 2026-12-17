@@ -7,7 +7,7 @@ import CssBaseline from '@mui/material/CssBaseline';
 import { ThemeProvider } from '@mui/material/styles';
 import { ToastProvider } from '../components/ui.jsx';
 import ContentArea from '../components/ContentArea.jsx';
-import { closeCurrentWindow, invoke, isTauri, watchFullscreen } from '../lib/native.js';
+import { closeCurrentWindow, invoke, isTauri, listen, watchFullscreen } from '../lib/native.js';
 import { platform } from '../lib/platform.js';
 import { AppearanceContext, useAppearance } from './appearance.js';
 import { startAgentMenuPublisher } from './agent-menu.js';
@@ -235,6 +235,20 @@ function DesktopShell() {
     onOpenSettings(() => openPreferences('notch')).then((off) => offs.push(off)).catch(() => {});
     return () => offs.forEach((off) => off && off());
   }, [navigate, openPreferences]);
+
+  // Um programa local pede uma sessao pelo comando `cialai sessao abrir`: a
+  // casca leva a tela de Terminais e o runtime abre ou foca a sessao da chave.
+  useEffect(() => {
+    if (!isTauri()) return undefined;
+    let off = null;
+    let disposed = false;
+    listen('tunnel://studio', (payload) => {
+      if (payload?.event !== 'studio.session.open') return;
+      navigate('terminais');
+      import('../terminals/runtime.js').then((runtime) => runtime.openRequestedSession(payload.data)).catch(() => {});
+    }).then((release) => { if (disposed) release(); else off = release; }).catch(() => {});
+    return () => { disposed = true; off?.(); };
+  }, [navigate]);
 
   const { setAdvancedOpen } = tunnel;
   useEffect(() => {

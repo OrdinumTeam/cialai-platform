@@ -57,3 +57,25 @@ func TestNativeLauncherRejectsForeignOrRelativeConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeLauncherForwardsSessao(t *testing.T) {
+	t.Setenv("CIALAI_LAUNCHER_TEST_RECORDER", "1")
+	dir := t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, _ := json.Marshal(Config{Marker: Marker, Launcher: self, Sidecar: self})
+	if err := os.WriteFile(filepath.Join(dir, "cialai-command.json"), config, 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"sessao", "abrir", "--chave", "DEV-1", "--pasta", `C:\repo`, "--", "wr-claude", `{"a": "b"}`}
+	var out, stderr bytes.Buffer
+	if code := Run(context.Background(), filepath.Join(dir, "cialai.exe"), args, nil, &out, &stderr); code != 17 {
+		t.Fatalf("exit=%d stderr=%s", code, &stderr)
+	}
+	var received []string
+	if err := json.Unmarshal(out.Bytes(), &received); err != nil || !reflect.DeepEqual(args, received) {
+		t.Fatalf("argv changed: %q %v", received, err)
+	}
+}

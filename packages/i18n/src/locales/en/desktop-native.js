@@ -85,6 +85,7 @@ export default Object.freeze({
   'native.error.profileExists': 'A folder with that name already exists.',
   'native.error.profileUnknown': 'Unknown profile.',
   'native.error.agentUnknown': 'Unknown agent.',
+  'native.error.commandInvalid': 'The command requested for the session is invalid. Nothing was typed.',
   'native.error.shellBusy': 'The terminal is busy. Wait for the process to finish and try again.',
   'native.error.presentationInvalid': 'Invalid terminal presentation.',
   'native.error.previewTooLarge': 'The file has {size} MB, above the 40 MB preview limit. Open it in the default app.',

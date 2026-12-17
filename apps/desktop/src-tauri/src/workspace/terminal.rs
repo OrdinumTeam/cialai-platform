@@ -1453,6 +1453,31 @@ impl TerminalManager {
         self.write(id, format!("{line}\r").as_bytes())
     }
 
+    /// Digita, no shell da sessao, um comando pedido de fora pelo `cialai
+    /// sessao` (decisao 082). As palavras chegam em lista e saem citadas no
+    /// sabor do shell. Como o lancador de agentes, so escreve com o shell sem
+    /// processo em primeiro plano, para a linha nao cair dentro de outro
+    /// programa.
+    pub fn run_command(&self, id: u32, argv: &[String]) -> Result<(), String> {
+        let (flavor, busy) = {
+            let guard = self.lock();
+            let session = guard.sessions.get(&id).ok_or_else(closed_error)?;
+            let foreground = pty::foreground_pid(
+                session.master.as_ref(),
+                session.info.pid,
+                self.procs.as_ref(),
+            );
+            let busy = foreground.is_some_and(|pgid| Some(pgid) != session.info.pid);
+            (session.info.shell_flavor, busy)
+        };
+        if busy {
+            return Err(t("native.error.shellBusy"));
+        }
+        let line =
+            resume::command_line(argv, flavor).ok_or_else(|| t("native.error.commandInvalid"))?;
+        self.write(id, format!("{line}\r").as_bytes())
+    }
+
     pub fn resize(&self, id: u32, cols: u16, rows: u16) -> Result<(), String> {
         if id >= broto::FIRST_ID {
             self.broto.as_ref().ok_or_else(closed_error)?.view(

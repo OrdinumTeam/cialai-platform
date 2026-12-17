@@ -114,3 +114,12 @@ func TestBrotoSubcommandRequiresRunningHost(t *testing.T) {
 		t.Fatalf("code %d output %s err %s", code, out.String(), errout.String())
 	}
 }
+
+func TestSessaoSubcommandRequiresRunningHost(t *testing.T) {
+	t.Setenv("CIALAI_BROTO_HOST_SOCKET", filepath.Join(t.TempDir(), "missing.sock"))
+	var out, errout bytes.Buffer
+	code := run([]string{"sessao", "abrir", "--chave", "DEV-1", "--pasta", t.TempDir(), "--", "echo", "oi"}, streams{out: &out, err: &errout}, func(int) bool { return true })
+	if code != 120 || !strings.Contains(errout.String(), "não está aberto") {
+		t.Fatalf("code %d output %s err %s", code, out.String(), errout.String())
+	}
+}
