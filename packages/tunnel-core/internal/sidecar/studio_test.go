@@ -54,3 +54,33 @@ func TestInvalidStudioSessionRequestEmitsNothing(t *testing.T) {
 		t.Fatalf("emitted %q", output.String())
 	}
 }
+
+func TestStudioWriteRequestBecomesADesktopEvent(t *testing.T) {
+	options, _ := testOptions(t, "")
+	var output bytes.Buffer
+	r := newRuntime(options, rpc.NewWriter(&output))
+	defer r.close()
+	raw := json.RawMessage(`{"key":"DEV-2236","text":"[painel:decisao:1] aprovado"}`)
+	if _, err := r.hostCommand(context.Background(), studiosession.WriteMethod, raw); err != nil {
+		t.Fatal(err)
+	}
+	var event struct {
+		Event string                     `json:"event"`
+		Data  studiosession.WriteRequest `json:"data"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &event); err != nil {
+		t.Fatalf("event %q: %v", output.String(), err)
+	}
+	if event.Event != studiosession.WriteEvent || event.Data.Text != "[painel:decisao:1] aprovado" {
+		t.Fatalf("event %+v", event)
+	}
+	output.Reset()
+	for _, bad := range []string{`{"key":"A","text":"a\nb"}`, `{"key":"A","text":"x","cwd":"/"}`} {
+		if _, err := r.hostCommand(context.Background(), studiosession.WriteMethod, json.RawMessage(bad)); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+	if output.Len() != 0 {
+		t.Fatalf("emitted %q", output.String())
+	}
+}

@@ -1478,6 +1478,35 @@ impl TerminalManager {
         self.write(id, format!("{line}\r").as_bytes())
     }
 
+    /// Digita uma linha, e depois Enter, no programa que roda em primeiro
+    /// plano na sessao, pedida de fora pelo `cialai sessao escrever` (decisao
+    /// 083). E o contrario do `run_command`: so escreve com um programa em
+    /// primeiro plano, nunca no shell parado no prompt, para o texto nao virar
+    /// comando. A linha nao tem quebra nem caractere de controle, entao nao
+    /// fecha o prompt do programa nem manda tecla. O Enter vai separado, depois
+    /// de uma pausa curta, para o programa tratar o texto antes como colado.
+    pub fn write_prompt(&self, id: u32, text: &str) -> Result<(), String> {
+        if !prompt_text_ok(text) {
+            return Err(t("native.error.commandInvalid"));
+        }
+        let program = {
+            let guard = self.lock();
+            let session = guard.sessions.get(&id).ok_or_else(closed_error)?;
+            let foreground = pty::foreground_pid(
+                session.master.as_ref(),
+                session.info.pid,
+                self.procs.as_ref(),
+            );
+            foreground.is_some_and(|pgid| Some(pgid) != session.info.pid)
+        };
+        if !program {
+            return Err(t("native.error.noProgram"));
+        }
+        self.write(id, text.as_bytes())?;
+        thread::sleep(Duration::from_millis(PROMPT_ENTER_DELAY_MS));
+        self.write(id, b"\r")
+    }
+
     pub fn resize(&self, id: u32, cols: u16, rows: u16) -> Result<(), String> {
         if id >= broto::FIRST_ID {
             self.broto.as_ref().ok_or_else(closed_error)?.view(
@@ -2635,6 +2664,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Pausa entre o texto e o Enter de `write_prompt`.
+const PROMPT_ENTER_DELAY_MS: u64 = 150;
+/// Tamanho maximo da linha de `write_prompt`, o mesmo do `cialai sessao`.
+const PROMPT_TEXT_MAX: usize = 8 << 10;
+
+/// Uma linha so, sem caractere de controle, com algo alem de espaco.
+fn prompt_text_ok(text: &str) -> bool {
+    !text.trim().is_empty() && text.len() <= PROMPT_TEXT_MAX && !text.chars().any(char::is_control)
+}
+
 fn closed_error() -> String {
     t("native.error.sessionEnded")
 }
@@ -2764,6 +2803,32 @@ fn validate_view_size(cols: u16, rows: u16) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_text_is_one_plain_line() {
+        assert!(prompt_text_ok(
+            "[painel:decisao:1] Relatório v2 aprovado no painel."
+        ));
+        for bad in [
+            "",
+            "   ",
+            "a\nb",
+            "fim\r",
+            "\u{1b}[201~ls",
+            "tab\taqui",
+            "\u{7f}",
+        ] {
+            assert!(!prompt_text_ok(bad), "{bad:?}");
+        }
+        assert!(!prompt_text_ok(&"a".repeat(PROMPT_TEXT_MAX + 1)));
+    }
+
+    #[test]
+    fn write_prompt_refuses_a_missing_session() {
+        let manager = TerminalManager::with_notifier(Arc::new(|_| {}));
+        assert!(manager.write_prompt(41, "oi").is_err());
+        assert!(manager.write_prompt(41, "a\nb").is_err());
+    }
 
     #[cfg(unix)]
     fn with_resume_foreground_fixture(

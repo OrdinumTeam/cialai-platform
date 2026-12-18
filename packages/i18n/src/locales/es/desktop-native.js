@@ -86,6 +86,7 @@ export default Object.freeze({
   'native.error.profileUnknown': 'Perfil desconocido.',
   'native.error.agentUnknown': 'Agente desconocido.',
   'native.error.commandInvalid': 'El comando pedido para la sesión no es válido. No se escribió nada.',
+  'native.error.noProgram': 'La sesión no tiene un programa esperando texto: el shell está en el prompt. No se escribió nada.',
   'native.error.shellBusy': 'El terminal está ocupado. Espera a que el proceso termine e inténtalo de nuevo.',
   'native.error.presentationInvalid': 'La presentación del terminal no es válida.',
   'native.error.previewTooLarge': 'El archivo tiene {size} MB, por encima del límite de 40 MB de la vista previa. Ábrelo en la aplicación predeterminada.',

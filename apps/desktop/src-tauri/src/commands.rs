@@ -1154,6 +1154,18 @@ pub fn pty_run_command(
     terminals.run_command(id, &argv)
 }
 
+/// Digita uma linha, e Enter, no programa em primeiro plano de uma sessão,
+/// pedida pelo `cialai sessao escrever`. Recusa o shell no prompt, quebra de
+/// linha e caractere de controle.
+#[tauri::command(async)]
+pub fn pty_write_prompt(
+    terminals: State<'_, TerminalManager>,
+    id: u32,
+    text: String,
+) -> Result<(), String> {
+    terminals.write_prompt(id, &text)
+}
+
 /// Contas de um agente com a cota já traduzida, para o menu que o shell das
 /// sessões mostra ao digitar `codex` ou `claude`. A interface manda o id de
 /// cada conta; a pasta sai da pasta pessoal.

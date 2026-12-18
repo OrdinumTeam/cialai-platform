@@ -238,11 +238,18 @@ function DesktopShell() {
 
   // Um programa local pede uma sessao pelo comando `cialai sessao abrir`: a
   // casca leva a tela de Terminais e o runtime abre ou foca a sessao da chave.
+  // Pelo `cialai sessao escrever`, manda uma linha ao programa da sessao.
   useEffect(() => {
     if (!isTauri()) return undefined;
     let off = null;
     let disposed = false;
     listen('tunnel://studio', (payload) => {
+      // Escrever numa sessao nao muda a tela: a linha vai para o programa da
+      // sessao, aberta ou nao, sem tirar a pessoa do que esta fazendo.
+      if (payload?.event === 'studio.session.write') {
+        import('../terminals/runtime.js').then((runtime) => runtime.writeRequestedSession(payload.data)).catch(() => {});
+        return;
+      }
       if (payload?.event !== 'studio.session.open') return;
       navigate('terminais');
       import('../terminals/runtime.js').then((runtime) => runtime.openRequestedSession(payload.data)).catch(() => {});

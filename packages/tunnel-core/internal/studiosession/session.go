@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Package studiosession describes a request, made by a local program, to open
-// or focus a terminal session in the running desktop studio.
+// Package studiosession describes the requests a local program makes to the
+// running desktop studio: open or focus a terminal session by a stable key, and
+// type one line into the program running in a session that already exists.
 //
 // The same validation runs in the `cialai sessao` command, in the owner-only
 // host IPC and in the sidecar, so a malformed request never reaches the
@@ -25,6 +26,9 @@ import (
 const (
 	Method = "studio.session.open"
 	Event  = "studio.session.open"
+
+	WriteMethod = "studio.session.write"
+	WriteEvent  = "studio.session.write"
 )
 
 // Limits follow the desktop: the journal tag rule, the presentation name and
@@ -36,6 +40,7 @@ const (
 	MaxArg      = 8 << 10
 	MaxLine     = 32 << 10
 	MaxPath     = 4096
+	MaxText     = 8 << 10
 )
 
 var (
@@ -112,6 +117,50 @@ func text(label, value string, max int) error {
 	for _, r := range value {
 		if unicode.IsControl(r) {
 			return fmt.Errorf("o %s tem caractere de controle", label)
+		}
+	}
+	return nil
+}
+
+// WriteRequest asks the studio to type Text, and then Enter, into the program
+// that runs in the foreground of the session Key. The text is one line with no
+// control character, so it can neither break the line nor send a key sequence.
+// The desktop writes only into a session that exists and has a program in the
+// foreground; with the shell at its prompt it refuses, so the text never
+// becomes a shell command.
+type WriteRequest struct {
+	Key  string `json:"key"`
+	Text string `json:"text"`
+}
+
+// DecodeWrite reads exactly one write request with no unknown field.
+func DecodeWrite(raw json.RawMessage) (WriteRequest, error) {
+	var request WriteRequest
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		return WriteRequest{}, errors.New("pedido de escrita inválido")
+	}
+	if decoder.More() {
+		return WriteRequest{}, errors.New("pedido de escrita inválido")
+	}
+	return request, request.Validate()
+}
+
+// Validate checks the write request without touching the studio.
+func (w WriteRequest) Validate() error {
+	if !keyPattern.MatchString(w.Key) {
+		return errors.New("a chave aceita só letras, números, hífen e sublinhado, até 80 caracteres")
+	}
+	if strings.TrimSpace(w.Text) == "" {
+		return errors.New("o texto está vazio")
+	}
+	if len(w.Text) > MaxText || !utf8.ValidString(w.Text) {
+		return fmt.Errorf("o texto passa de %d bytes", MaxText)
+	}
+	for _, r := range w.Text {
+		if unicode.IsControl(r) {
+			return errors.New("o texto tem quebra de linha ou caractere de controle")
 		}
 	}
 	return nil

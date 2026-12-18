@@ -57,3 +57,35 @@ func TestDecodeRejectsUnknownFields(t *testing.T) {
 		t.Fatalf("round trip: %+v %v", request, err)
 	}
 }
+
+func TestWriteRequestIsOneLineOfPlainText(t *testing.T) {
+	good := WriteRequest{Key: "DEV-2236", Text: "[painel:decisao:1] Relatório v2 aprovado no painel. Rode taskctl decisao."}
+	if err := good.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []WriteRequest{
+		{Key: "DEV 1", Text: "x"},
+		{Key: "A", Text: "   "},
+		{Key: "A", Text: "linha\noutra"},
+		{Key: "A", Text: "fim\r"},
+		{Key: "A", Text: "\x1b[201~ls"},
+		{Key: "A", Text: "tab\taqui"},
+		{Key: "A", Text: strings.Repeat("a", MaxText+1)},
+		{Key: "A", Text: string([]byte{0xff, 0xfe})},
+	} {
+		if bad.Validate() == nil {
+			t.Errorf("accepted %q", bad.Text)
+		}
+	}
+}
+
+func TestDecodeWriteRefusesUnknownFieldsAndTrailingData(t *testing.T) {
+	if _, err := DecodeWrite(json.RawMessage(`{"key":"A","text":"oi"}`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{`{"key":"A","text":"oi","argv":["sh"]}`, `{"key":"A","text":"oi"}{}`, `[]`} {
+		if _, err := DecodeWrite(json.RawMessage(raw)); err == nil {
+			t.Errorf("%s accepted", raw)
+		}
+	}
+}

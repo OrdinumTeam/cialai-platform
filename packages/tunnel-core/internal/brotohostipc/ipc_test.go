@@ -173,3 +173,18 @@ func TestStudioSessionParamsAreCheckedWhole(t *testing.T) {
 		t.Fatal("unknown studio method accepted")
 	}
 }
+
+func TestStudioWriteParamsAreCheckedWhole(t *testing.T) {
+	out, err := safeParams("studio.session.write", json.RawMessage(`{"key":"DEV-1","text":"oi"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "actor") {
+		t.Fatalf("a studio write carries no actor: %s", out)
+	}
+	for _, raw := range []string{`{"key":"DEV-1","text":"a\nb"}`, `{"key":"DEV-1","text":"oi","actor":"x"}`, `{"key":"x y","text":"oi"}`} {
+		if _, err := safeParams("studio.session.write", json.RawMessage(raw)); err == nil {
+			t.Errorf("%s accepted", raw)
+		}
+	}
+}

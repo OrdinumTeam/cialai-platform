@@ -151,3 +151,73 @@ func TestTheCallHasADeadline(t *testing.T) {
 	})
 	c.Run(context.Background(), []string{"abrir", "--chave", "DEV-1", "--pasta", "/repo"})
 }
+
+func TestWriteSendsOneLineToTheSession(t *testing.T) {
+	var method string
+	var sent studiosession.WriteRequest
+	c, out, _ := cli(func(_ context.Context, m string, p json.RawMessage) (json.RawMessage, error) {
+		method = m
+		if err := json.Unmarshal(p, &sent); err != nil {
+			t.Fatal(err)
+		}
+		return json.RawMessage(`{"delivered":true}`), nil
+	})
+	text := "[painel:decisao:7f] Ajustes pedidos no painel: faltou o export. Rode taskctl decisao."
+	if code := c.Run(context.Background(), []string{"escrever", "--chave", "DEV-2236", "--texto", text}); code != 0 {
+		t.Fatalf("code %d", code)
+	}
+	if method != studiosession.WriteMethod || sent.Key != "DEV-2236" || sent.Text != text {
+		t.Fatalf("method %q request %+v", method, sent)
+	}
+	if !strings.Contains(out.String(), "DEV-2236") {
+		t.Fatalf("output %q", out.String())
+	}
+}
+
+func TestWriteRefusesLineBreaksAndControlBeforeCalling(t *testing.T) {
+	called := false
+	c, _, errout := cli(func(context.Context, string, json.RawMessage) (json.RawMessage, error) {
+		called = true
+		return nil, nil
+	})
+	for _, args := range [][]string{
+		{"escrever", "--chave", "A", "--texto", "ls\nrm -rf ~"},
+		{"escrever", "--chave", "A", "--texto", "\x1b[201~"},
+		{"escrever", "--chave", "A"},
+		{"escrever", "--chave", "A", "--texto", "oi", "--pasta", "/repo"},
+	} {
+		if code := c.Run(context.Background(), args); code != ExitUsage {
+			t.Errorf("%q: code %d", args, code)
+		}
+	}
+	if called {
+		t.Fatal("an invalid write reached the studio")
+	}
+	if !strings.Contains(errout.String(), "uso:") {
+		t.Fatalf("usage not shown: %q", errout.String())
+	}
+}
+
+func TestWriteWithTheStudioClosed(t *testing.T) {
+	c, out, _ := cli(func(context.Context, string, json.RawMessage) (json.RawMessage, error) {
+		return nil, errors.New("dial: no such file")
+	})
+	if code := c.Run(context.Background(), []string{"escrever", "--chave", "A", "--texto", "oi", "--json"}); code != ExitClosed {
+		t.Fatalf("code %d", code)
+	}
+	if !strings.Contains(out.String(), `"code":120`) {
+		t.Fatalf("json %q", out.String())
+	}
+}
+
+func TestAnOlderStudioIsNotReportedAsClosed(t *testing.T) {
+	c, _, errout := cli(func(context.Context, string, json.RawMessage) (json.RawMessage, error) {
+		return nil, errors.New("method not allowed")
+	})
+	if code := c.Run(context.Background(), []string{"escrever", "--chave", "A", "--texto", "oi"}); code != ExitOutdated {
+		t.Fatalf("code %d", code)
+	}
+	if !strings.Contains(errout.String(), "Feche e abra o Cialai") {
+		t.Fatalf("message %q", errout.String())
+	}
+}

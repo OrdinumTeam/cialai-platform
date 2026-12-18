@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Package sessaocli is the `cialai sessao` command: a local program asks the
-// running studio to open or focus a terminal session by a stable key.
+// running studio to open or focus a terminal session by a stable key
+// (`abrir`), or to type one line into the program of a session that already
+// exists (`escrever`).
 //
 // The request goes over the owner-only host IPC to the sidecar, which hands it
 // to the desktop as an event. The path is one way: the command knows that the
-// studio received the request, not what the desktop did with it.
+// studio received the request, not what the desktop did with it. A program
+// that needs to know the line arrived confirms it on its own side, the way the
+// task panel does with a marker in the text and a hook of the agent.
 package sessaocli
 
 import (
@@ -22,13 +26,24 @@ import (
 )
 
 // Exit codes follow `cialai broto`: 120 when the studio is closed, 125 for
-// wrong usage.
+// wrong usage. 121 is a studio that is open but older than the command: the
+// package was updated and the app was not reopened yet.
 const (
-	ExitClosed = 120
-	ExitUsage  = 125
+	ExitClosed   = 120
+	ExitOutdated = 121
+	ExitUsage    = 125
 )
 
-const usage = "uso: cialai sessao abrir --chave <chave> --pasta <pasta> [--nome <nome>] [--subtitulo <texto>] [--icone <ícone>] [--json] [-- <comando> <argumentos>]"
+// callError tells a closed studio from one that refused the method.
+func (c CLI) callError(jsonMode bool, err error) int {
+	if err != nil && err.Error() == "method not allowed" {
+		return c.fail(jsonMode, ExitOutdated, errors.New("O Cialai aberto é anterior a este comando. Feche e abra o Cialai para usar a versão instalada."))
+	}
+	return c.fail(jsonMode, ExitClosed, errors.New("O Cialai não está aberto neste computador."))
+}
+
+const usage = "uso: cialai sessao abrir --chave <chave> --pasta <pasta> [--nome <nome>] [--subtitulo <texto>] [--icone <ícone>] [--json] [-- <comando> <argumentos>]\n" +
+	"     cialai sessao escrever --chave <chave> --texto <linha> [--json]"
 
 type Caller func(context.Context, string, json.RawMessage) (json.RawMessage, error)
 
@@ -53,6 +68,9 @@ func Run(ctx context.Context, args []string, out, errout io.Writer) int {
 }
 
 func (c CLI) Run(ctx context.Context, args []string) int {
+	if len(args) > 0 && args[0] == "escrever" {
+		return c.write(ctx, args[1:])
+	}
 	request, jsonMode, err := parse(args)
 	if err != nil {
 		return c.fail(jsonMode, ExitUsage, err)
@@ -74,13 +92,60 @@ func (c CLI) Run(ctx context.Context, args []string) int {
 	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if _, err = c.Call(callCtx, studiosession.Method, params); err != nil {
-		return c.fail(jsonMode, ExitClosed, errors.New("O Cialai não está aberto neste computador."))
+		return c.callError(jsonMode, err)
 	}
 	if jsonMode {
 		raw, _ := json.Marshal(map[string]any{"key": request.Key, "delivered": true})
 		fmt.Fprintln(c.Out, string(raw))
 	} else {
 		fmt.Fprintf(c.Out, "Sessão %s pedida ao Cialai.\n", request.Key)
+	}
+	return 0
+}
+
+// write sends one line to the program of the session. The desktop types it
+// only into a session with a program in the foreground, never into the shell.
+func (c CLI) write(ctx context.Context, args []string) int {
+	var request studiosession.WriteRequest
+	jsonMode := false
+	seen := map[string]bool{}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--json" {
+			jsonMode = true
+			continue
+		}
+		target := map[string]*string{"--chave": &request.Key, "--texto": &request.Text}[arg]
+		if target == nil {
+			return c.fail(jsonMode, ExitUsage, fmt.Errorf("opção desconhecida: %s\n%s", arg, usage))
+		}
+		if seen[arg] {
+			return c.fail(jsonMode, ExitUsage, fmt.Errorf("opção repetida: %s", arg))
+		}
+		seen[arg] = true
+		i++
+		if i >= len(args) {
+			return c.fail(jsonMode, ExitUsage, fmt.Errorf("a opção %s exige valor", arg))
+		}
+		*target = args[i]
+	}
+	if request.Key == "" || request.Text == "" {
+		return c.fail(jsonMode, ExitUsage, errors.New(usage))
+	}
+	if err := request.Validate(); err != nil {
+		return c.fail(jsonMode, ExitUsage, err)
+	}
+	params, _ := json.Marshal(request)
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := c.Call(callCtx, studiosession.WriteMethod, params); err != nil {
+		return c.callError(jsonMode, err)
+	}
+	if jsonMode {
+		raw, _ := json.Marshal(map[string]any{"key": request.Key, "delivered": true})
+		fmt.Fprintln(c.Out, string(raw))
+	} else {
+		fmt.Fprintf(c.Out, "Texto entregue ao Cialai para a sessão %s.\n", request.Key)
 	}
 	return 0
 }

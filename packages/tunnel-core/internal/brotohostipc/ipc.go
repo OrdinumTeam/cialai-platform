@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Package brotohostipc exposes only AI-safe host operations over owner-only IPC:
-// the Broto calls and the studio session request of package studiosession.
+// the Broto calls and the studio session requests of package studiosession.
 package brotohostipc
 
 import (
@@ -102,6 +102,13 @@ func safeParams(method string, raw json.RawMessage) (json.RawMessage, error) {
 	// whole, with no unknown field, and forwarded as validated.
 	if method == studiosession.Method {
 		request, err := studiosession.Decode(raw)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(request)
+	}
+	if method == studiosession.WriteMethod {
+		request, err := studiosession.DecodeWrite(raw)
 		if err != nil {
 			return nil, err
 		}

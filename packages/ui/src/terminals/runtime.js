@@ -2180,6 +2180,32 @@ export async function openRequestedSession(request) {
   return { id, opened: true };
 }
 
+// Pedido de um programa local pelo comando `cialai sessao escrever` (decisao
+// 083): uma linha, sem quebra nem caractere de controle, para o programa da
+// sessao da chave. So escreve numa sessao que ja existe e esta viva; nunca
+// abre uma. O computador confere de novo e recusa o shell parado no prompt,
+// para o texto nao virar comando.
+const PROMPT_TEXT_MAX = 8 * 1024;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+export async function writeRequestedSession(request) {
+  if (!request || typeof request !== 'object' || typeof request.key !== 'string' || !REQUEST_KEY.test(request.key)) return null;
+  const text = request.text;
+  if (typeof text !== 'string' || !text.trim() || text.length > PROMPT_TEXT_MAX || CONTROL.test(text)) return null;
+  await hydrate();
+  const session = state.sessions.get(request.key);
+  if (!session || session.status !== 'running' || session.ptyId == null) return null;
+  if (state.demo) return { id: session.id };
+  try {
+    await invoke('pty_write_prompt', { id: session.ptyId, text });
+  } catch (error) {
+    dispatch({ type: 'error', message: error?.message || String(error) });
+    return null;
+  }
+  return { id: session.id };
+}
+
 export async function pickAndOpen(defaultPath, options) {
   const picked = await chooseDirectory({ title: translate('terminal.session.openAt'), defaultPath: defaultPath || undefined });
   return picked ? openSession(picked, options) : null;
