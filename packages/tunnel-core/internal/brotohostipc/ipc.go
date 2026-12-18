@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Package brotohostipc exposes only AI-safe host operations over owner-only IPC.
+// Package brotohostipc exposes only AI-safe host operations over owner-only IPC:
+// the Broto calls and the studio session requests of package studiosession.
 package brotohostipc
 
 import (
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Cialai/cialai/packages/tunnel-core/internal/brotorpc"
+	"github.com/Cialai/cialai/packages/tunnel-core/internal/studiosession"
 	"io"
 	"net"
 	"os"
@@ -96,6 +98,22 @@ func PathForStateDir(state string) (string, error) {
 	return path, nil
 }
 func safeParams(method string, raw json.RawMessage) (json.RawMessage, error) {
+	// A studio session request carries no actor and no Broto: it is checked
+	// whole, with no unknown field, and forwarded as validated.
+	if method == studiosession.Method {
+		request, err := studiosession.Decode(raw)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(request)
+	}
+	if method == studiosession.WriteMethod {
+		request, err := studiosession.DecodeWrite(raw)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(request)
+	}
 	if method != "broto.list" && method != "broto.sessions" && method != "broto.call" {
 		return nil, errors.New("method not allowed")
 	}

@@ -2048,21 +2048,28 @@ export function hydrate() {
   return state.hydrating;
 }
 
+// A chave de uma sessao pedida de fora segue a regra da tag do diario no
+// computador: letras, numeros, hifen e sublinhado, ate 80 caracteres.
+const REQUEST_KEY = /^[A-Za-z0-9_-]{1,80}$/;
+
 // Cria a sessao e abre o shell na hora, mesmo sem ser exibida. Devolve o
-// identificador ou null quando recusou.
+// identificador ou null quando recusou. `id` so vem de quem precisa de uma
+// sessao com nome fixo, como o pedido do comando `cialai sessao`: ele vira a
+// tag do PTY e o nome do diario no disco.
 //
 // `color` e `icon` ausentes querem dizer que ninguem escolheu: a sessao herda
 // o que a pasta lembra. `null` e escolha explicita do padrao e vence a
 // memoria, que passa a lembrar a escolha nova.
-export function openSession(cwd, { name, subtitle, color, icon, select = true } = {}) {
+export function openSession(cwd, { id, name, subtitle, color, icon, select = true } = {}) {
   if (!hasBridge() && !state.demo) {
     dispatch({ type: 'error', message: translate('terminal.common.desktopOnly') });
     return null;
   }
   if (!cwd) return null;
+  if (id !== undefined && (!REQUEST_KEY.test(id) || state.sessions.has(id))) return null;
   const chosen = color !== undefined || icon !== undefined;
   const look = chosen ? { color: color || null, icon: icon || null } : recallDirectoryLook(cwd) || { color: null, icon: null };
-  const session = createSession({ cwd, name: name?.trim() || undefined, customName: Boolean(name?.trim()), subtitle: subtitle?.trim() || '', color: look.color, icon: look.icon, collapsed: getLayout().cardsCompact });
+  const session = createSession({ id, cwd, name: name?.trim() || undefined, customName: Boolean(name?.trim()), subtitle: subtitle?.trim() || '', color: look.color, icon: look.icon, collapsed: getLayout().cardsCompact });
   if (chosen) rememberDirectoryLook(session);
   state.order.push(session.id);
   if (select || !state.selectedId) state.selectedId = session.id;
@@ -2110,6 +2117,93 @@ export function launchAgentWhenReady(id, agent, profile, { timeoutMs = LAUNCH_WA
     timer = setTimeout(() => finish(new Error(translate('terminal.session.launchTimeout'))), timeoutMs);
     check();
   });
+}
+
+// Digita um comando no shell da sessao nova assim que ele subir, com as
+// palavras citadas pelo computador no sabor do shell. Como no lancador de
+// agentes, o computador recusa se houver processo em primeiro plano.
+export function runCommandWhenReady(id, argv, { timeoutMs = LAUNCH_WAIT_MS } = {}) {
+  return new Promise((resolve, reject) => {
+    let off = () => {};
+    let timer = null;
+    let done = false;
+    const finish = (error) => {
+      if (done) return;
+      done = true;
+      off();
+      clearTimeout(timer);
+      if (error) reject(error); else resolve();
+    };
+    const check = () => {
+      const session = state.sessions.get(id);
+      if (!session) { finish(new Error(translate('terminal.session.launchClosed'))); return; }
+      if (session.status === 'error' || session.status === 'exited') { finish(new Error(session.error || translate('terminal.session.launchClosed'))); return; }
+      if (session.status !== 'running' || session.ptyId == null) return;
+      if (state.demo) { finish(); return; }
+      done = true;
+      off();
+      clearTimeout(timer);
+      invoke('pty_run_command', { id: session.ptyId, argv }).then(() => resolve(), reject);
+    };
+    off = subscribe((event) => { if (event.type === 'sessions') check(); });
+    timer = setTimeout(() => finish(new Error(translate('terminal.session.launchTimeout'))), timeoutMs);
+    check();
+  });
+}
+
+// Pedido de um programa local pelo comando `cialai sessao abrir`, entregue
+// pelo sidecar (decisao 082). A chave vira o id da sessao e a tag do PTY, e
+// por ela o mesmo pedido foca a sessao que ja existe, viva ou guardada, em vez
+// de abrir outra. So a sessao nova recebe o comando, quando o shell sobe; a
+// guardada volta pela retomada de sempre.
+export async function openRequestedSession(request) {
+  if (!request || typeof request !== 'object' || typeof request.key !== 'string' || !REQUEST_KEY.test(request.key)) return null;
+  if (typeof request.cwd !== 'string' || !request.cwd) return null;
+  await hydrate();
+  if (state.sessions.has(request.key)) {
+    selectSession(request.key);
+    return { id: request.key, opened: false };
+  }
+  const text = (value) => (typeof value === 'string' ? value : '');
+  const id = openSession(request.cwd, {
+    id: request.key,
+    name: text(request.name) || request.key,
+    subtitle: text(request.subtitle),
+    ...(text(request.icon) ? { icon: request.icon } : {}),
+    select: true,
+  });
+  if (!id) return null;
+  const argv = Array.isArray(request.argv) ? request.argv.filter((word) => typeof word === 'string') : [];
+  if (argv.length) {
+    runCommandWhenReady(id, argv).catch((error) => dispatch({ type: 'error', message: error?.message || String(error) }));
+  }
+  return { id, opened: true };
+}
+
+// Pedido de um programa local pelo comando `cialai sessao escrever` (decisao
+// 083): uma linha, sem quebra nem caractere de controle, para o programa da
+// sessao da chave. So escreve numa sessao que ja existe e esta viva; nunca
+// abre uma. O computador confere de novo e recusa o shell parado no prompt,
+// para o texto nao virar comando.
+const PROMPT_TEXT_MAX = 8 * 1024;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+export async function writeRequestedSession(request) {
+  if (!request || typeof request !== 'object' || typeof request.key !== 'string' || !REQUEST_KEY.test(request.key)) return null;
+  const text = request.text;
+  if (typeof text !== 'string' || !text.trim() || text.length > PROMPT_TEXT_MAX || CONTROL.test(text)) return null;
+  await hydrate();
+  const session = state.sessions.get(request.key);
+  if (!session || session.status !== 'running' || session.ptyId == null) return null;
+  if (state.demo) return { id: session.id };
+  try {
+    await invoke('pty_write_prompt', { id: session.ptyId, text });
+  } catch (error) {
+    dispatch({ type: 'error', message: error?.message || String(error) });
+    return null;
+  }
+  return { id: session.id };
 }
 
 export async function pickAndOpen(defaultPath, options) {

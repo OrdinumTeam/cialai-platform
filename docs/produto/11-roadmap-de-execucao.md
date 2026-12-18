@@ -120,6 +120,8 @@ Estados refletem apenas o conteúdo integrado nesta linha. `Implementado` exige 
 | 6.6 | Implementado | Desktop, terminais, página e app do celular, menu, diálogos e mensagens nativas do desktop e metadados nativos do app usam português do Brasil, inglês e espanhol neutro a partir de `@cialai/i18n`; `check:i18n` e `check:native-i18n` rodam no `npm test`; menu nativo, WebView2, WebKitGTK, aparelhos e textos de loja em espanhol não exercitados |
 | 6.7 | Pendente | Tokens `--mac-*` permanecem por decisão |
 | 6.8 | Implementado | Documentos 01 a 12 foram revistos com estado datado e check automático |
+| 6.9 | Preparado | Comando, IPC, sidecar, desktop e página implementados com testes Go, Rust e da página; o app empacotado nos três sistemas ainda não recebeu o pedido |
+| 6.10 | Preparado | Comando, IPC, sidecar, desktop e página de `cialai sessao escrever` implementados com testes Go, Rust e da página; conferido no app empacotado do Linux; macOS e Windows ainda não |
 
 ### Fase 7
 
@@ -279,6 +281,8 @@ Aceite: `cargo test` verde nos três sistemas; self test verde nos três; instal
 | 6.6 Interface em três idiomas: português do Brasil como padrão e fallback, inglês e espanhol neutro | M | 1.3 | 08 |
 | 6.7 Renomear `--mac-*` para `--ui-*`; opcional | P | 5.13 | 04 |
 | 6.8 Documentos desta pasta reescritos como documentação viva do que existe | P | tudo | 09 |
+| 6.9 Sessão do estúdio pedida por um programa local com `cialai sessao abrir`, e retomada pelo lançador declarado no perfil; decisão 082 | P | 6.6 | 04 |
+| 6.10 Linha mandada ao programa de uma sessão com `cialai sessao escrever`; decisão 083 | P | 6.9 | 04 |
 
 Aceite: os cinco estados da demo, editor, explorador, Git, prévias, Dev Browser e uso do plano conferidos nos três sistemas; celular acompanhando cada um.
 

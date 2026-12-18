@@ -9,6 +9,8 @@ The format follows Keep a Changelog, and the project intends to use Semantic Ver
 
 ### Added
 
+* `cialai sessao abrir` asks the open studio for a terminal session by a stable key, with name, subtitle, icon, folder and a command typed once the shell is ready. The same key focuses the session that already exists, alive or saved, and the key is the journal name, so the history comes back under it. The request travels like `cialai broto`, over the owner only host IPC, and the words are quoted by the computer for each shell. A profile folder can declare the launcher that opens it in `.cialai.json`, and a resumed conversation goes through that launcher, so a wrapper that fetches credentials, such as `wr-claude`, keeps working after a restart. Decision 082
+* `cialai sessao escrever` sends one line, with no line break or control character, to the program running in the foreground of an existing session, followed by Enter. The computer refuses when the shell is at its prompt, so the text never becomes a shell command, and the window stays where it is. Decision 083
 * A cross platform Tauri desktop application for project workspaces, terminal sessions, files, previews, Git tools and local integrations
 * A Go tunnel sidecar that pairs desktops and mobile devices and connects them directly or through an embedded Tor onion service, with no server to host
 * Expo shells for iOS and Android with QR pairing, protected local profiles and biometric session locking

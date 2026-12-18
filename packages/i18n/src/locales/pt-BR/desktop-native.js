@@ -85,6 +85,8 @@ export default Object.freeze({
   'native.error.profileExists': 'Já existe uma pasta com esse nome.',
   'native.error.profileUnknown': 'Perfil desconhecido.',
   'native.error.agentUnknown': 'Agente desconhecido.',
+  'native.error.commandInvalid': 'O comando pedido para a sessão é inválido. Nada foi digitado.',
+  'native.error.noProgram': 'A sessão não tem um programa esperando texto: o shell está no prompt. Nada foi digitado.',
   'native.error.shellBusy': 'O terminal está ocupado. Espere o processo terminar e tente de novo.',
   'native.error.presentationInvalid': 'Apresentação do terminal inválida.',
   'native.error.previewTooLarge': 'Arquivo com {size} MB, acima do limite de 40 MB da prévia. Abra no app padrão.',

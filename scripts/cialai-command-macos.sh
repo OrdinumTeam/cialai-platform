@@ -1,6 +1,6 @@
 #!/bin/sh
 # cialai-command v2
-if [ "${1:-}" = "broto" ]; then
+if [ "${1:-}" = "broto" ] || [ "${1:-}" = "sessao" ]; then
   exec @CIALAI_SIDECAR@ "$@"
 fi
 # Abre o Cialai. Gerado pelo proprio app, apague este arquivo para remover.

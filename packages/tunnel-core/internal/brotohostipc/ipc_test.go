@@ -154,3 +154,37 @@ func TestStalledEventReaderDoesNotHoldCancelledHandler(t *testing.T) {
 		t.Fatal("cancelled IPC handler held by unread event")
 	}
 }
+
+func TestStudioSessionParamsAreCheckedWhole(t *testing.T) {
+	good := json.RawMessage(`{"key":"DEV-1","cwd":"/repo","argv":["wr-claude"]}`)
+	out, err := safeParams("studio.session.open", good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "actor") {
+		t.Fatalf("a studio request carries no actor: %s", out)
+	}
+	for _, raw := range []string{`{"key":"DEV-1"}`, `{"key":"DEV-1","cwd":"/repo","actor":"human"}`, `{"key":"DEV-1","cwd":"/repo","argv":["a\rb"]}`, `[]`} {
+		if _, err := safeParams("studio.session.open", json.RawMessage(raw)); err == nil {
+			t.Errorf("%s accepted", raw)
+		}
+	}
+	if _, err := safeParams("studio.session.close", good); err == nil {
+		t.Fatal("unknown studio method accepted")
+	}
+}
+
+func TestStudioWriteParamsAreCheckedWhole(t *testing.T) {
+	out, err := safeParams("studio.session.write", json.RawMessage(`{"key":"DEV-1","text":"oi"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "actor") {
+		t.Fatalf("a studio write carries no actor: %s", out)
+	}
+	for _, raw := range []string{`{"key":"DEV-1","text":"a\nb"}`, `{"key":"DEV-1","text":"oi","actor":"x"}`, `{"key":"x y","text":"oi"}`} {
+		if _, err := safeParams("studio.session.write", json.RawMessage(raw)); err == nil {
+			t.Errorf("%s accepted", raw)
+		}
+	}
+}

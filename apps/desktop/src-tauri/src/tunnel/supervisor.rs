@@ -297,6 +297,16 @@ impl Supervisor {
                 {
                     manager.broto_event(payload["event"].as_str().unwrap_or(""), &payload["data"]);
                 }
+                // Um programa pediu uma sessao do estudio pelo `cialai sessao`
+                // (decisao 082): a janela vem para a frente e a pagina abre ou
+                // foca a sessao da chave.
+                if payload["event"].as_str() == Some("studio.session.open") {
+                    if let Some(main) = sink_app.get_webview_window("main") {
+                        let _ = main.unminimize();
+                        let _ = main.show();
+                        let _ = main.set_focus();
+                    }
+                }
                 let _ = sink_app.emit(channel, payload);
             }),
             Arc::new(bridge_control),

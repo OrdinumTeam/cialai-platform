@@ -820,6 +820,43 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
+    fn sessao_dispatch_reaches_the_sidecar_with_the_command_words_intact() {
+        use std::os::unix::fs::PermissionsExt;
+        let (home, _) = sandbox("sessao-dispatch");
+        let sidecar = home.join("cialai-tunnel");
+        fs::write(&sidecar, "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 0\n").unwrap();
+        fs::set_permissions(&sidecar, fs::Permissions::from_mode(0o700)).unwrap();
+        for target in [Target::MacOs, Target::Linux] {
+            let script = home.join("cialai");
+            fs::write(
+                &script,
+                script_for(target, &home.join("cialai-desktop"), "missing"),
+            )
+            .unwrap();
+            let output = std::process::Command::new("sh")
+                .arg(script)
+                .args([
+                    "sessao",
+                    "abrir",
+                    "--chave",
+                    "DEV-2236",
+                    "--pasta",
+                    "/repo with space",
+                    "--",
+                    "wr-claude",
+                    "{\"a\": \"b c\"}",
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(0));
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                "sessao\nabrir\n--chave\nDEV-2236\n--pasta\n/repo with space\n--\nwr-claude\n{\"a\": \"b c\"}\n"
+            );
+        }
+    }
+    #[cfg(unix)]
+    #[test]
     fn appimage_broto_with_unmounted_sidecar_reports_closed_host() {
         let (home, _) = sandbox("appimage-closed");
         let launcher = home.join("Cialai.AppImage");

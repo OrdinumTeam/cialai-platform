@@ -168,6 +168,8 @@ pub fn run() {
             commands::agent_profile_create,
             commands::agent_profiles_refresh,
             commands::pty_launch_agent,
+            commands::pty_run_command,
+            commands::pty_write_prompt,
             commands::agent_menu_publish,
             commands::doc_preview_window,
             commands::doc_preview_path,

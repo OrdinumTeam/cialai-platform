@@ -1,6 +1,6 @@
 #!/bin/sh
 # cialai-command v2
-if [ "${1:-}" = "broto" ]; then
+if [ "${1:-}" = "broto" ] || [ "${1:-}" = "sessao" ]; then
   SIDECAR=@CIALAI_SIDECAR@
   # AppImage unmounts this sidecar when the desktop closes.
   if [ ! -x "$SIDECAR" ]; then

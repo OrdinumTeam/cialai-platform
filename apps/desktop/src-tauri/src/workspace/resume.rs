@@ -125,6 +125,9 @@ const CLAUDE_FLAGS: FlagSpec = FlagSpec {
         ("--agent", "--agent"),
         ("--fallback-model", "--fallback-model"),
         ("--settings", "--settings"),
+        // As instrucoes acrescentadas por arquivo voltam com a conversa; o
+        // texto solto de `--append-system-prompt` nao cabe numa linha digitada.
+        ("--append-system-prompt-file", "--append-system-prompt-file"),
     ],
     lists: &[("--add-dir", "--add-dir"), ("--mcp-config", "--mcp-config")],
 };
@@ -911,6 +914,37 @@ pub fn launch_command(
     Some(parts.join(" "))
 }
 
+/// Limites da linha pedida de fora pelo comando `cialai sessao`, os mesmos
+/// que o sidecar confere antes de entregar o pedido.
+const COMMAND_WORDS_LIMIT: usize = 256;
+const COMMAND_WORD_LIMIT: usize = 8 * 1024;
+const COMMAND_LINE_LIMIT: usize = 64 * 1024;
+
+/// Linha digitada para uma lista de palavras pedida de fora, pelo comando
+/// `cialai sessao` (decisao 082). Cada palavra e citada no sabor do shell e
+/// nenhuma e interpretada: no PowerShell um programa citado leva o operador
+/// `&`. Programa vazio, caractere de controle, como uma quebra de linha que
+/// rodaria uma segunda linha, ou tamanho fora dos limites recusam a lista.
+pub fn command_line(argv: &[String], flavor: ShellFlavor) -> Option<String> {
+    let (program, rest) = argv.split_first()?;
+    if program.trim().is_empty()
+        || argv.len() > COMMAND_WORDS_LIMIT
+        || argv
+            .iter()
+            .any(|word| word.len() > COMMAND_WORD_LIMIT || word.chars().any(char::is_control))
+    {
+        return None;
+    }
+    let mut first = shell_quote(program, flavor);
+    if flavor == ShellFlavor::Powershell && first.starts_with('\'') {
+        first = format!("& {first}");
+    }
+    let mut parts = vec![first];
+    parts.extend(rest.iter().map(|word| shell_quote(word, flavor)));
+    let line = parts.join(" ");
+    (line.len() <= COMMAND_LINE_LIMIT).then_some(line)
+}
+
 /// Cita um argumento para o sabor do shell. `=` no inicio viraria expansao
 /// de comando no zsh; PowerShell dobra apostrofos em literais; cmd usa aspas
 /// duplas e dobra as aspas internas, o mesmo contrato do frontend.
@@ -953,6 +987,54 @@ mod tests {
     use std::path::PathBuf;
 
     const ID: &str = "ef374958-11c4-4e44-8fce-798df3af068e";
+
+    #[test]
+    fn requested_command_is_quoted_word_by_word_for_each_shell() {
+        let argv = strings(&[
+            "wr-claude",
+            "--permission-mode",
+            "plan",
+            "--settings",
+            r#"{"permissions": {"ask": ["Bash(x *)"]}}"#,
+            "Card DEV-2236 do Pipeline. Comece pelo `ver`; não pare.",
+            "",
+        ]);
+        assert_eq!(
+            command_line(&argv, ShellFlavor::Posix).unwrap(),
+            r#"wr-claude '--permission-mode' plan '--settings' '{"permissions": {"ask": ["Bash(x *)"]}}' 'Card DEV-2236 do Pipeline. Comece pelo `ver`; não pare.' ''"#
+        );
+        let quoted = strings(&["/opt/my tools/wr-claude", "it's"]);
+        assert_eq!(
+            command_line(&quoted, ShellFlavor::Posix).unwrap(),
+            r#"'/opt/my tools/wr-claude' 'it'\''s'"#
+        );
+        assert_eq!(
+            command_line(&quoted, ShellFlavor::Powershell).unwrap(),
+            "& '/opt/my tools/wr-claude' 'it''s'"
+        );
+        assert_eq!(
+            command_line(&strings(&["wr-claude", "a\"b"]), ShellFlavor::Cmd).unwrap(),
+            r#"wr-claude "a""b""#
+        );
+    }
+
+    #[test]
+    fn requested_command_refuses_what_could_run_a_second_line() {
+        for argv in [
+            strings(&[]),
+            strings(&[" ", "x"]),
+            strings(&["echo", "a\nrm -rf ~"]),
+            strings(&["echo", "a\rb"]),
+            strings(&["echo", "\u{1b}[2J"]),
+            vec!["x".repeat(COMMAND_WORD_LIMIT + 1)],
+            vec!["echo".to_string(); COMMAND_WORDS_LIMIT + 1],
+        ] {
+            assert!(
+                command_line(&argv, ShellFlavor::Posix).is_none(),
+                "{argv:?}"
+            );
+        }
+    }
 
     fn strings(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| value.to_string()).collect()

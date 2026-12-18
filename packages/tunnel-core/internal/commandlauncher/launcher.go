@@ -45,8 +45,8 @@ func Run(ctx context.Context, executable string, args []string, in io.Reader, ou
 		}
 		return 0
 	}
-	if args[0] != "broto" {
-		fmt.Fprintln(stderr, "uso: cialai [broto <ação>]")
+	if args[0] != "broto" && args[0] != "sessao" {
+		fmt.Fprintln(stderr, "uso: cialai [broto <ação> | sessao abrir ...]")
 		return 125
 	}
 	// Arguments go straight to CreateProcess/exec, without cmd, PowerShell,

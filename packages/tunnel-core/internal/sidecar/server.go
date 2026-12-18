@@ -115,7 +115,7 @@ func Serve(parent context.Context, options Options) int {
 		path, err := brotohostipc.PathForStateDir(options.Paths.Root)
 		var done <-chan error
 		if err == nil {
-			done, err = brotohostipc.Start(ctx, path, runtime.brotoCommand)
+			done, err = brotohostipc.Start(ctx, path, runtime.hostCommand)
 		}
 		runtime.setBrotoIPC(path, err)
 		if err == nil {

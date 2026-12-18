@@ -1142,6 +1142,30 @@ pub fn pty_launch_agent(
     terminals.launch_agent(id, &agent, &profile, login.unwrap_or(false))
 }
 
+/// Digita no terminal o comando de uma sessão pedida pelo `cialai sessao`. As
+/// palavras chegam em lista e o Rust as cita no sabor do shell; só escreve com
+/// o shell no prompt e sem processo em primeiro plano.
+#[tauri::command(async)]
+pub fn pty_run_command(
+    terminals: State<'_, TerminalManager>,
+    id: u32,
+    argv: Vec<String>,
+) -> Result<(), String> {
+    terminals.run_command(id, &argv)
+}
+
+/// Digita uma linha, e Enter, no programa em primeiro plano de uma sessão,
+/// pedida pelo `cialai sessao escrever`. Recusa o shell no prompt, quebra de
+/// linha e caractere de controle.
+#[tauri::command(async)]
+pub fn pty_write_prompt(
+    terminals: State<'_, TerminalManager>,
+    id: u32,
+    text: String,
+) -> Result<(), String> {
+    terminals.write_prompt(id, &text)
+}
+
 /// Contas de um agente com a cota já traduzida, para o menu que o shell das
 /// sessões mostra ao digitar `codex` ou `claude`. A interface manda o id de
 /// cada conta; a pasta sai da pasta pessoal.

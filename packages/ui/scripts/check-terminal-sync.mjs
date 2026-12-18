@@ -68,7 +68,7 @@ function scenario({ saved = [], alive = [], desktop = true, storageEntries } = {
     if (cmd === 'pty_saved') return this.saved?.[args.tag] ?? null;
     if (cmd === 'pty_saved_history') return new Uint8Array(this.history?.[args.tag] || []).buffer;
     if (cmd === 'pty_resume_agent') return {status:args.retry ? 'already_started' : 'sent'};
-    if (cmd === 'pty_write' || cmd === 'pty_prune' || cmd === 'pty_forget') return;
+    if (cmd === 'pty_write' || cmd === 'pty_prune' || cmd === 'pty_forget' || cmd === 'pty_run_command' || cmd === 'pty_write_prompt') return;
     throw new Error('Unexpected boundary call: '+cmd);
   } };
   const timer = (fn, ms, repeat=0) => { const id=++timerId; timers.set(id,{fn,at:clock+ms,repeat}); return id; };
@@ -976,4 +976,60 @@ test('o xterm sabe que o PTY do Windows e ConPTY, com o build do sistema', () =>
   const runtime = readFileSync(new URL('../src/terminals/runtime.js', import.meta.url), 'utf8');
   assert.match(runtime, /windowsPty: windowsPty\(platform\(\), \{ phone: isPhone\(\) \}\)/, 'todo terminal nasce com a informacao');
   assert.match(runtime, /session\.deviceId = info\.deviceId \|\| null;\n(?:\s+\/\/.*\n)*\s+const pty = windowsPty\(platform\(\), \{ phone: isPhone\(\), remote: Boolean\(session\.deviceId\) \}\);\n\s+if \(JSON\.stringify\(session\.term\.options\.windowsPty \|\| \{\}\) !== JSON\.stringify\(pty\)\) session\.term\.options\.windowsPty = pty;/, 'a sessao de Broto perde a informacao');
+});
+
+test('a requested session opens under its key, types the command once and is focused on the next request', async () => {
+  const s = scenario({ alive: [{ ...mac }] });
+  await s.runtime.hydrate();
+  const argv = ['wr-claude', '--permission-mode', 'plan', '--settings', '{"permissions": {}}', 'Card DEV-2236 do Pipeline'];
+  const first = await s.runtime.openRequestedSession({ key: 'DEV-2236', name: 'DEV-2236', subtitle: 'Exportação dos itens', cwd: '/fixture/repo', argv });
+  assert.equal(JSON.stringify(first), JSON.stringify({ id: 'DEV-2236', opened: true }));
+  await s.advance(1_000);
+  const spawn = s.fixture.calls.find((call) => call.cmd === 'pty_spawn');
+  assert.equal(spawn.args.tag, 'DEV-2236', 'the key is the PTY tag, so the journal keeps the history under it');
+  assert.equal(spawn.args.cwd, '/fixture/repo');
+  const runs = s.fixture.calls.filter((call) => call.cmd === 'pty_run_command');
+  assert.equal(runs.length, 1);
+  assert.equal(JSON.stringify(runs[0].args.argv), JSON.stringify(argv), 'the words travel as a list; the computer quotes them for the shell');
+  const session = s.runtime.getSession('DEV-2236');
+  assert.equal(session.name, 'DEV-2236');
+  assert.equal(session.subtitle, 'Exportação dos itens');
+  assert.equal(JSON.parse(s.storage.get('cialai_terminals')).selectedId, 'DEV-2236');
+  s.runtime.selectSession(mac.tag);
+  const again = await s.runtime.openRequestedSession({ key: 'DEV-2236', cwd: '/fixture/other', argv: ['rm', '-rf', '/'] });
+  assert.equal(JSON.stringify(again), JSON.stringify({ id: 'DEV-2236', opened: false }));
+  await s.advance(1_000);
+  assert.equal(s.fixture.calls.filter((call) => call.cmd === 'pty_spawn').length, 1, 'no second shell for the same key');
+  assert.equal(s.fixture.calls.filter((call) => call.cmd === 'pty_run_command').length, 1, 'the focused session gets no command');
+  assert.equal(JSON.parse(s.storage.get('cialai_terminals')).selectedId, 'DEV-2236');
+});
+
+test('a write request types one line into a live session and never opens one', async () => {
+  const s = scenario();
+  await s.runtime.hydrate();
+  await s.runtime.openRequestedSession({ key: 'DEV-2236', cwd: '/fixture/repo', argv: ['wr-claude'] });
+  await s.advance(1_000);
+  const text = '[painel:decisao:7f] Relatório v2 aprovado no painel. Rode taskctl decisao.';
+  assert.equal(JSON.stringify(await s.runtime.writeRequestedSession({ key: 'DEV-2236', text })), JSON.stringify({ id: 'DEV-2236' }));
+  const writes = s.fixture.calls.filter((call) => call.cmd === 'pty_write_prompt');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].args.text, text, 'the line goes whole; the computer adds Enter after it');
+  for (const bad of [{ key: 'DEV-2236', text: 'ls\nrm -rf ~' }, { key: 'DEV-2236', text: '\u001b[201~' }, { key: 'DEV-2236', text: '  ' },
+    { key: 'DEV-2236', text: 'x'.repeat(8 * 1024 + 1) }, { key: 'outra', text: 'oi' }, { key: 'a b', text: 'oi' }, null]) {
+    assert.equal(await s.runtime.writeRequestedSession(bad), null);
+  }
+  assert.equal(s.fixture.calls.filter((call) => call.cmd === 'pty_write_prompt').length, 1, 'bad requests write nothing');
+  assert.equal(s.fixture.calls.filter((call) => call.cmd === 'pty_spawn').length, 1, 'a write never opens a session');
+});
+
+test('a requested session without a command opens a plain shell and bad requests open nothing', async () => {
+  const s = scenario();
+  await s.runtime.hydrate();
+  assert.equal(JSON.stringify(await s.runtime.openRequestedSession({ key: 'notas', cwd: '/fixture/notes' })), JSON.stringify({ id: 'notas', opened: true }));
+  await s.advance(1_000);
+  assert.equal(s.fixture.calls.filter((call) => call.cmd === 'pty_run_command').length, 0);
+  for (const bad of [null, {}, { key: 'a b', cwd: '/x' }, { key: 'broto:x:1', cwd: '/x' }, { key: 'ok', cwd: '' }, { key: 'x'.repeat(81), cwd: '/x' }]) {
+    assert.equal(await s.runtime.openRequestedSession(bad), null);
+  }
+  assert.equal(s.fixture.calls.filter((call) => call.cmd === 'pty_spawn').length, 1);
 });
