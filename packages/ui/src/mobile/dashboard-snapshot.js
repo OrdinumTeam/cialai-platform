@@ -101,6 +101,16 @@ function terminalView(terminal, session, viewed) {
   };
 }
 
+// As primeiras abas ate o limite, na ordem da fileira. A aba resumida em
+// `terminalId` entra sempre: a casca avisa por item, e a mais urgente nao
+// pode ficar sem aviso por estar alem do corte. Fora da lista, ela toma o
+// lugar do ultimo item, e o resto segue na ordem.
+function shownTerminals(terminals, summary) {
+  const shown = terminals.slice(0, DASHBOARD_LIMITS.terminals);
+  if (summary && !shown.includes(summary) && terminals.includes(summary)) shown[shown.length - 1] = summary;
+  return shown;
+}
+
 function accountView(profile) {
   const usage = profile.usage || null;
   const state = readingState(profile);
@@ -174,7 +184,7 @@ export function buildDashboardSnapshot({ accounts, repos, sessions, recent, now 
         return {
           ...view,
           terminalId: clip(String(terminal.id)),
-          terminals: terminals.slice(0, DASHBOARD_LIMITS.terminals).map((entry) => terminalView(entry, session, viewed)),
+          terminals: shownTerminals(terminals, terminal).map((entry) => terminalView(entry, session, viewed)),
         };
       }),
     // Ultimas pastas em que o telefone abriu sessao, a mais nova primeiro.

@@ -279,3 +279,17 @@ test('aviso sem mensagem segue vazio com várias abas, para a casca usar o texto
   assert.equal(session.terminalId, 't_bell');
   assert.deepEqual({ ...session.attention }, { kind: 'bell', at: 5, message: '' });
 });
+
+test('a aba mais urgente entra na lista mesmo além do limite, no lugar da última', () => {
+  const tabs = Array.from({ length: 30 }, (_, index) => terminal(index ? `t_${index}` : 'multi', index === 25 ? { activity: { agent: 'Codex' }, agentTurn: { state: 'waiting', waitingFor: 'permission' } } : {}));
+  const [session] = snapshot.buildDashboardSnapshot({ sessions: [{ id: 'multi', name: 'cialai', cwd: '/p/cialai', terminals: tabs, activeTerminalId: 'multi' }] }).sessions;
+  assert.equal(session.terminalId, 't_25');
+  assert.equal(session.terminals.length, snapshot.DASHBOARD_LIMITS.terminals);
+  assert.deepEqual(session.terminals.map((item) => item.id), ['multi', ...Array.from({ length: 14 }, (_, index) => `t_${index + 1}`), 't_25']);
+  assert.equal(session.terminals.at(-1).state, 'approval');
+  // Dentro do limite, nada muda de lugar.
+  const early = tabs.map((entry, index) => (index === 25 ? terminal('t_25') : index === 4 ? { ...tabs[25], id: 't_4' } : entry));
+  const [inside] = snapshot.buildDashboardSnapshot({ sessions: [{ id: 'multi', name: 'cialai', cwd: '/p/cialai', terminals: early, activeTerminalId: 'multi' }] }).sessions;
+  assert.equal(inside.terminalId, 't_4');
+  assert.deepEqual(inside.terminals.map((item) => item.id), ['multi', ...Array.from({ length: 15 }, (_, index) => `t_${index + 1}`)]);
+});

@@ -3,9 +3,10 @@ import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { ArrowDown, ChevronLeft, FolderOpen, MoreHorizontal, Plus, RotateCcw, Settings, UserRound } from 'lucide-react';
 import { AppModal, useToast } from '../../components/ui.jsx';
 import { hasBridge, invoke } from '../../lib/native.js';
-import { onNavigateBack, onShellIntent, postProjectPicked, postView, requestNavigateBack, takeShellIntent } from '../../lib/shell.js';
+import { intentTerminal, onNavigateBack, onShellIntent, postProjectPicked, postView, requestNavigateBack, takeShellIntent } from '../../lib/shell.js';
 import { baseName } from '../files.js';
 import { activateTerminal, applicationCursorKeys, blurTerminal, bracketedPaste, changeDirectory, closeSession, closeTerminal, describe, fitAndResize, focusTerminal, getSession, getState, hostTerminal, hydrate, isDemo, launchAgentWhenReady, moveSessionBy, onTerminalFocus, openSession, orderedSessions, pasteText, releaseTerminal, renameSession, renameTerminal, reopen, requestTerminalControl, restart, runningLabel, scrollToBottom, selectSession, sendKey, setInputTransform, setSessionColor, setSessionIcon, setSessionSubtitle, submitText, subscribe, supportsPhoneTerminal, terminalAttaching, terminalHasFocus, togglePinned, viewMounted, watchTail } from '../runtime.js';
+import { revealTerminal } from '../runtime.js';
 import { phoneRoute, phoneRouteStorage, readPhoneRoute, writePhoneRoute } from '../phone-navigation.js';
 import { useRuntimeEvents } from '../hooks.js';
 import { sessionAccentStyle } from '../session-accent.js';
@@ -187,7 +188,12 @@ export default function PhoneWorkbench() {
       const intent = takeShellIntent();
       if (!intent) return;
       if (intent.kind === 'profiles') setProfiles(true);
-      else if (intent.kind === 'session' && getSession(intent.sessionId)) { selectSession(intent.sessionId); navigate({ type: 'select', id: intent.sessionId }); }
+      // O toque num aviso de aba abre a aba; tag desconhecida cai na sessão.
+      else if (intent.kind === 'session' && getSession(intent.sessionId)) {
+        const tag = intentTerminal(intent, sessionTerminals(getSession(intent.sessionId)));
+        if (!tag || !revealTerminal(tag)) selectSession(intent.sessionId);
+        navigate({ type: 'select', id: intent.sessionId });
+      }
       // A pasta do pedido só preenche o fluxo: a sessão abre no toque final.
       else if (intent.kind === 'new-session') setPicker({ path: typeof intent.cwd === 'string' ? intent.cwd : '' });
       else if (intent.kind === 'pick-project') setPickProject(true);
