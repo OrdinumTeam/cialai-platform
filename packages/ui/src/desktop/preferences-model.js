@@ -2,6 +2,7 @@
 // Pure preference helpers shared by the UI and its contract tests.
 import { translate } from './i18n.js';
 import { normalizeNetworkPreferences } from './tunnel-model.js';
+import { DEFAULT_ALERT_PREFERENCES, normalizeAlertPreferences } from '../terminals/alert-decision.js';
 
 const APPEARANCES = new Set(['system', 'light', 'dark']);
 // Fundo da janela no Windows: automático aplica o Mica quando o sistema
@@ -35,12 +36,17 @@ export const DEFAULT_PREFERENCES = Object.freeze({
   devBrowser: Object.freeze({ chromiumPath: null }),
   window: Object.freeze({ backdrop: 'auto' }),
   // A rede sobe sozinha; o nome vazio usa o nome do computador no Rust.
+  // Cada celular novo confirma o código de quatro dígitos por padrão, porque o
+  // QR em link facilita o código do pareamento cair fora do app.
   network: Object.freeze({
     desktopName: null,
-    requireApproval: false,
+    requireApproval: true,
     keepAwakeWhilePaired: false,
   }),
   notch: DEFAULT_NOTCH_PREFERENCES,
+  // Som de aviso dos terminais, decisão 084. Mesmo bloco `alerts` do Rust;
+  // no computador nasce ligado.
+  alerts: DEFAULT_ALERT_PREFERENCES,
 });
 
 const strings = (value) => Array.isArray(value) ? value.map((item) => String(item ?? '')) : [];
@@ -110,8 +116,13 @@ export function normalizePreferenceDraft(value = {}) {
       ...DEFAULT_PREFERENCES.network,
       ...normalizeNetworkPreferences(value.network),
       desktopName: value.network?.desktopName == null ? null : String(value.network.desktopName),
+      // Campo ausente fica com o padrão; o Rust sempre manda o valor gravado.
+      requireApproval: value.network?.requireApproval == null
+        ? DEFAULT_PREFERENCES.network.requireApproval
+        : Boolean(value.network.requireApproval),
     },
     notch: normalizeNotchPreferences(value.notch),
+    alerts: normalizeAlertPreferences(value.alerts),
   };
 }
 
@@ -133,6 +144,7 @@ export function sanitizePreferences(value) {
     },
     network: normalizeNetworkPreferences(normalized.network),
     notch: normalizeNotchPreferences(normalized.notch),
+    alerts: normalizeAlertPreferences(normalized.alerts),
   };
 }
 

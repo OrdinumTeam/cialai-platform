@@ -112,6 +112,10 @@ Sem som, sem abertura automática. Os avisos do sistema ao cruzar 80 por cento,
 ao esgotar e ao renovar existem, mas nascem desligados nas Preferências e só
 falam de quem pediu.
 
+O som de aviso da 0.8.0 pertence aos terminais, não à barra: está na seção
+Avisos das Preferências e segue o
+[documento 18](./18-abas-som-e-qr-como-link.md#parte-2-som-de-aviso).
+
 ## De onde vem o número
 
 ### Claude Code, quatro fontes em ordem

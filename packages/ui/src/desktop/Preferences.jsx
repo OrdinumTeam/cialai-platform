@@ -3,12 +3,13 @@ import CialaiSkill from './CialaiSkill.jsx';
 // Focused preference areas backed by the complete Rust snapshot.
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { AppWindow, FolderOpen, FolderPlus, Moon, RotateCcw, Sun, SunMoon, Trash2 } from 'lucide-react';
+import { AppWindow, FolderOpen, FolderPlus, Moon, Play, RotateCcw, Sun, SunMoon, Trash2 } from 'lucide-react';
 import { AppModal, useToast } from '../components/ui.jsx';
 import { chooseDirectory, chooseFile, invoke, isTauri } from '../lib/native.js';
 import { platform } from '../lib/platform.js';
 import { shortPath } from '../terminals/files.js';
 import { setLayout, useLayout } from '../terminals/layout.js';
+import { previewAlertSound, setAlertPreferences } from '../terminals/alert-sound.js';
 import { setTerminalTheme, useTerminalTheme } from '../terminals/terminal-theme.js';
 import {
   addUniquePath,
@@ -55,6 +56,14 @@ function ThemeTiles({ value, options, onChange, ariaLabel }) {
     })}
   </div>;
 }
+
+// Som de aviso dos terminais, na ordem do protótipo aprovado. Cada linha tem
+// o próprio interruptor e um botão para ouvir o som.
+const ALERT_ROWS = Object.freeze([
+  { kind: 'delivered', title: 'desktop.preferences.alertDelivered', description: 'desktop.preferences.alertDeliveredDescription' },
+  { kind: 'approval', title: 'desktop.preferences.alertApproval', description: 'desktop.preferences.alertApprovalDescription' },
+  { kind: 'error', title: 'desktop.preferences.alertError', description: 'desktop.preferences.alertErrorDescription' },
+]);
 
 function Segmented({ value, options, onChange, ariaLabel }) {
   return <div className="mac-segmented" role="radiogroup" aria-label={ariaLabel}>
@@ -201,6 +210,14 @@ export default function Preferences({ open, onClose, appearance, section = null 
   const dirty = Boolean(draft && currentKey !== savedKey);
   const updateTerminal = (value) => setDraft((current) => ({ ...current, terminal: { ...current.terminal, ...value } }));
   const updateNetwork = (value) => setDraft((current) => ({ ...current, network: { ...current.network, ...value } }));
+  const updateAlerts = (value) => setDraft((current) => ({ ...current, alerts: { ...current.alerts, ...value } }));
+
+  // O som de aviso vale na hora, como a aparência: cada troca chega aos
+  // terminais sem reiniciar, e fechar sem salvar devolve o que estava salvo.
+  useEffect(() => {
+    if (open && draft?.alerts) setAlertPreferences(draft.alerts);
+  }, [open, draft?.alerts]);
+  const alertPercent = draft ? (draft.alerts.volume / 100).toLocaleString(getLocale(), { style: 'percent' }) : '';
 
   const changeAppearance = (mode) => {
     appearance.setMode(mode);
@@ -218,6 +235,7 @@ export default function Preferences({ open, onClose, appearance, section = null 
     if (draft && dirty) {
       const saved = savedKey ? JSON.parse(savedKey) : null;
       if (saved?.appearance) appearance.setMode(saved.appearance);
+      if (saved?.alerts) setAlertPreferences(saved.alerts);
       if (native && saved?.notch?.visibility && saved.notch.visibility !== draft.notch?.visibility) {
         notchActions.setVisibility(saved.notch.visibility).catch(() => { /* a barra mostra o estado real */ });
       }
@@ -311,6 +329,24 @@ export default function Preferences({ open, onClose, appearance, section = null 
               : <button type="button" className="btn btn-secondary btn-sm" disabled={workingCommand} onClick={installCommand}>{translate(workingCommand ? 'desktop.preferences.terminalCommandInstalling' : 'desktop.preferences.terminalCommandInstall')}</button>}
           </div>
         </Row> : null}
+      </section>
+
+      {/* Som de aviso dos terminais, decisão 084. A Barra de IA continua
+          muda, pela regra Nenhum barulho do documento 15. */}
+      <section className="mac-prefs__section" id="prefs-alerts"><h3 className="mac-prefs__heading">{translate('desktop.preferences.alerts')}</h3>
+        <Row title={translate('desktop.preferences.alertSound')} description={translate('desktop.preferences.alertSoundDescription')}><input type="checkbox" className="mac-switch" checked={draft.alerts.sound} onChange={(event) => updateAlerts({ sound: event.target.checked })} aria-label={translate('desktop.preferences.alertSound')} /></Row>
+        {ALERT_ROWS.map((row) => <Row key={row.kind} title={translate(row.title)} description={translate(row.description)}>
+          <div className="mac-prefs__alert-control">
+            <button type="button" className="btn btn-quiet btn-sm" onClick={() => previewAlertSound(row.kind, draft.alerts.volume)} aria-label={translate('desktop.preferences.alertListenNamed', { name: translate(row.title) })}><Play aria-hidden="true" />{translate('desktop.preferences.alertListen')}</button>
+            <input type="checkbox" className="mac-switch" checked={draft.alerts[row.kind]} disabled={!draft.alerts.sound} onChange={(event) => updateAlerts({ [row.kind]: event.target.checked })} aria-label={translate(row.title)} />
+          </div>
+        </Row>)}
+        <Row title={translate('desktop.preferences.alertVolume')} description={translate('desktop.preferences.alertVolumeDescription')}>
+          <div className="mac-prefs__alert-control">
+            <input type="range" className="mac-prefs__range" min="0" max="100" step="5" value={draft.alerts.volume} disabled={!draft.alerts.sound} onChange={(event) => updateAlerts({ volume: Number(event.target.value) })} aria-label={translate('desktop.preferences.alertVolume')} aria-valuetext={alertPercent} />
+            <output className="mac-prefs__range-value" aria-hidden="true">{alertPercent}</output>
+          </div>
+        </Row>
       </section>
 
       <CialaiSkill />

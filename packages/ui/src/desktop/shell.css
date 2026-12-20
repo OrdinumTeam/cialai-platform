@@ -582,6 +582,11 @@ html[data-shell="desktop"] .mac-prefs__section .mac-prefs__skill.field__control{
 .mac-prefs__skill-state{flex:0 0 auto;font-size:11px;color:var(--mac-label-2)}
 .mac-prefs__skill-actions{margin-top:8px}
 .mac-prefs__error{margin:12px 0 0;color:var(--mac-bad);font-size:12px}
+/* avisos: botão de ouvir ao lado do interruptor, volume com o valor ao lado */
+html[data-shell="desktop"] .mac-prefs__alert-control{display:flex;align-items:center;gap:10px}
+html[data-shell="desktop"] .mac-prefs__range{width:160px;margin:0;accent-color:var(--mac-accent)}
+html[data-shell="desktop"] .mac-prefs__range:disabled{opacity:.45}
+html[data-shell="desktop"] .mac-prefs__range-value{min-width:38px;font-size:12px;font-variant-numeric:tabular-nums;text-align:right;color:var(--mac-label-2)}
 
 /* acesso pelo celular: estado sem campos, usado em Preferências e Dispositivos */
 .mac-access{margin-top:12px;padding:16px 18px;border-radius:var(--mac-radius-panel);background:var(--mac-surface-2)}

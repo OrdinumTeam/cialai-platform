@@ -36,6 +36,10 @@ const DEFAULTS = {
   // Cards novos de sessao nascem recolhidos, so com icone e nome. Quem abre
   // muitos terminais ao mesmo tempo liga nas Preferencias.
   cardsCompact: false,
+  // Som de aviso na pagina do celular, por aparelho. Nasce desligado porque
+  // no Android o som da pagina sai no volume de midia. No computador quem
+  // manda e o bloco `alerts` das Preferencias, e esta chave nao e lida.
+  alertSound: false,
 };
 
 function clamp(value, limits) {
@@ -55,6 +59,7 @@ function sanitize(raw) {
   next.noticedSessions = Boolean(raw.noticedSessions);
   next.noticedExplorer = Boolean(raw.noticedExplorer);
   next.cardsCompact = raw.cardsCompact === true;
+  next.alertSound = raw.alertSound === true;
   // Modo foco nao sobrevive a reabertura: o app volta com a navegacao.
   next.focus = false;
   return next;

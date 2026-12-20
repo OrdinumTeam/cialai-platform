@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   addUniquePath,
+  DEFAULT_PREFERENCES,
   normalizePreferenceDraft,
   removePath,
   sanitizePreferences,
@@ -52,11 +53,14 @@ assert.deepEqual(sanitized.terminal, {
 });
 assert.deepEqual(sanitized.projectRoots, ['~/Projects', '/work']);
 assert.equal(sanitized.devBrowser.chromiumPath, '/Applications/Chromium.app/Contents/MacOS/Chromium');
+// Sem o campo, a aprovação por código fica com o padrão da 0.8.0: ligada.
 assert.deepEqual(sanitized.network, {
   desktopName: 'Estúdio',
-  requireApproval: false,
+  requireApproval: true,
   keepAwakeWhilePaired: false,
 });
+assert.equal(DEFAULT_PREFERENCES.network.requireApproval, true);
+assert.equal(sanitizePreferences({ network: { requireApproval: false } }).network.requireApproval, false, 'Who turned approval off keeps it off');
 assert.deepEqual(Object.keys(normalized.network), ['desktopName', 'requireApproval', 'keepAwakeWhilePaired'], 'Headscale fields leave the draft');
 assert.equal(normalized.network.desktopName, ' Estúdio ', 'The draft keeps what is being typed');
 assert.equal(sanitizePreferences({ network: { desktopName: '   ' } }).network.desktopName, null, 'Empty name falls back to the computer name in Rust');
@@ -69,4 +73,26 @@ assert.deepEqual(addUniquePath(['/a'], '/a'), ['/a']);
 assert.deepEqual(addUniquePath(['/a'], ' /b '), ['/a', '/b']);
 assert.deepEqual(removePath(['/a', '/b'], '/a'), ['/b']);
 
-console.log('PASS preferences: six sections, signed updater, phone access panel, native pickers and normalized snapshots');
+// Avisos: bloco `alerts` com o mesmo formato do Rust, ligado no computador.
+assert.deepEqual(DEFAULT_PREFERENCES.alerts, { sound: true, approval: true, delivered: true, error: true, volume: 70 });
+assert.deepEqual(normalized.alerts, DEFAULT_PREFERENCES.alerts, 'Missing block starts on');
+assert.deepEqual(
+  sanitizePreferences({ alerts: { sound: false, approval: 'sim', delivered: false, error: true, volume: 130, extra: true } }).alerts,
+  { sound: false, approval: true, delivered: false, error: true, volume: 100 },
+);
+assert.equal(sanitizePreferences({ alerts: { volume: -5 } }).alerts.volume, 0);
+assert.match(source, /desktop\.preferences\.alerts'/, 'Missing translated preferences section: alerts');
+assert.match(source, /id="prefs-alerts"/, 'The alerts section can be opened directly');
+for (const field of ['sound', 'volume']) {
+  assert.match(source, new RegExp(`alerts\\.${field}\\b`), `Missing alert preference: ${field}`);
+}
+for (const kind of ['approval', 'delivered', 'error']) {
+  assert.match(source, new RegExp(`kind: '${kind}'`), `Missing alert switch: ${kind}`);
+}
+assert.match(source, /draft\.alerts\[row\.kind\]/, 'One switch per alert kind');
+// Vale na hora e Cancelar devolve o que estava salvo.
+assert.match(source, /setAlertPreferences\(draft\.alerts\)/, 'Alert changes apply immediately');
+assert.match(source, /setAlertPreferences\(saved\.alerts\)/, 'Cancel restores the saved alerts');
+assert.match(source, /previewAlertSound\(/, 'Each sound can be heard from Preferences');
+
+console.log('PASS preferences: seven sections, signed updater, phone access panel, native pickers, alert sounds and normalized snapshots');

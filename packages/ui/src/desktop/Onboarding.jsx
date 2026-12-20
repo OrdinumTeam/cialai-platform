@@ -20,9 +20,10 @@ const DEFAULT_PREFS = {
   projectRoots: [],
   devBrowser: { chromiumPath: null },
   window: { backdrop: 'auto' },
+  // Celular novo confirma o código de quatro dígitos por padrão, como no Rust.
   network: {
     desktopName: null,
-    requireApproval: false,
+    requireApproval: true,
     keepAwakeWhilePaired: false,
   },
 };
