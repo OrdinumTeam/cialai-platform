@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { formatLastSeen } from '../desktops/format';
@@ -26,6 +26,9 @@ type Props = {
   onDisconnect: () => void;
   onRename: (desktopId: string, name: string) => void;
   onForgetDesktop: (desktop: DesktopEntry) => void;
+  // A leitura do QR de um Broto conta como pareamento em andamento: um link
+  // que chega nesse meio tempo é ignorado.
+  onBrotoScan?: (scanning: boolean) => void;
 };
 
 type Filter = 'all' | 'connected' | 'disconnected';
@@ -55,7 +58,8 @@ export function activeDesktopId(store: DesktopStore, keptDesktopId: string | nul
   return store.desktops.find(desktop => describe(desktop.id).state === 'connected')?.id ?? store.lastDesktopId;
 }
 
-export function Desktops({ store, describe, keptDesktopId, onOpen, onIntent, onHome, onPair, onDisconnect, onRename, onForgetDesktop }: Props) {
+export function Desktops({ store, describe, keptDesktopId, onOpen, onIntent, onHome, onPair, onDisconnect, onRename, onForgetDesktop,
+  onBrotoScan }: Props) {
   const { colors } = useTokens();
   const { locale, t } = useI18n();
   const [filter, setFilter] = useState<Filter>('all');
@@ -65,6 +69,12 @@ export function Desktops({ store, describe, keptDesktopId, onOpen, onIntent, onH
   const [name, setName] = useState('');
   // Computador que vai controlar o Broto cujo QR a câmera está lendo.
   const [scanFor, setScanFor] = useState<DesktopEntry | null>(null);
+  const scanning = scanFor !== null;
+  useEffect(() => {
+    if (!scanning) return;
+    onBrotoScan?.(true);
+    return () => onBrotoScan?.(false);
+  }, [onBrotoScan, scanning]);
 
   const states = new Map(store.desktops.map(desktop => [desktop.id, describe(desktop.id)]));
   const activeId = activeDesktopId(store, keptDesktopId, describe);

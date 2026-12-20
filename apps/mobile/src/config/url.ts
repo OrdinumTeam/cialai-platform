@@ -1,3 +1,5 @@
+import { isPairLinkAddress } from '../links/pair-link';
+
 const LOOPBACK_HOST = '127.0.0.1';
 const NONCE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -52,7 +54,10 @@ export function controlOriginWhitelist(controlUrl: string): string[] {
   return ['*'];
 }
 
+// O endereço de pareamento do site nunca sai do app, nem a pedido da página:
+// entregue ao sistema, ele voltaria ao próprio app como link de pareamento.
 export function isSafeExternalUrl(value: string): boolean {
+  if (isPairLinkAddress(value)) return false;
   try {
     const url = new URL(value);
     return url.protocol === 'https:' && Boolean(url.hostname) && !url.username && !url.password;

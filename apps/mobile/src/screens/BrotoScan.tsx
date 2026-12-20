@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { isBrotoQrPayload } from '../bridge/messages';
 import { useI18n } from '../i18n';
+import { pairCodeFromText } from '../links/pair-link';
 import { useTokens } from '../theme';
 import { Icon, PrimaryButton, TOUCH_TARGET, radius, space, typography } from '../ui';
 import { QR_SCANNER_SETTINGS } from './Pair';
@@ -40,9 +41,10 @@ function Reader({ desktopName, onCancel, onScanned }: Omit<Props, 'visible'>) {
   // A câmera repete a leitura enquanto o QR fica na frente dela.
   const taken = useRef(false);
 
+  // O QR do Broto pode ser o texto puro ou o link /b; os dois viram o mesmo texto.
   const scanned = (data: string) => {
     if (taken.current) return;
-    const payload = data.trim();
+    const payload = pairCodeFromText(data.trim());
     if (!isBrotoQrPayload(payload)) {
       setWrong(true);
       return;

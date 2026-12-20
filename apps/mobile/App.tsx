@@ -46,6 +46,8 @@ import {
   type DesktopStore
 } from './src/desktops/store';
 import { hydrateLocale, useI18n } from './src/i18n';
+import { watchPairLinks } from './src/links/incoming';
+import type { PairLink } from './src/links/pair-link';
 import { checkControlHealth, HEALTH_RECHECK_TIMEOUT_MS } from './src/network/health';
 import { RequestGate } from './src/network/request-gate';
 import type { DashboardMessage, ShellIntent } from './src/bridge/messages';
@@ -53,7 +55,8 @@ import { addFavorite, dashboardFor, forgetDashboard, recordSnapshot } from './sr
 import { notificationPermission, onNoticeOpened, presentNotices, requestNotificationPermission, type NotificationPermission } from './src/notifications/notify';
 import { NOTIFICATION_STORAGE_KEY, noticesFor, parseNotificationPrefs, type NoticeTarget, type NotificationPrefs } from './src/notifications/watch';
 import { Agents } from './src/screens/Agents';
-import { Desktops } from './src/screens/Desktops';
+import { BrotoLink } from './src/screens/BrotoLink';
+import { activeDesktopId, Desktops } from './src/screens/Desktops';
 import { Home, type IntentRequest, type StoreState } from './src/screens/Home';
 import { Offline } from './src/screens/Offline';
 import { Pair } from './src/screens/Pair';
@@ -92,6 +95,13 @@ export const HOME_PROXY_GRACE_MS = 90_000;
 /// terminal. O app abre sempre no início, então ela deixou de ter função e é
 /// apagada do Secure Store uma vez.
 const LEGACY_LAST_CONNECTION_FAILED_KEY = 'cialai.lastConnectionFailed';
+
+// Link de pareamento que espera a lista de computadores ou o app voltar à
+// frente. Passado este prazo ele é esquecido: o código do QR gira a cada 90 s.
+export const LINK_PENDING_MAX_MS = 120_000;
+// A folha de Ligar um Broto da página segue enquanto o QR do Broto vale, dez
+// minutos mais a folga de dois do núcleo. Nesse prazo, um link novo é ignorado.
+export const BROTO_QR_LIFETIME_MS = 12 * 60_000;
 
 const connectionPorts: ConnectionPorts = {
   readToken: desktopId => readDeviceToken(desktopId),
@@ -134,6 +144,17 @@ function AppContent() {
   const [projectsView, setProjectsView] = useState<ProjectsView>('grid');
   // Pedido do Início para a próxima abertura do terminal; some ao sair dele.
   const [shellIntent, setShellIntent] = useState<ShellIntent | null>(null);
+  const shellIntentRef = useRef<ShellIntent | null>(null);
+  // Quando a página recebeu o último QR de Broto, para saber se a folha dela ainda corre.
+  const brotoIntentAt = useRef<{ id: string; at: number } | null>(null);
+  // Link de pareamento entregue pelo sistema. Fica só em memória: o texto nunca
+  // vai para log, armazenamento, área de transferência nem WebView.
+  const [brotoLink, setBrotoLink] = useState<string | null>(null);
+  const linkPending = useRef<{ link: PairLink; at: number } | null>(null);
+  // Biometria pedida ou confirmação do Broto aberta para um link.
+  const linkBusy = useRef(false);
+  const brotoScanning = useRef(false);
+  const storeStateRef = useRef<StoreState>('loading');
   const [biometricPolicy, setBiometricPolicy] = useState<BiometricPolicy>('always');
   const [biometricSession] = useState(() => new BiometricSession(authenticateWithDevice));
   const [openGate] = useState(() => new RequestGate());
@@ -764,9 +785,12 @@ function AppContent() {
   // Abre o terminal com um pedido do Início: retomar uma sessão, abrir uma nova
   // numa pasta ou mostrar as contas. A página atende uma vez por id.
   const openWithIntent = useCallback((desktop: DesktopEntry, request: IntentRequest) => {
-    setShellIntent({ ...request, id: `${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 10)}` } as ShellIntent);
+    const intent = { ...request, id: `${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 10)}` } as ShellIntent;
+    brotoIntentAt.current = intent.kind === 'broto-qr' ? { id: intent.id, at: Date.now() } : null;
+    setShellIntent(intent);
     void openSelected(desktop.id);
   }, [openSelected]);
+  useEffect(() => { shellIntentRef.current = shellIntent; }, [shellIntent]);
   // Toque num aviso de sessão abre aquela sessão no terminal. Com o app
   // abrindo a frio pelo toque, o pedido espera os computadores carregarem.
   const pendingNotice = useRef<NoticeTarget | null>(null);
@@ -794,6 +818,86 @@ function AppContent() {
   useEffect(() => {
     if (storeState === 'ready' && pendingNotice.current) openNotice(pendingNotice.current);
   }, [openNotice, storeState]);
+
+  // QR de pareamento lido pela câmera do aparelho, que abre o app pelo link da
+  // decisão 083. Um link nunca pareia sozinho: o do celular para na tela
+  // Vincular a este computador e o do Broto na confirmação de Ligar um Broto,
+  // as duas com o aviso do link. Com o app bloqueado, a biometria vem antes.
+  //
+  // Pareamento em andamento na tela: a de vínculo, a câmera de Ligar um Broto
+  // ou a folha do Broto que a página abriu há pouco.
+  const pairingOnScreen = useCallback(() => {
+    const current = screenRef.current;
+    if (current.kind === 'pair' || brotoScanning.current) return true;
+    const intent = shellIntentRef.current;
+    const broto = brotoIntentAt.current;
+    return current.kind === 'shell' && intent?.kind === 'broto-qr' && broto?.id === intent.id &&
+      Date.now() - broto.at < BROTO_QR_LIFETIME_MS;
+  }, []);
+  const serveLink = useCallback(async () => {
+    const pending = linkPending.current;
+    if (!pending || linkBusy.current) return;
+    if (Date.now() - pending.at > LINK_PENDING_MAX_MS) {
+      linkPending.current = null;
+      return;
+    }
+    // Espera a lista de computadores e o app na frente, para a biometria aparecer.
+    const away = AppState.currentState === 'background' || AppState.currentState === 'inactive';
+    if (storeStateRef.current !== 'ready' || away) return;
+    linkPending.current = null;
+    if (pairingOnScreen()) {
+      logApp('info', 'pairing link ignored: a pairing is already in progress');
+      return;
+    }
+    linkBusy.current = true;
+    const allowed = await biometricSession.authorize('session', t('mobile.link.unlockReason')).catch(() => false);
+    if (!allowed || pairingOnScreen()) {
+      linkBusy.current = false;
+      logApp('info', 'pairing link dropped before the confirmation');
+      return;
+    }
+    if (pending.link.kind === 'desktop') {
+      leaveTo({ type: 'needs-pairing', link: pending.link.payload });
+      linkBusy.current = false;
+      return;
+    }
+    // O Broto continua ocupado até a confirmação fechar.
+    setBrotoLink(pending.link.payload);
+  }, [biometricSession, leaveTo, pairingOnScreen, t]);
+  const receiveLink = useCallback((link: PairLink) => {
+    if (linkBusy.current || linkPending.current || pairingOnScreen()) {
+      logApp('info', 'pairing link ignored: a pairing is already in progress');
+      return;
+    }
+    linkPending.current = { link, at: Date.now() };
+    void serveLink();
+  }, [pairingOnScreen, serveLink]);
+  const linkReceiver = useRef(receiveLink);
+  useEffect(() => { linkReceiver.current = receiveLink; }, [receiveLink]);
+  // Uma inscrição só, pela vida do app: o link da abertura é lido uma vez.
+  useEffect(() => watchPairLinks(link => linkReceiver.current(link)), []);
+  useEffect(() => {
+    storeStateRef.current = storeState;
+    if (storeState === 'ready') void serveLink();
+  }, [serveLink, storeState]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', next => {
+      if (next === 'active') void serveLink();
+    });
+    return () => subscription.remove();
+  }, [serveLink]);
+  const closeBrotoLink = useCallback(() => {
+    setBrotoLink(null);
+    linkBusy.current = false;
+  }, []);
+  // Continuar entrega o texto à mesma intenção do leitor interno; a página do
+  // computador segue com as confirmações de sempre.
+  const confirmBrotoLink = useCallback((desktop: DesktopEntry, payload: string) => {
+    setBrotoLink(null);
+    linkBusy.current = false;
+    if (findDesktop(storeRef.current, desktop.id)) openWithIntent(desktop, { kind: 'broto-qr', payload });
+  }, [openWithIntent]);
+  const trackBrotoScan = useCallback((scanning: boolean) => { brotoScanning.current = scanning; }, []);
   // Troca de computador pela barra da página: o proxy atual fica guardado pelo
   // prazo de sempre e fecha assim que o outro computador abrir; se ele falhar,
   // a volta ao anterior ainda reaproveita a página.
@@ -888,7 +992,7 @@ function AppContent() {
   const selected = screen.kind === 'shell' || screen.kind === 'offline' ? findDesktop(store, screen.desktopId) : null;
   const desktopList = <Desktops store={store} describe={describe} keptDesktopId={keptDesktopId} onDisconnect={disconnect}
     onForgetDesktop={forgetDesktop} onHome={() => dispatch({ type: 'show-home' })} onIntent={openWithIntent}
-    onOpen={openFromList} onPair={() => dispatch({ type: 'needs-pairing' })} onRename={rename} />;
+    onOpen={openFromList} onPair={() => dispatch({ type: 'needs-pairing' })} onRename={rename} onBrotoScan={trackBrotoScan} />;
   // Computadores do seletor na barra da página, com o mesmo estado da lista.
   const shellDesktops: ShellDesktop[] = store.desktops.map(desktop => {
     const connection = describe(desktop.id);
@@ -899,7 +1003,7 @@ function AppContent() {
   let content;
   if (screen.kind === 'pair') {
     content = <Pair device={device} initialError={screen.error} notice={screen.notice} onPaired={paired}
-      onCancel={() => dispatch({ type: 'show-home' })} />;
+      onCancel={() => dispatch({ type: 'show-home' })} link={screen.link} />;
   } else if (screen.kind === 'home' || screen.kind === 'loading') {
     // O carregamento já é o início, com o esqueleto até a loja ser lida.
     content = <Home store={store} storeState={screen.kind === 'loading' ? 'loading' : storeState} onRetryStore={() => void loadStore()}
@@ -946,7 +1050,14 @@ function AppContent() {
     );
   }
 
-  return <ThemeModeContext.Provider value={themeMode}><StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />{content}</ThemeModeContext.Provider>;
+  return (
+    <ThemeModeContext.Provider value={themeMode}>
+      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+      {content}
+      <BrotoLink desktops={store.desktops} onCancel={closeBrotoLink} onConfirm={confirmBrotoLink} payload={brotoLink}
+        suggestedId={activeDesktopId(store, keptDesktopId, describe)} />
+    </ThemeModeContext.Provider>
+  );
 }
 
 export default function App() {

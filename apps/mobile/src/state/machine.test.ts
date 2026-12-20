@@ -13,6 +13,9 @@ describe('mobile state transitions', () => {
     expect(transition(loading, { type: 'needs-pairing' })).toEqual({ kind: 'pair' });
     expect(transition(loading, { type: 'needs-pairing', error: 'Código inválido' })).toEqual({ kind: 'pair', error: 'Código inválido' });
     expect(transition(loading, { type: 'needs-pairing', notice: 'Vincule de novo' })).toEqual({ kind: 'pair', notice: 'Vincule de novo' });
+    expect(transition(loading, { type: 'needs-pairing', link: 'CIALAI2.AAAA' })).toEqual({ kind: 'pair', link: 'CIALAI2.AAAA' });
+    // O texto do link não sobrevive à saída da tela de vínculo.
+    expect(transition({ kind: 'pair', link: 'CIALAI2.AAAA' }, { type: 'show-home' })).toEqual({ kind: 'home' });
   });
 
   test('opens the desktop list and settings', () => {

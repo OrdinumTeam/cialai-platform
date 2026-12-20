@@ -15,8 +15,9 @@ import {
 } from 'cialai-tunnel';
 
 import { BROTO_QR_PREFIX } from '../bridge/messages';
-import { formatFingerprint } from '../desktops/format';
+import { formatDesktopName, formatFingerprint } from '../desktops/format';
 import { useI18n } from '../i18n';
+import { pairCodeFromText } from '../links/pair-link';
 import {
   advancePairProgress,
   initialPairProgress,
@@ -26,7 +27,7 @@ import {
 } from '../state/pair-progress';
 import { interpretTunnelEvent, reservePercent } from '../state/tunnel-events';
 import { useTokens } from '../theme';
-import { Card, Icon, PrimaryButton, SecondaryButton, StatusBadge, TOUCH_TARGET, radius, space, typography } from '../ui';
+import { Card, Icon, Notice, PrimaryButton, SecondaryButton, StatusBadge, TOUCH_TARGET, radius, space, typography } from '../ui';
 import { pairErrorMessage } from './pair-errors';
 
 type Props = {
@@ -35,6 +36,9 @@ type Props = {
   device: DeviceDescription;
   onPaired: (result: PairResult) => Promise<void>;
   onCancel?: () => void;
+  // Texto CIALAI2. tirado de um link que o sistema entregou. Ele passa pela
+  // mesma inspeção do leitor e sempre para na confirmação, com o aviso do link.
+  link?: string;
 };
 
 const STAGE_KEYS: Readonly<Record<PairStage, string>> = {
@@ -51,12 +55,15 @@ export const QR_SCANNER_SETTINGS: BarcodeSettings = { barcodeTypes: ['qr'] };
 // Depois disso na reserva, a tela explica a demora e mostra o tempo.
 export const PAIR_SLOW_HINT_MS = 8_000;
 
-export function Pair({ initialError, notice, device, onPaired, onCancel }: Props) {
+export function Pair({ initialError, notice, device, onPaired, onCancel, link }: Props) {
   const { colors } = useTokens();
   const { t } = useI18n();
   const [permission, requestPermission] = useCameraPermissions();
   const [inspection, setInspection] = useState<PairInspection | null>(null);
   const [rawPayload, setRawPayload] = useState('');
+  // O código na confirmação veio de um link, e não do leitor ou do Colar código.
+  const [fromLink, setFromLink] = useState(false);
+  const linkTaken = useRef(false);
   const [error, setError] = useState(initialError ?? '');
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -85,8 +92,10 @@ export function Pair({ initialError, notice, device, onPaired, onCancel }: Props
     };
   }, [busy]);
 
-  const inspect = useCallback(async (payload: string) => {
-    const clean = payload.trim();
+  // O leitor e o Colar código aceitam o texto puro e o link; o link vira o
+  // texto puro antes da inspeção de sempre.
+  const inspect = useCallback(async (payload: string, origin: 'reader' | 'link' = 'reader') => {
+    const clean = pairCodeFromText(payload.trim());
     if (!clean) return;
     // O QR de um Broto não vincula este celular: ele é lido em Computadores.
     if (clean.startsWith(BROTO_QR_PREFIX)) {
@@ -99,6 +108,7 @@ export function Pair({ initialError, notice, device, onPaired, onCancel }: Props
     try {
       const value = await inspectPairPayload(clean);
       setRawPayload(clean);
+      setFromLink(origin === 'link');
       setInspection(value);
     } catch (caught) {
       setError(pairErrorMessage(caught));
@@ -106,6 +116,14 @@ export function Pair({ initialError, notice, device, onPaired, onCancel }: Props
       setReading(false);
     }
   }, [t]);
+
+  // O link é inspecionado uma vez ao abrir a tela. Nada aqui pareia: só o
+  // botão Vincular da confirmação chama `pair`.
+  useEffect(() => {
+    if (!link || linkTaken.current) return;
+    linkTaken.current = true;
+    void inspect(link, 'link');
+  }, [inspect, link]);
 
   async function pasteCode() {
     await inspect(await Clipboard.getStringAsync());
@@ -145,6 +163,7 @@ export function Pair({ initialError, notice, device, onPaired, onCancel }: Props
   function resetCode() {
     setInspection(null);
     setRawPayload('');
+    setFromLink(false);
     dispatchProgress({ type: 'reading' });
   }
 
@@ -155,8 +174,13 @@ export function Pair({ initialError, notice, device, onPaired, onCancel }: Props
       <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
         <ScrollView contentContainerStyle={styles.confirmContent}>
           <Text accessibilityRole="header" style={[typography.largeTitle, { color: colors.text }]}>
-            {t('mobile.pair.confirmTitle', { name: inspection.desktop.name })}
+            {t('mobile.pair.confirmTitle', { name: formatDesktopName(inspection.desktop.name) })}
           </Text>
+          {fromLink ? (
+            <View style={styles.linkNotice}>
+              <Notice detail={t('mobile.link.pairDetail')} icon="circle-alert" title={t('mobile.link.title')} tone="warning" />
+            </View>
+          ) : null}
           {inspection.known ? (
             <View style={styles.known}>
               <StatusBadge label={t('mobile.pair.known')} tone="primary" variant="pill" />
@@ -279,6 +303,7 @@ const styles = StyleSheet.create({
   reading: { flexDirection: 'row', alignItems: 'center', gap: space.xs, marginTop: space.xxs },
   confirmContent: { flexGrow: 1, justifyContent: 'center', padding: space.xl, gap: space.xs },
   known: { marginTop: space.xs, gap: space.xs, alignItems: 'flex-start' },
+  linkNotice: { marginTop: space.sm },
   card: { marginTop: space.md, gap: space.xxs },
   label: { fontWeight: '600' },
   approval: { marginTop: space.sm, gap: space.xxs },

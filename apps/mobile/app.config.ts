@@ -7,6 +7,11 @@ type AppEnvironment = 'development' | 'preview' | 'production';
 const IOS_TOR_POD_VERSION = '409.11.2';
 // Serviço DNS-SD anunciado pelo computador e procurado pelo NWBrowser do iOS.
 const LAN_DISCOVERY_SERVICE = '_cialai._udp';
+// QR de pareamento como link, pela decisão 083: só este domínio e só os
+// caminhos /p e /b abrem o app. O leitor fica em src/links/pair-link.ts, e o
+// teste da configuração confere que os dois lados dizem o mesmo.
+export const PAIR_LINK_DOMAIN = 'cialai.com.br';
+export const PAIR_LINK_PATHS = ['/p', '/b'] as const;
 
 // Outfit, a fonte do site, um arquivo por peso. O iOS agrupa os cinco pela
 // família tipográfica "Outfit" gravada nos arquivos; no Android o plugin monta
@@ -63,6 +68,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       supportsTablet: false,
       // Algoritmos padrão fora da App Store da França dispensam documentação na Apple; ver a decisão 014.
       config: { usesNonExemptEncryption: false },
+      // Link universal verificado pelo arquivo apple-app-site-association do site.
+      // O identificador do app na Apple precisa da capacidade Associated Domains.
+      associatedDomains: [`applinks:${PAIR_LINK_DOMAIN}`],
       entitlements: {
         'com.apple.developer.default-data-protection':
           'NSFileProtectionCompleteUntilFirstUserAuthentication'
@@ -86,6 +94,15 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       },
       allowBackup: false,
       softwareKeyboardLayoutMode: 'resize',
+      // App Link verificado pelo assetlinks.json do site: um filtro só, https,
+      // o host exato e os dois caminhos exatos. O esquema cialai fica no filtro
+      // próprio do Expo e continua sem leitura, pela decisão 012.
+      intentFilters: [{
+        action: 'VIEW',
+        autoVerify: true,
+        category: ['BROWSABLE', 'DEFAULT'],
+        data: PAIR_LINK_PATHS.map(path => ({ scheme: 'https', host: PAIR_LINK_DOMAIN, path }))
+      }],
       // Os avisos locais dos ajustes pedem POST_NOTIFICATIONS no Android 13 ou mais novo.
       permissions: ['android.permission.CAMERA', 'android.permission.INTERNET', 'android.permission.USE_BIOMETRIC',
         'android.permission.POST_NOTIFICATIONS'],

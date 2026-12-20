@@ -1,3 +1,11 @@
+// Nome do computador como texto para a tela de confirmação: sem caracteres de
+// controle nem de direção do texto, que mudariam o que a pessoa lê, e no
+// máximo o tamanho que o núcleo aceita.
+const NAME_HIDDEN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+export function formatDesktopName(name: string, max = 48): string {
+  return [...name.replace(NAME_HIDDEN, '')].slice(0, max).join('').trim();
+}
+
 // Impressão digital em grupos de quatro caracteres, para conferir com o computador.
 export function formatFingerprint(fingerprint: string): string {
   const clean = fingerprint.toLowerCase().replace(/[^0-9a-f]/g, '');

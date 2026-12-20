@@ -10,7 +10,9 @@ export type OfflineReason =
 
 export type AppScreen =
   | { kind: 'loading' }
-  | { kind: 'pair'; error?: string; notice?: string }
+  // `link` é o texto CIALAI2. de um link do sistema: vale só para esta tela de
+  // vínculo, que o inspeciona e para na confirmação.
+  | { kind: 'pair'; error?: string; notice?: string; link?: string }
   // Tela inicial: destino do voltar de todas as outras telas da casca.
   | { kind: 'home' }
   | { kind: 'desktops' }
@@ -23,7 +25,7 @@ export type AppScreen =
   | { kind: 'offline'; desktopId: string; reason: OfflineReason };
 
 export type AppAction =
-  | { type: 'needs-pairing'; error?: string; notice?: string }
+  | { type: 'needs-pairing'; error?: string; notice?: string; link?: string }
   | { type: 'show-home' }
   | { type: 'show-desktops' }
   | { type: 'show-settings' }
@@ -49,7 +51,8 @@ export function transition(screen: AppScreen, action: AppAction): AppScreen {
       return {
         kind: 'pair',
         ...(action.error ? { error: action.error } : {}),
-        ...(action.notice ? { notice: action.notice } : {})
+        ...(action.notice ? { notice: action.notice } : {}),
+        ...(action.link ? { link: action.link } : {})
       };
     case 'show-home': return { kind: 'home' };
     case 'show-desktops': return { kind: 'desktops' };

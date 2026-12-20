@@ -45,4 +45,12 @@ describe('local proxy URL policy', () => {
     expect(isSafeExternalUrl('http://example.com')).toBe(false);
     expect(isSafeExternalUrl('cialai://settings')).toBe(false);
   });
+
+  test('never hands a pairing address of the site to the system', () => {
+    expect(isSafeExternalUrl('https://cialai.com.br/')).toBe(true);
+    expect(isSafeExternalUrl('https://cialai.com.br/blog')).toBe(true);
+    expect(isSafeExternalUrl(`https://cialai.com.br/p#CIALAI2.${'A'.repeat(40)}`)).toBe(false);
+    expect(isSafeExternalUrl(`https://cialai.com.br/b#CIALAIQ1.${'A'.repeat(40)}`)).toBe(false);
+    expect(isSafeExternalUrl('https://CIALAI.com.br/P')).toBe(false);
+  });
 });

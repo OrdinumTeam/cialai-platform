@@ -27,9 +27,31 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let window = UIWindow(windowScene: windowScene)
     self.window = window
     appDelegate.window = window
+    // Com cenas, o link que abriu o app chega aqui e não nas opções da
+    // abertura, e o evento sai antes de o JavaScript ouvir. Copiado para as
+    // opções, o getInitialURL do Linking o encontra; a repetição é descartada no app.
+    appDelegate.launchOptions = SceneDelegate.launchOptions(appDelegate.launchOptions, adding: connectionOptions)
     factory.startReactNative(withModuleName: "main", in: window, launchOptions: appDelegate.launchOptions)
     open(urls: connectionOptions.urlContexts)
     for activity in connectionOptions.userActivities { continueActivity(activity) }
+  }
+
+  // As chaves que o RCTLinkingManager lê em getInitialURL: a atividade web do
+  // link universal ou a URL aberta.
+  static func launchOptions(_ base: [UIApplication.LaunchOptionsKey: Any]?,
+                            adding connection: UIScene.ConnectionOptions) -> [UIApplication.LaunchOptionsKey: Any]? {
+    var options = base ?? [:]
+    if let activity = connection.userActivities.first(where: {
+      $0.activityType == NSUserActivityTypeBrowsingWeb && $0.webpageURL != nil
+    }) {
+      options[.userActivityDictionary] = [
+        UIApplication.LaunchOptionsKey.userActivityType.rawValue: activity.activityType,
+        "UIApplicationLaunchOptionsUserActivityKey": activity
+      ] as [String: Any]
+    } else if let url = connection.urlContexts.first?.url {
+      options[.url] = url
+    }
+    return options.isEmpty ? base : options
   }
 
   func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

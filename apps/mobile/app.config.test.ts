@@ -5,7 +5,8 @@ import type { ConfigContext } from 'expo/config';
 
 import { SUPPORTED_LOCALES, dictionaries } from '@cialai/i18n';
 
-import buildConfig from './app.config';
+import buildConfig, { PAIR_LINK_DOMAIN, PAIR_LINK_PATHS } from './app.config';
+import { PAIR_LINK_HOST, PAIR_LINK_PATHS as READER_PATHS, readPairLink } from './src/links/pair-link';
 
 const context = { config: {} } as ConfigContext;
 
@@ -59,6 +60,35 @@ describe('Expo app config', () => {
     expect(config.android?.blockedPermissions).toContain('android.permission.RECEIVE_BOOT_COMPLETED');
     expect(JSON.stringify(config.plugins)).not.toContain('expo-notifications');
     expect(config.ios?.entitlements).not.toHaveProperty('aps-environment');
+  });
+
+  test('opens the pairing link only for the exact domain and the two paths the reader accepts', () => {
+    const config = buildConfig(context);
+    expect(config.ios?.associatedDomains).toEqual(['applinks:cialai.com.br']);
+    expect(config.android?.intentFilters).toEqual([{
+      action: 'VIEW',
+      autoVerify: true,
+      category: ['BROWSABLE', 'DEFAULT'],
+      data: [
+        { scheme: 'https', host: 'cialai.com.br', path: '/p' },
+        { scheme: 'https', host: 'cialai.com.br', path: '/b' }
+      ]
+    }]);
+    // Sem prefixo nem padrão de caminho: só /p e /b exatos abrem o app.
+    expect(JSON.stringify(config.android?.intentFilters)).not.toMatch(/pathPrefix|pathPattern|http"/);
+    expect(PAIR_LINK_DOMAIN).toBe(PAIR_LINK_HOST);
+    expect([...PAIR_LINK_PATHS]).toEqual([...READER_PATHS]);
+    for (const path of PAIR_LINK_PATHS) {
+      const payload = path === '/p' ? 'CIALAI2.AAAA' : 'CIALAIQ1.AAAA';
+      expect(readPairLink(`https://${PAIR_LINK_DOMAIN}${path}#${payload}`)?.payload).toBe(payload);
+    }
+  });
+
+  test('keeps the cialai scheme reserved without a pairing reader, as decision 012 asks', () => {
+    const config = buildConfig(context);
+    expect(config.scheme).toBe('cialai');
+    expect(JSON.stringify(config.android?.intentFilters)).not.toContain('cialai"');
+    expect(readPairLink('cialai://p#CIALAI2.AAAA')).toBeNull();
   });
 
   test('localizes native permission prompts from the shared dictionaries', () => {

@@ -2,6 +2,7 @@ import { beforeEach, expect, jest, test } from '@jest/globals';
 import { act, create } from 'react-test-renderer';
 import { Linking, Text } from 'react-native';
 
+import { BrotoLink } from './BrotoLink';
 import { Desktops } from './Desktops';
 import { Home } from './Home';
 import { Offline } from './Offline';
@@ -183,6 +184,93 @@ test('Pair points a Broto QR to the computer menu instead of pairing with it', a
   await act(async () => tree.unmount());
 });
 
+const LINK_PAYLOAD = `CIALAI2.${'eyJ2IjoyfQ'.repeat(8)}_-`;
+const PAIR_LINK = `https://cialai.com.br/p#${LINK_PAYLOAD}`;
+const phone = { name: 'iPhone', model: 'iPhone16,1', platform: 'ios', app: '1.0.0' };
+const inspected = name => ({ v: 2, desktop: { id: desktopId, name, fingerprint: '0123456789abcdef' },
+  expiresAt: 1_800_000_000, candidates: 3, known: false, approvalCode: '' });
+
+test('Pair reads the link form of the QR from the camera and from Colar código as the bare text', async () => {
+  mockCamera.granted = true;
+  mockInspect.mockResolvedValue(inspected('Mac de Foco'));
+  const clipboard = require('expo-clipboard');
+  let tree;
+  await act(async () => { tree = create(<Pair device={phone} onPaired={async () => {}} />); });
+  await act(async () => { tree.root.findByType('CameraView').props.onBarcodeScanned({ data: ` ${PAIR_LINK}\n` }); });
+  expect(mockInspect).toHaveBeenLastCalledWith(LINK_PAYLOAD);
+  expect(text(tree)).toMatch(/Vincular a Mac de Foco\?/);
+  // Lido pelo próprio app, o QR não vem de um link do sistema: sem o aviso.
+  expect(text(tree)).not.toMatch(/Pedido vindo de um link/);
+  await act(async () => { pressable(tree, 'Ler outro código').props.onPress(); });
+
+  clipboard.getStringAsync.mockResolvedValueOnce(PAIR_LINK);
+  await act(async () => { await pressable(tree, 'Colar código').props.onPress(); });
+  expect(mockInspect).toHaveBeenLastCalledWith(LINK_PAYLOAD);
+  expect(text(tree)).toMatch(/Vincular a Mac de Foco\?/);
+  await act(async () => { pressable(tree, 'Ler outro código').props.onPress(); });
+
+  // O link do Broto lido aqui leva ao mesmo aviso do texto puro do Broto.
+  await act(async () => {
+    tree.root.findByType('CameraView').props.onBarcodeScanned({ data: `https://cialai.com.br/b#CIALAIQ1.${'A'.repeat(40)}` });
+  });
+  expect(text(tree)).toMatch(/Este QR é de um Broto/);
+  expect(mockInspect).toHaveBeenCalledTimes(2);
+  expect(mockPair).not.toHaveBeenCalled();
+  await act(async () => tree.unmount());
+});
+
+test('Pair opened by a link stops at the confirmation with the link warning and pairs only on Vincular', async () => {
+  mockInspect.mockResolvedValue(inspected('Mac\u202Eocof\u202C de Foco'));
+  mockPair.mockResolvedValue({ desktopId, deviceId: 'dev_AAAAAAAAAAAAAAAAAAAAAA', token: 'cdt1.x', transport: 'direct',
+    desktop: { id: desktopId, name: 'Mac de Foco', fingerprint: '0123456789abcdef' } });
+  const onPaired = jest.fn(async () => {});
+  let tree;
+  await act(async () => { tree = create(<Pair device={phone} link={LINK_PAYLOAD} onPaired={onPaired} />); });
+  expect(mockInspect).toHaveBeenCalledTimes(1);
+  expect(mockInspect).toHaveBeenCalledWith(LINK_PAYLOAD);
+  // O nome aparece como texto, sem as marcas que invertem a leitura.
+  expect(text(tree)).toMatch(/Vincular a Macocof de Foco\?/);
+  expect(text(tree)).toMatch(/Pedido vindo de um link/);
+  expect(text(tree)).toMatch(/Continue só se você estiver diante da tela do computador que mostra este QR\./);
+  expect(text(tree)).not.toContain(LINK_PAYLOAD.slice(8));
+  expect(text(tree)).not.toMatch(forbiddenPunctuation);
+  expect(mockPair).not.toHaveBeenCalled();
+
+  // Remontar com o mesmo texto não inspeciona de novo nem pareia.
+  await act(async () => { tree.update(<Pair device={phone} link={LINK_PAYLOAD} onPaired={onPaired} />); });
+  expect(mockInspect).toHaveBeenCalledTimes(1);
+  expect(mockPair).not.toHaveBeenCalled();
+
+  await act(async () => { await pressable(tree, 'Vincular').props.onPress(); });
+  expect(mockPair).toHaveBeenCalledTimes(1);
+  expect(mockPair).toHaveBeenCalledWith(LINK_PAYLOAD, phone);
+  expect(onPaired).toHaveBeenCalledTimes(1);
+  await act(async () => tree.unmount());
+});
+
+test('Pair opened by a link in English and Spanish warns in the language of the app', async () => {
+  mockInspect.mockResolvedValue(inspected('Studio'));
+  for (const [locale, warning] of [['en', /Request from a link/], ['es', /Solicitud desde un enlace/]]) {
+    await setLocale(locale);
+    let tree;
+    await act(async () => { tree = create(<Pair device={phone} link={LINK_PAYLOAD} onPaired={async () => {}} />); });
+    expect(text(tree)).toMatch(warning);
+    expect(text(tree)).not.toMatch(forbiddenPunctuation);
+    await act(async () => tree.unmount());
+  }
+});
+
+test('Pair opened by an expired link shows the translated error and never the code', async () => {
+  mockInspect.mockRejectedValue(Object.assign(new Error(`bad ${LINK_PAYLOAD}`), { code: 'payload_expired' }));
+  let tree;
+  await act(async () => { tree = create(<Pair device={phone} link={LINK_PAYLOAD} onPaired={async () => {}} />); });
+  expect(text(tree)).toMatch(/Este código expirou/);
+  expect(text(tree)).not.toContain(LINK_PAYLOAD.slice(8));
+  expect(text(tree)).not.toMatch(/Pedido vindo de um link/);
+  expect(mockPair).not.toHaveBeenCalled();
+  await act(async () => tree.unmount());
+});
+
 test('Pair maps a pairing failure without exposing the native message', async () => {
   mockInspect.mockRejectedValue(Object.assign(new Error('segredo'), { code: 'payload_expired' }));
   let tree;
@@ -334,6 +422,83 @@ test('Desktops connects a Broto from the QR the camera reads, only for that comp
   expect(props.onIntent).toHaveBeenCalledTimes(1);
   expect(props.onIntent).toHaveBeenCalledWith(store.desktops[0], { kind: 'broto-qr', payload });
   expect(tree.root.findAllByType('CameraView')).toHaveLength(0);
+  await act(async () => tree.unmount());
+});
+
+test('Desktops reads the link form of the Broto QR and refuses the phone link', async () => {
+  mockCamera.granted = true;
+  const payload = `CIALAIQ1.${'A'.repeat(40)}_-`;
+  const props = desktopsProps({ onBrotoScan: jest.fn() });
+  let tree;
+  await act(async () => { tree = create(<Desktops {...props} />); });
+  await act(async () => { labelled(tree, 'Opções de Mac de Foco').props.onPress(); });
+  await act(async () => { pressable(tree, 'Ligar um Broto').props.onPress(); });
+  // A câmera aberta conta como pareamento em andamento para os links.
+  expect(props.onBrotoScan).toHaveBeenLastCalledWith(true);
+  const read = tree.root.findByType('CameraView').props.onBarcodeScanned;
+  await act(async () => { read({ data: PAIR_LINK }); });
+  expect(text(tree)).toMatch(/Este QR não é de um Broto/);
+  await act(async () => { read({ data: `https://cialai.com.br.evil.com/b#${payload}` }); });
+  expect(props.onIntent).not.toHaveBeenCalled();
+  await act(async () => { read({ data: `https://cialai.com.br/b#${payload}` }); });
+  expect(props.onIntent).toHaveBeenCalledWith(store.desktops[0], { kind: 'broto-qr', payload });
+  expect(props.onBrotoScan).toHaveBeenLastCalledWith(false);
+  await act(async () => tree.unmount());
+});
+
+test('BrotoLink asks which computer controls the Broto, warns about the link and hands the text over only on Continuar', async () => {
+  const payload = `CIALAIQ1.${'Q'.repeat(60)}`;
+  const onConfirm = jest.fn();
+  const onCancel = jest.fn();
+  let tree;
+  await act(async () => {
+    tree = create(<BrotoLink desktops={store.desktops} onCancel={onCancel} onConfirm={onConfirm} payload={payload} suggestedId={desktopId} />);
+  });
+  expect(text(tree)).toMatch(/Ligar um Broto\?/);
+  expect(text(tree)).toMatch(/Pedido vindo de um link/);
+  expect(text(tree)).toMatch(/Continue só se você estiver diante da tela do Broto que mostra este QR\./);
+  expect(text(tree)).toMatch(/Computador que vai controlar o Broto/);
+  expect(text(tree)).toMatch(/O Broto vai ser controlado por Mac de Foco\./);
+  expect(text(tree)).not.toContain(payload);
+  expect(text(tree)).not.toMatch(forbiddenPunctuation);
+  expect(onConfirm).not.toHaveBeenCalled();
+  await act(async () => { pressable(tree, 'Estúdio').props.onPress(); });
+  expect(text(tree)).toMatch(/O Broto vai ser controlado por Estúdio\./);
+  await act(async () => { pressable(tree, 'Continuar').props.onPress(); });
+  expect(onConfirm).toHaveBeenCalledWith(store.desktops[1], payload);
+  await act(async () => { pressable(tree, 'Cancelar').props.onPress(); });
+  expect(onCancel).toHaveBeenCalledTimes(1);
+
+  // Sem texto, nada aparece.
+  await act(async () => {
+    tree.update(<BrotoLink desktops={store.desktops} onCancel={onCancel} onConfirm={onConfirm} payload={null} suggestedId={desktopId} />);
+  });
+  expect(text(tree)).toBe('');
+  await act(async () => tree.unmount());
+});
+
+test('BrotoLink with a single computer goes straight to it and without one only explains', async () => {
+  const payload = `CIALAIQ1.${'Q'.repeat(60)}`;
+  const onConfirm = jest.fn();
+  const onCancel = jest.fn();
+  let tree;
+  await act(async () => {
+    tree = create(<BrotoLink desktops={[store.desktops[1]]} onCancel={onCancel} onConfirm={onConfirm} payload={payload} suggestedId={desktopId} />);
+  });
+  expect(text(tree)).not.toMatch(/Computador que vai controlar o Broto/);
+  expect(text(tree)).toMatch(/O Broto vai ser controlado por Estúdio\./);
+  await act(async () => { pressable(tree, 'Continuar').props.onPress(); });
+  expect(onConfirm).toHaveBeenCalledWith(store.desktops[1], payload);
+  await act(async () => tree.unmount());
+
+  await act(async () => {
+    tree = create(<BrotoLink desktops={[]} onCancel={onCancel} onConfirm={onConfirm} payload={payload} suggestedId={null} />);
+  });
+  expect(text(tree)).toMatch(/Para ligar um Broto, vincule antes este celular a um computador\./);
+  expect(pressable(tree, 'Continuar')).toBeUndefined();
+  await act(async () => { pressable(tree, 'Fechar').props.onPress(); });
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  expect(onConfirm).toHaveBeenCalledTimes(1);
   await act(async () => tree.unmount());
 });
 

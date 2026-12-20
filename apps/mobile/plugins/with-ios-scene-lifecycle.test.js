@@ -83,3 +83,16 @@ test('the scene delegate creates the window on the scene, starts React Native an
   expect(SCENE_DELEGATE_SWIFT).toContain('openURLContexts');
   expect(SCENE_DELEGATE_SWIFT).toContain('RCTLinkingManager.application(UIApplication.shared, continue: activity');
 });
+
+// Com cenas, o link universal que abre o app a frio não vem nas opções da
+// abertura, que é onde o getInitialURL do React Native procura.
+test('the link that opens the app cold reaches the opening options before React Native starts', () => {
+  const copy = SCENE_DELEGATE_SWIFT.indexOf('appDelegate.launchOptions = SceneDelegate.launchOptions(appDelegate.launchOptions, adding: connectionOptions)');
+  expect(copy).toBeGreaterThan(-1);
+  expect(copy).toBeLessThan(SCENE_DELEGATE_SWIFT.indexOf('factory.startReactNative('));
+  expect(SCENE_DELEGATE_SWIFT).toContain('$0.activityType == NSUserActivityTypeBrowsingWeb && $0.webpageURL != nil');
+  expect(SCENE_DELEGATE_SWIFT).toContain('options[.userActivityDictionary]');
+  expect(SCENE_DELEGATE_SWIFT).toContain('UIApplication.LaunchOptionsKey.userActivityType.rawValue: activity.activityType');
+  expect(SCENE_DELEGATE_SWIFT).toContain('"UIApplicationLaunchOptionsUserActivityKey": activity');
+  expect(SCENE_DELEGATE_SWIFT).toContain('options[.url] = url');
+});

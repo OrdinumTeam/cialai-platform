@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { act, create } from 'react-test-renderer';
-import { Alert, AppState, Text } from 'react-native';
+import { Alert, AppState, Linking, Text } from 'react-native';
 
 import App, { HOME_PROXY_GRACE_MS, SHELL_RECONNECT_DEADLINE_MS } from './App';
 import { setLocale } from './src/i18n';
@@ -21,6 +21,7 @@ const mockTunnel = {
   setKeepAliveText: jest.fn()
 };
 const mockHealth = jest.fn(async () => true);
+const mockAuthenticate = jest.fn(async () => ({ success: true }));
 const mockStore = {
   load: jest.fn(),
   save: jest.fn(async () => {}),
@@ -67,6 +68,7 @@ jest.mock('react-native-safe-area-context', () => require('react-native-safe-are
 jest.mock('react-native-webview', () => ({ WebView: 'WebView' }));
 jest.mock('expo-camera', () => ({ CameraView: 'CameraView', useCameraPermissions: () => [{ granted: false }, jest.fn()] }));
 jest.mock('expo-clipboard', () => ({ getStringAsync: jest.fn(async () => '') }));
+jest.mock('expo-local-authentication', () => ({ authenticateAsync: options => mockAuthenticate(options) }));
 jest.mock('expo-notifications', () => ({
   setNotificationHandler: jest.fn(),
   setNotificationChannelAsync: jest.fn(async () => null),
@@ -779,3 +781,147 @@ test('tapping a session notice with the terminal open sends the intent to the lo
   expect(webViewMounts.at(-1)).toBe(node);
   await act(async () => tree.unmount());
 });
+
+// QR de pareamento como link, decisão 083. O sistema entrega o endereço; o app
+// só tira o texto dele e sempre para numa confirmação com o aviso do link.
+const LINK_DESKTOP = `CIALAI2.${'eyJ2IjoyfQ'.repeat(8)}_-`;
+const LINK_BROTO = `CIALAIQ1.${'eyJ2IjoxfQ'.repeat(8)}-_`;
+const PAIR_LINK = `https://cialai.com.br/p#${LINK_DESKTOP}`;
+const BROTO_LINK = `https://cialai.com.br/b#${LINK_BROTO}`;
+const tunnelModule = () => require('cialai-tunnel');
+const linkHandler = () => Linking.addEventListener.mock.calls.filter(([type]) => type === 'url').at(-1)[1];
+async function deliverLink(url) {
+  await act(async () => { linkHandler()({ url }); });
+  await flush();
+}
+// Nada do texto do link fica em log, armazenamento ou na loja de computadores.
+function expectNoTrace(secret) {
+  const tail = secret.slice(secret.indexOf('.') + 1);
+  expect(JSON.stringify(recentDiagnostics())).not.toContain(tail);
+  expect(JSON.stringify([...mockSecure.values()])).not.toContain(tail);
+  expect(JSON.stringify(mockStore.save.mock.calls)).not.toContain(tail);
+}
+
+beforeEach(() => {
+  mockAuthenticate.mockReset();
+  mockAuthenticate.mockResolvedValue({ success: true });
+  tunnelModule().inspectPairPayload.mockReset();
+  tunnelModule().pair.mockReset();
+  tunnelModule().inspectPairPayload.mockResolvedValue({ v: 2, desktop: { id: 'd_BBBBBBBBBBBBBBBBBBBBBB', name: 'Estúdio', fingerprint: 'fedcba9876543210' },
+    expiresAt: 1_800_000_000, candidates: 2, known: false, approvalCode: '' });
+});
+
+test('a phone pairing link asks for the biometrics first and stops at the confirmation with the link warning', async () => {
+  Linking.getInitialURL.mockResolvedValueOnce(PAIR_LINK);
+  const tree = await render({ home: true });
+  expect(mockAuthenticate).toHaveBeenCalledTimes(1);
+  expect(mockAuthenticate.mock.calls[0][0].promptMessage).toBe('Confirmar o pedido vindo de um link');
+  expect(tunnelModule().inspectPairPayload).toHaveBeenCalledWith(LINK_DESKTOP);
+  expect(text(tree)).toMatch(/Vincular a Estúdio\?/);
+  expect(text(tree)).toMatch(/Pedido vindo de um link/);
+  expect(text(tree)).toMatch(/diante da tela do computador que mostra este QR/);
+  expect(tunnelModule().pair).not.toHaveBeenCalled();
+
+  // A segunda entrega do mesmo link, pelo evento, é descartada.
+  await deliverLink(PAIR_LINK);
+  // Outro link com o vínculo aberto é ignorado: a confirmação continua a do primeiro.
+  await deliverLink(`https://cialai.com.br/p#CIALAI2.${'Z'.repeat(80)}`);
+  await advance(30_000);
+  expect(mockAuthenticate).toHaveBeenCalledTimes(1);
+  expect(tunnelModule().inspectPairPayload).toHaveBeenCalledTimes(1);
+  expect(tunnelModule().pair).not.toHaveBeenCalled();
+  expect(text(tree)).toMatch(/Vincular a Estúdio\?/);
+  expectNoTrace(LINK_DESKTOP);
+  await act(async () => tree.unmount());
+});
+
+test('a pairing link that fails the biometrics never reaches the confirmation', async () => {
+  mockAuthenticate.mockResolvedValue({ success: false });
+  const tree = await render({ home: true });
+  await deliverLink(PAIR_LINK);
+  expect(mockAuthenticate).toHaveBeenCalledTimes(1);
+  expect(tree.root.findAllByType(Pair)).toHaveLength(0);
+  expect(tunnelModule().inspectPairPayload).not.toHaveBeenCalled();
+  expect(text(tree)).toMatch(/Mac de Foco/);
+  expectNoTrace(LINK_DESKTOP);
+  await act(async () => tree.unmount());
+});
+
+test('with the biometrics turned off a pairing link goes to the confirmation without a prompt, and still waits for Vincular', async () => {
+  mockSecure.set('cialai.biometrics', 'off');
+  const tree = await render({ home: true });
+  await deliverLink(PAIR_LINK);
+  expect(mockAuthenticate).not.toHaveBeenCalled();
+  expect(text(tree)).toMatch(/Pedido vindo de um link/);
+  expect(tunnelModule().pair).not.toHaveBeenCalled();
+  // Voltar ao início descarta o texto do link: abrir o vínculo de novo não o reaproveita.
+  await act(async () => { tree.root.findAllByType(Pair)[0].props.onCancel(); });
+  await flush();
+  await press(tree, 'Vincular computador');
+  expect(tree.root.findAllByType(Pair)[0].props.link).toBeUndefined();
+  expect(tunnelModule().inspectPairPayload).toHaveBeenCalledTimes(1);
+  await act(async () => tree.unmount());
+});
+
+test('malformed, look alike and scheme links are ignored without a prompt or a crash', async () => {
+  const tree = await render({ home: true });
+  for (const url of [
+    `http://cialai.com.br/p#${LINK_DESKTOP}`,
+    `https://cialai.com.br.evil.com/p#${LINK_DESKTOP}`,
+    `https://cialai.com.br/b#${LINK_DESKTOP}`,
+    `https://cialai.com.br/p?${LINK_DESKTOP}`,
+    `cialai://pair#${LINK_DESKTOP}`,
+    'https://cialai.com.br/p#',
+    `https://cialai.com.br/p#CIALAI2.${'A'.repeat(3_000)}`,
+    undefined
+  ]) await deliverLink(url);
+  expect(mockAuthenticate).not.toHaveBeenCalled();
+  expect(tunnelModule().inspectPairPayload).not.toHaveBeenCalled();
+  expect(tree.root.findAllByType(Pair)).toHaveLength(0);
+  expect(text(tree)).not.toContain(LINK_DESKTOP.slice(8));
+  await act(async () => tree.unmount());
+});
+
+test('a Broto link waits for the computers, confirms the controlling computer and hands the text to the broto-qr intent', async () => {
+  let loaded;
+  mockStore.load.mockReturnValue(new Promise(resolve => { loaded = resolve; }));
+  Linking.getInitialURL.mockResolvedValueOnce(BROTO_LINK);
+  const tree = await render({ home: true });
+  // Sem a lista de computadores ainda, nada é pedido.
+  expect(mockAuthenticate).not.toHaveBeenCalled();
+  await act(async () => { loaded({ store: stored, legacyDiscarded: false }); });
+  await flush();
+  expect(mockAuthenticate).toHaveBeenCalledTimes(1);
+  expect(text(tree)).toMatch(/Ligar um Broto\?/);
+  expect(text(tree)).toMatch(/Pedido vindo de um link/);
+  expect(text(tree)).toMatch(/O Broto vai ser controlado por Mac de Foco\./);
+  expect(text(tree)).not.toContain(LINK_BROTO.slice(9));
+  expect(mockTunnel.connect).not.toHaveBeenCalled();
+
+  await act(async () => { pressable(tree, 'Continuar').props.onPress(); });
+  await flush();
+  expect(mockTunnel.connect).toHaveBeenCalledWith(desktopId);
+  const shell = tree.root.findAll(node => node.props.intent?.kind === 'broto-qr')[0];
+  expect(shell.props.intent).toMatchObject({ kind: 'broto-qr', payload: LINK_BROTO });
+  expect(text(tree)).not.toMatch(/Ligar um Broto\?/);
+
+  // A folha do Broto na página ainda corre: um link novo é ignorado.
+  await deliverLink(PAIR_LINK);
+  expect(mockAuthenticate).toHaveBeenCalledTimes(1);
+  expect(tree.root.findAllByType(Pair)).toHaveLength(0);
+  expectNoTrace(LINK_BROTO);
+  await act(async () => tree.unmount());
+});
+
+test('cancelling the Broto link confirmation sends nothing to any computer', async () => {
+  const tree = await render({ home: true });
+  await deliverLink(BROTO_LINK);
+  expect(text(tree)).toMatch(/Ligar um Broto\?/);
+  await act(async () => { pressable(tree, 'Cancelar').props.onPress(); });
+  await flush();
+  expect(text(tree)).not.toMatch(/Ligar um Broto\?/);
+  expect(mockTunnel.connect).not.toHaveBeenCalled();
+  expect(tree.root.findAll(node => node.props.intent?.kind === 'broto-qr')).toHaveLength(0);
+  await act(async () => tree.unmount());
+});
+

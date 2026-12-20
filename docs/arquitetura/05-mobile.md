@@ -21,6 +21,7 @@ Os apps iOS e Android do Cialai são a casca Expo do iPhone do Control, em `$CON
 | Roteiro Android 4.7 | Preparado | Treze cenários de rede e quatro verificações Android estão sem resultado de aparelho |
 | Relatório de pré lançamento | Pendente | Depende de AAB assinado na conta do Play |
 | Avisos locais | Preparado | `expo-notifications` dispara, pela decisão 049, avisos de sessão finalizada e de limite de uso quando chega um retrato novo do computador. Desde 18/10/2026 também avisa a sessão que pede atenção: o sino, o aviso do terminal, o comando que terminou fora da tela, o agente aguardando ou pedindo permissão e a resposta pronta, com o nome e a cor da sessão, e o toque abre a sessão. A lógica tem testes, mas build nativo, pedido de permissão e entrega no aparelho continuam pendentes |
+| QR como link | Preparado | Desde 20/12/2026, pela decisão 083 e a tarefa QRL-2, o app lê o link `https://cialai.com.br/p#` e `/b#`, além do texto puro; leitor, confirmação e configuração nativa têm testes e introspecção do Expo, mas link verificado, câmera do sistema e abertura a frio só se provam no aparelho |
 | Materiais das lojas | Preparado | Políticas, respostas, textos e plano de capturas existem; auditoria dos binários, URLs e submissões estão pendentes |
 
 ## Ponto de partida
@@ -79,7 +80,7 @@ Mudança de rede pelo NetInfo chama `NotifyNetworkChange`. Mudança de alcance �
 
 | Tela | Conteúdo |
 | --- | --- |
-| Pair | Leitor de QR em tela cheia por `CameraView` com `barcodeScannerSettings` só `qr` e `onBarcodeScanned` desligado após a primeira leitura; texto "Abra Vincular celular no computador"; botão de colar o texto do QR para quem prefere; permissão da câmera pedida aqui com o texto explicando o uso |
+| Pair | Leitor de QR em tela cheia por `CameraView` com `barcodeScannerSettings` só `qr` e `onBarcodeScanned` desligado após a primeira leitura; texto "Abra Vincular celular no computador"; botão de colar o texto do QR para quem prefere; o leitor e o colar aceitam o texto puro e o link; permissão da câmera pedida aqui com o texto explicando o uso |
 | Confirmação | "Vincular a <nome do desktop>?", com a impressão digital do computador para conferir com a exibida no computador; com aprovação exigida, a pessoa confere o código de 4 dígitos no computador; progresso: lendo código, procurando na rede local, conectando pela internet, conectando pela reserva, confirmando |
 | Início | Título grande, card Continuar com o último computador, ponto de estado, badge Direta ou Reserva e Desconectar enquanto o proxy está guardado; cards Computadores com a contagem, Vincular, Terminal e Ajustes, com glifos desenhados com `View`; destino de todo voltar |
 | Desktops | Lista de computadores com nome, estado, último acesso e badge Direta ou Reserva; tocar abre `shell`; menu com renomear, esquecer, e `Vincular outro`; barra com Início e Ajustes |
@@ -88,6 +89,20 @@ Mudança de rede pelo NetInfo chama `NotifyNetworkChange`. Mudança de alcance �
 | Projetos | Atalhos das pastas de cada computador a partir do retrato; na folha da pasta, cada sessão aberta aparece com a barra de 4 px e o ícone solto no tom dela, rosa sem cor, como o card do desktop: favoritos na ordem do usuário, recentes e o restante, com busca e filtro por computador. Em grade, o padrão, cada pasta é o cartão com capa; em lista, uma linha com a pasta pequena, nome, caminho curto, computador e sessões abertas, chevron e o mesmo menu. A ação do cabeçalho mostra o ícone da vista para a qual se troca e a escolha fica no Secure Store em `cialai.projectsView` |
 | Agentes | Todas as contas do Codex e do Claude Code do computador escolhido numa lista plana, como a Barra de IA do desktop, a partir do retrato da decisão 046: cada linha com o glifo do agente em tinta de texto, o rótulo da conta, o nome do agente, o plano, o selo Em uso na conta que as sessões novas usam, a janela principal com percentual e barra e o semanal nos três estados da Barra de IA, com número, Sem limite semanal ou Sem leitura semanal, pelo `weeklyState` do retrato; as em uso vêm primeiro e o resto segue a ordem do computador; as faixas são as do desktop desde 18/10/2026, âmbar de 60% a 79%, só com a borda, e vermelho de 80% em diante, com borda e selo. Tocar na linha abre a folha com todas as janelas e a hora da renovação; um agente sem conta ganha um card com Adicionar conta, e o mais do cabeçalho abre o terminal com o pedido `profiles`, onde a troca e a criação acontecem. Sem leitura, a frase do estado substitui o número |
 | Ajustes | Aparência em três cartões, idioma, biometria, avisos locais com interruptores, nível de log, folhas de diagnóstico avançado e de informações técnicas, versão e licenças de código aberto; tudo persiste no Secure Store, inclusive o nível de log; voltar leva ao Início |
+
+## Entrada por link
+
+Pela decisão 083, o QR pode ser `https://cialai.com.br/p#` seguido do texto `CIALAI2.`, ou `/b#` seguido do `CIALAIQ1.` de um Broto. O iPhone declara `applinks:cialai.com.br` e o Android um filtro `https` com `autoVerify` só para `/p` e `/b`; o esquema `cialai` continua sem leitura, pela decisão 012.
+
+| Peça | Regra |
+| --- | --- |
+| Leitor | `src/links/pair-link.ts`, função pura sem `URL`: esquema `https`, host `cialai.com.br` exato, caminho `/p` ou `/b` exato, sem usuário, porta nem query, fragmento com o prefixo do caminho e só base64url depois dele, até 2048 caracteres. Devolve o mesmo texto que o leitor de QR devolveria |
+| Entrada | `src/links/incoming.ts`, o único ponto que ouve `getInitialURL` e o evento `url`. O mesmo link repetido em até 10 s é descartado. O app nunca abre o endereço nem o consulta, e a casca recusa entregar ao sistema um endereço de pareamento pedido pela página |
+| Celular | Com o app bloqueado, a biometria vem antes. Depois, a tela Vincular a este computador com o aviso Pedido vindo de um link e o texto para continuar só diante da tela do computador que mostra o QR. Só o botão Vincular pareia |
+| Broto | A confirmação Ligar um Broto escolhe o computador que vai controlar o Broto, com o mesmo aviso. Continuar entrega o texto à intenção `broto-qr`, e a página segue com a biometria, os quatro números e a confirmação de sempre |
+| Pareamento em andamento | Tela de vínculo, câmera de Ligar um Broto, confirmação de link aberta ou folha do Broto da página há menos de 12 min: o link novo é ignorado |
+| Sigilo | O texto do link fica só em memória: nada vai para log, armazenamento, área de transferência nem WebView |
+| iOS a frio | Com cenas, o link da abertura chega ao `SceneDelegate`, que o copia para as opções da abertura antes de iniciar o React Native, onde o `getInitialURL` procura |
 
 ## Módulo nativo `cialai-tunnel`
 
