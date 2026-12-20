@@ -39,12 +39,34 @@ Since the 0.2.0 preview the computer and the phone connect without any server ru
 | Device identity | Each computer and each phone has its own Ed25519 key. The phone pins the desktop key carried in the pairing QR code |
 | Traffic between devices | Every session uses mutual TLS 1.3, on the direct QUIC path and inside the Tor network. Tor relays and STUN servers never see terminal content |
 | Unpaired devices | A key that is not registered gets a restricted session that only reaches `POST /pair`, only while a pairing code is active, with at most four such sessions living 60 seconds each |
-| Pairing code theft | The `CIALAI2.` QR rotates every 90 seconds, expires after 600 seconds, carries a one time secret, allows 5 attempts per minute and locks after 10 wrong secrets. Approval by code on the computer is optional |
+| Pairing code theft | The `CIALAI2.` QR rotates every 90 seconds, expires after 600 seconds, carries a one time secret, allows 5 attempts per minute and locks after 10 wrong secrets. Approval by code on the computer is on by default: each new phone waits until the person compares the four digit code shown on both screens and authorizes it on the computer. It can be turned off in Preferences, and computers that had it off before this default turn it on once |
 | Device credentials | One `cdt1` token per phone, stored as a hash on the computer and in secure storage on the phone, rotated every 30 days. The browser page never receives it |
 | Lost or stolen phone | Revocation on the computer closes the phone sessions on both transports and the bridge closes its sockets with code 4401 |
 | Local network exposure | The direct listener accepts only mutual TLS sessions. The DNS-SD `_cialai._udp` announcement uses a name derived from the key fingerprint and never the computer name |
 | Location privacy | Not provided. The desktop onion service is single hop and non anonymous; it exists for reachability, not to hide the computer |
 | Availability | Not guaranteed. The computer must be on with Cialai open, networks that block both Tor and UDP leave no path, and the Tor backup is slower than a direct connection |
+
+## Pairing QR as a link
+
+The pairing QR can also carry a link: `https://cialai.com.br/p#` followed by the same `CIALAI2.` payload. Pointing the phone camera at it opens the Cialai app, version 0.8.0 or newer, which takes the payload from the link and follows the usual pairing. The computer still shows the plain text QR by default and offers the link as an option, until the app that reads links is available in both stores. The Broto QR, `CIALAIQ1.`, will use the `/b` path in a later Broto release.
+
+| Control | Design |
+| --- | --- |
+| Verified link | The iPhone app declares `applinks:cialai.com.br` and the Android app an `https` intent filter with `autoVerify` for `/p` and `/b` only. A verified link opens only the app that owns the domain. The custom `cialai` scheme is still never read |
+| Payload kept off servers | The payload goes after the `#`, a part of the address that browsers never send in any request. The app never opens or queries the address; it only reads the payload from the text |
+| A link never pairs by itself | The app always stops at the confirmation screen, which shows the computer name, says the request came from a link and asks to continue only in front of the computer that shows the QR. With the app locked, biometrics come first. A link that arrives during another pairing is ignored |
+| Website in the trusted base | For a person who does not have the app yet, the system opens the `/p` page on cialai.com.br, which leads to the store. That page is static, loads no analytics and no third party resource, carries its own content security policy and removes the fragment from the address bar on load. Before this feature no server took part in pairing; now the website does, for people without the app. People with the app never load the page |
+
+What remains, from the threat table in `docs/arquitetura/18-abas-som-e-qr-como-link.md`:
+
+| Threat | Response | Residual risk |
+| --- | --- | --- |
+| Another app registers the same link | On iPhone and on Android 12 or newer the system opens only the verified owner | Android 8 to 11 may show a list of apps. The secret is single use and only one device wins the pairing |
+| A pairing link sent by message to trick someone | Mandatory confirmation screen with the computer name and the origin of the request, and approval by code on the computer | The person can still confirm on the phone, so approval on the computer is the last check |
+| Website altered by an attacker | Static page, no third parties, content security policy | People without the app trust the website when they scan the QR |
+| Payload in the browser history | The fragment leaves the address bar at once. The code rotates every 90 seconds and expires after 600 seconds. Approval by code is on by default | Removing the fragment from the address bar does not remove it from history. A review on 20 December 2026 found the full address in the Chromium history and session files and in the Performance API of Chromium and WebKit. The secret expires in ten minutes, but the onion address, the IP addresses, the name and the public key of the computer stay in the browser of whoever opened the page without the app, and reach that browser account when history sync is on |
+| Third party QR reader that sends what it reads to its own server | Outside Cialai's reach. Single use, the deadline and approval by code still apply | Such a reader sees the payload. The system camera does not do this |
+| Error page with analytics | The error pages remove any fragment that starts with `CIALAI` before loading analytics, and each publication checks that the `/p` page exists | None, as long as the check runs |
 
 The Tor Expert Bundle, tor-android and Tor.framework are third party components. Vulnerabilities in Tor or in other upstream components should also be reported to their maintainers when appropriate, after coordinating disclosure for any Cialai specific impact.
 

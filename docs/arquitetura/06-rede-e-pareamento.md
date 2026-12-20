@@ -9,7 +9,7 @@ Este documento descreve a conectividade automática da prévia 0.2.0, que substi
 | Abertura do computador | A rede sobe sozinha: identidade por chaves Ed25519, ouvinte QUIC sobre UDP 4740 ou porta livre com TLS 1.3 mútuo, mapeamento de porta por UPnP, NAT-PMP ou PCP quando o roteador permite, STUN opcional pelos servidores públicos da Cloudflare e do Google, anúncio DNS-SD `_cialai._udp` na rede local e serviço onion do Tor embutido de salto único como ponto de encontro e reserva |
 | Tor | Tor Expert Bundle 15.0.22 com tor 0.4.9.12 no desktop, tor-android no Android e Tor.framework no iOS |
 | Caminho do celular | Rede local, depois direto pela internet, depois reserva pelo Tor; pela reserva, tenta subir para direto furando o NAT com coordenação pelo canal de controle. Badges Direta e Reserva |
-| Pareamento | Payload `CIALAI2.` com a chave do computador, o onion sempre presente e até seis candidatos, abaixo de 700 bytes; o QR gira a cada 90 s e expira em 600 s; a entrada restrita de uma chave não registrada só alcança `POST /pair`; aprovação opcional por código |
+| Pareamento | Payload `CIALAI2.` com a chave do computador, o onion sempre presente e até seis candidatos, abaixo de 700 bytes; o QR gira a cada 90 s e expira em 600 s; a entrada restrita de uma chave não registrada só alcança `POST /pair`; aprovação por código ligada por padrão, que pode ser desligada; o QR pode ser um link `https` pela decisão 083, descrito em QR em link |
 | Credencial e revogação | Token `cdt1` por aparelho com rotação em 30 dias; a revogação fecha as sessões nos dois transportes e a ponte fecha com 4401 |
 | Redes públicas | Rede Tor, STUN opcional e DNS-SD na rede local |
 | Limites | Computador ligado e com o app aberto; redes que bloqueiam Tor e UDP ficam sem caminho; a reserva é mais lenta; pareamentos da 0.1.x não migram e é preciso parear de novo |
@@ -380,6 +380,41 @@ Prazos do QUIC desde a mesma data: keepalive a cada 20 s, alinhado ao ping da po
 
 ## Pareamento
 
+### QR em link
+
+Pela decisão 083 o QR do pareamento pode ser um link `https` que abre o app pela câmera do celular. A especificação de execução e a tabela de ameaças completa estão no documento 18.
+
+| Uso | Texto do QR | Quem desenha |
+| --- | --- | --- |
+| Celular | `https://cialai.com.br/p#` seguido do payload `CIALAI2.` | `PairingDialog.jsx`, a partir da 0.8.0 |
+| Broto | `https://cialai.com.br/b#` seguido do payload `CIALAIQ1.` | App do Broto, na tarefa QRL-5, que fica para a próxima release do Broto. Até lá o Broto desenha o texto puro |
+
+O link é o prefixo exato seguido do payload como veio: sem `www`, sem barra depois de `p`, sem query e sem codificar o payload. O leitor do app, `apps/mobile/src/links/pair-link.ts`, recusa qualquer outra grafia, e `packages/ui/scripts/tests/pairing-qr-link.test.cjs` passa o link montado pelo computador por esse mesmo leitor. Tudo vai depois do `#`, parte que o navegador não envia em requisição nenhuma, e o app nunca abre nem consulta o endereço.
+
+| Peça | Regra |
+| --- | --- |
+| Formato padrão | `PAIR_QR_DEFAULT` em `packages/ui/src/desktop/tunnel-model.js`. Vale `text` enquanto o app que lê o link não estiver nas duas lojas, porque as versões antigas só aceitam o texto `CIALAI2.`. Com `text` o diálogo oferece Ler com a câmera do celular; com `link` oferece Meu app não reconhece este QR. Trocar o padrão é mudar só a constante |
+| Escolha | Vale só enquanto o diálogo está aberto e não vira preferência |
+| Explicação | No modo link o diálogo diz que a câmera abre o app, que é preciso o app 0.8.0 ou mais novo e que, sem o app, o celular abre a página da loja e o QR precisa ser lido de novo depois de instalar |
+| Tamanho | 280 px no texto, como sempre, e 320 px no link. No teto de 700 bytes de JSON os dois textos dão versão 25 em correção M, com 2,3 px por módulo a 280 px e 2,6 px a 320 px. Com o payload de exemplo os dois ficam na versão 22, e num payload intermediário o prefixo pode subir uma versão |
+| Giro | O mesmo nos dois formatos: código novo a cada 90 s, janela de 600 s, e o link nasce de cada código |
+| Sigilo | O payload só existe no desenho do QR. Não vai para log, texto da página, atributo nem link clicável |
+
+Regras que não têm exceção: um link nunca pareia sozinho. O app sempre para na tela de confirmação, que mostra o nome do computador e avisa que o pedido veio de um link; com o app bloqueado a biometria vem antes; um link que chega com um pareamento em andamento é ignorado, e o mesmo link entregue duas vezes pelo sistema é descartado. Os detalhes do app estão no documento 05, em Entrada por link.
+
+A aprovação por código no computador nasce ligada desde a 0.8.0: `requireApproval` vale verdadeiro quando ausente, e o arquivo de preferências gravado antes desse padrão liga a aprovação uma vez, marcado por `networkRevision`. Com um pedido em aberto, o diálogo segura o giro de 90 s até a decisão ou até o prazo de 60 s do sidecar, e esconde os cronômetros, porque girar chamaria `pair.cancel` e tiraria da tela o pedido que a pessoa está conferindo.
+
+Ameaças resumidas:
+
+| Ameaça | Resposta | O que sobra |
+| --- | --- | --- |
+| Outro app registra o mesmo link | Link verificado abre só o app dono do domínio no iPhone e no Android 12 em diante | No Android 8 a 11 o sistema pode mostrar uma lista de apps. O segredo é de uso único |
+| Link enviado por mensagem para enganar | Tela de confirmação obrigatória e aprovação por código no computador | A pessoa ainda pode confirmar no celular |
+| Site alterado por um invasor | Página estática, sem terceiros, com política de conteúdo | Para quem ainda não tem o app, o site entra na base de confiança |
+| Payload no histórico do navegador | Fragmento tirado da barra na hora, giro de 90 s, prazo de 600 s e aprovação ligada | O endereço completo fica no histórico de quem abriu a página sem o app: o segredo expira, mas o onion, os IPs, o nome e a chave pública do computador ficam |
+| Leitor de QR de terceiros que envia o que lê | Uso único, prazo e aprovação por código | Um leitor assim vê o payload |
+| Página de erro com Google Analytics | Fragmento removido antes do script e conferência da página `/p` a cada publicação | Nenhum, se a conferência rodar |
+
 ### Payload do QR
 
 Texto `CIALAI1.` seguido de base64url sem padding de:
@@ -472,7 +507,7 @@ O que isso não cobre: a saída do terminal atravessa o túnel cifrada, mas atra
 | Ordem | Risco | Gravidade | Chance | Tratamento |
 | --- | --- | --- | --- | --- |
 | 1 | Chave da API do Headscale em desktops de um servidor compartilhado | Crítica | Certa se houvesse modo hospedado sem corretor | Só auto hospedado na v1; aviso no assistente; `ControlAdmin` |
-| 2 | Vazamento ou replay do QR | Alta | Média | Uso único nas duas camadas, rotação, `WhoIs`, aprovação opcional |
+| 2 | Vazamento ou replay do QR | Alta | Média | Uso único nas duas camadas, rotação, `WhoIs`, aprovação por código, ligada por padrão desde a 0.8.0 |
 | 3 | App Review e conformidade de exportação | Alta | Média | Sem VPN no texto, sem NetworkExtension, ensaio por TestFlight externo |
 | 4 | Isolamento errado entre usuários | Alta | Média | Política no dia um, spike 3, Headscale 0.29.3 ou mais novo |
 | 5 | Reconexão após troca de rede ou segundo plano | Média | Alta | Ganchos de rede e primeiro plano, prazo de 60 s, spike 2 |
