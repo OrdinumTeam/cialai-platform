@@ -623,7 +623,7 @@ html[data-shell="desktop"] .mac-prefs__range-value{min-width:38px;font-size:12px
 .mac-onboarding__final-actions{display:flex;align-items:center;gap:8px}
 
 /* pareamento */
-.mac-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,292px);gap:22px;align-items:start;padding:2px 0 6px}
+.mac-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,calc(var(--pair-qr-size,280px) + 12px));gap:22px;align-items:start;padding:2px 0 6px}
 .mac-pair__copy{align-self:start;min-width:0;padding:2px 0 0}
 .mac-pair__device{display:grid;place-items:center;width:40px;height:40px;margin-bottom:16px;border-radius:12px;background:var(--mac-accent-soft);color:var(--mac-accent)}
 .mac-pair__device svg{width:20px;height:20px}
@@ -639,20 +639,20 @@ html[data-shell="desktop"] .mac-prefs__range-value{min-width:38px;font-size:12px
 .mac-pair__notice{display:flex;align-items:flex-start;gap:8px;margin:12px 0 0!important;padding:9px 10px;border-radius:9px;background:var(--mac-warn-bg);color:var(--mac-label)!important;font-size:11.5px!important;line-height:1.45!important}
 .mac-pair__notice svg{width:14px;height:14px;flex:0 0 auto;margin-top:1px;color:var(--mac-warn)}
 .mac-pair__visual{display:flex;flex-direction:column;align-items:center}
-.mac-pair__qr{position:relative;display:grid;place-items:center;width:292px;height:292px;padding:6px;border-radius:18px;background:conic-gradient(var(--mac-accent) var(--pair-progress,360deg),var(--mac-surface-3) 0);transition:background var(--mac-normal) linear}
+.mac-pair__qr{position:relative;display:grid;place-items:center;width:calc(var(--pair-qr-size,280px) + 12px);height:calc(var(--pair-qr-size,280px) + 12px);padding:6px;border-radius:18px;background:conic-gradient(var(--mac-accent) var(--pair-progress,360deg),var(--mac-surface-3) 0);transition:background var(--mac-normal) linear}
 .mac-pair__qr::after{content:"";position:absolute;inset:4px;border-radius:15px;background:#fff;z-index:0}
-.mac-pair__qr canvas,.mac-pair__qr-placeholder{position:relative;z-index:1;width:280px;height:280px;border-radius:12px;background:#fff}
+.mac-pair__qr canvas,.mac-pair__qr-placeholder{position:relative;z-index:1;width:var(--pair-qr-size,280px);height:var(--pair-qr-size,280px);border-radius:12px;background:#fff}
 .mac-pair__qr-placeholder{display:grid;place-items:center;color:#786d76;font-size:12px}
 .mac-pair__qr.is-loading{opacity:.72}
 .mac-pair__qr.is-expired{background:var(--mac-surface-3)}
 .mac-pair__qr.is-expired .mac-pair__qr-placeholder{color:var(--mac-bad);font-weight:600;padding:0 28px;text-align:center;text-wrap:balance}
-.mac-pair__timers{display:grid;grid-template-columns:1fr 1fr;width:292px;margin-top:10px}
+.mac-pair__timers{display:grid;grid-template-columns:1fr 1fr;width:calc(var(--pair-qr-size,280px) + 12px);margin-top:10px}
 .mac-pair__timers>div{display:flex;flex-direction:column;align-items:center;gap:2px}
 .mac-pair__timers>div+div{border-left:1px solid var(--mac-separator)}
 .mac-pair__timers span{color:var(--mac-label-3);font-size:9.5px}
 .mac-pair__timers strong{color:var(--mac-label);font:12px/1.3 var(--mac-font-mono)}
-.mac-pair__timers-hint{width:292px;margin:8px 0 0;color:var(--mac-label-3);font-size:10.5px;line-height:1.4;text-align:center;text-wrap:balance}
-.mac-pair__approval{width:292px;margin-top:13px;padding:12px;border-radius:11px;background:var(--mac-accent-soft)}
+.mac-pair__timers-hint{width:calc(var(--pair-qr-size,280px) + 12px);margin:8px 0 0;color:var(--mac-label-3);font-size:10.5px;line-height:1.4;text-align:center;text-wrap:balance}
+.mac-pair__approval{width:calc(var(--pair-qr-size,280px) + 12px);margin-top:13px;padding:12px;border-radius:11px;background:var(--mac-accent-soft)}
 .mac-pair__approval>div:first-child{display:flex;align-items:center;gap:8px;color:var(--mac-accent-text)}
 .mac-pair__approval svg{width:17px;height:17px;flex:0 0 auto}
 .mac-pair__approval span{display:flex;flex-direction:column;gap:1px}
@@ -660,7 +660,7 @@ html[data-shell="desktop"] .mac-prefs__range-value{min-width:38px;font-size:12px
 .mac-pair__approval small{font-size:9.5px}
 .mac-pair__approval output{display:block;margin:10px 0;text-align:center;color:var(--mac-label);font:700 28px/1.1 var(--mac-font-mono);letter-spacing:.2em}
 .mac-pair__approval-actions{display:flex!important;justify-content:flex-end;gap:6px!important}
-.mac-pair__error{width:292px;margin:10px 0 0;color:var(--mac-bad);font-size:11px;line-height:1.4;text-align:center}
+.mac-pair__error{width:calc(var(--pair-qr-size,280px) + 12px);margin:10px 0 0;color:var(--mac-bad);font-size:11px;line-height:1.4;text-align:center}
 /* Rede que nao vai subir: motivo, pasta do log e o atalho do diagnostico,
    empilhados no lugar dos cronometros. */
 .mac-pair__problem{display:flex;flex-direction:column;align-items:center}
@@ -670,6 +670,15 @@ html[data-shell="desktop"] .mac-prefs__range-value{min-width:38px;font-size:12px
 .mac-pair__success>span{background:var(--mac-ok-bg);color:var(--mac-ok)}
 .mac-pair__empty>span svg,.mac-pair__success>span svg{width:22px;height:22px}
 .mac-pair__empty .btn,.mac-pair__success .btn{margin-top:18px}
+/* Formato do QR, decisao 083. O lado vem de --pair-qr-size, que o dialogo
+   define pelo modo: 280 px no texto e 320 px no link. A explicacao do link e
+   o aviso da aprovacao ficam na coluna do texto; a troca de formato fica sob
+   os cronometros, e o pedido de aprovacao diz o que conferir antes de
+   autorizar. */
+html[data-shell="desktop"] .mac-pair__copy>:is(.mac-pair__link-note,.mac-pair__approval-next){font-size:12px;line-height:1.45}
+html[data-shell="desktop"] .mac-pair__mode{margin-top:10px}
+html[data-shell="desktop"] .mac-pair__mode svg{width:14px;height:14px}
+html[data-shell="desktop"] .mac-pair__approval-hint{margin:0 0 10px;color:var(--mac-label-2);font-size:11px;line-height:1.4;text-align:center;text-wrap:balance}
 
 /* dispositivos */
 .mac-devices{max-width:1080px!important;animation:macFade var(--mac-normal) var(--mac-ease)}

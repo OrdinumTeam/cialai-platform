@@ -26,7 +26,49 @@ export function workbenchShortcutAction(event, { inTerminal = false, os = curren
 
 export function isTerminalAppShortcut(event, os = currentOs()) {
   return [...WORKBENCH_SHORTCUTS.map(([, combo]) => combo), ...GLOBAL_SHORTCUTS]
-    .some((combo) => isAppShortcut(event, combo, { inTerminal: true, os }));
+    .some((combo) => isAppShortcut(event, combo, { inTerminal: true, os }))
+    || Boolean(tabShortcutAction(event, os));
+}
+
+// Atalhos das abas de terminal, pela tabela do documento 18. Nenhum tira do
+// lugar uma tecla que já tem dono: ⌘N, ⌘1 a ⌘9 e ⇧⌘[ com ⇧⌘] continuam como
+// estão, e ⌘T com ⌘W seguem nos atalhos globais, com a regra nova decidida
+// pelo estúdio. No Linux e no Windows, Ctrl Shift T já é a variante segura de
+// ⌘T, então reabrir aba fica no menu do mais e na paleta; e nenhum atalho
+// novo usa Ctrl Alt, que no Windows é o AltGr e digita caractere.
+const TAB_SHORTCUTS = Object.freeze({
+  macos: Object.freeze({ next: 'Ctrl+Tab', previous: 'Ctrl+Shift+Tab', reopen: 'Mod+Shift+T', number: 'Alt+Mod' }),
+  linux: Object.freeze({ next: 'Ctrl+Tab', previous: 'Ctrl+Shift+Tab', reopen: null, number: null }),
+  windows: Object.freeze({ next: 'Ctrl+Tab', previous: 'Ctrl+Shift+Tab', reopen: null, number: null }),
+});
+
+function tabShortcutsOf(os) {
+  return TAB_SHORTCUTS[os] || TAB_SHORTCUTS.linux;
+}
+
+// Combinação de uma ação de aba no sistema, ou null quando ela não tem
+// atalho ali. `number` recebe o algarismo de 1 a 9.
+export function tabShortcutCombo(action, os = currentOs(), number = 1) {
+  const table = tabShortcutsOf(os);
+  if (action === 'number') return table.number ? `${table.number}+${number}` : null;
+  return table[action] || null;
+}
+
+// Ação de aba que a tecla pede, ou null: `next`, `previous`, `reopen` ou
+// `{ number }`. Vale com o foco em qualquer lugar, inclusive no terminal, que
+// devolve estas teclas à página em vez de consumi-las.
+export function tabShortcutAction(event, os = currentOs()) {
+  if (!event || event.type === 'keyup') return null;
+  const table = tabShortcutsOf(os);
+  if (isShortcut(event, table.next, os)) return 'next';
+  if (isShortcut(event, table.previous, os)) return 'previous';
+  if (table.reopen && isShortcut(event, table.reopen, os)) return 'reopen';
+  if (table.number) {
+    for (let number = 1; number <= 9; number += 1) {
+      if (isShortcut(event, `${table.number}+${number}`, os)) return { number };
+    }
+  }
+  return null;
 }
 
 export function terminalEditAction(event, os = currentOs(), { hasSelection = false } = {}) {

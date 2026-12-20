@@ -24,26 +24,53 @@ export function Sheet({ open, title, children, actions, onClose, size = 'xs' }) 
 
 // Encerrar sessao: menciona o processo que esta rodando para a decisao ser
 // contextual, e diferencia de reiniciar e de selecionar.
+// Com `kind: 'terminal'`, o mesmo diálogo fecha uma aba de terminal: o texto
+// diz o que roda nela e que a aba pode voltar pela pilha das fechadas.
 export function CloseSessionDialog({ request, onCancel, onConfirm }) {
   const open = Boolean(request);
+  const tab = request?.kind === 'terminal';
   const running = request?.running || null;
   const dirty = request?.dirtyTabs || 0;
   let message = translate('terminal.dialog.closeDescription');
   if (running) message = translate('terminal.dialog.closeRunning', { running });
+  if (tab) message = translate(request.approval ? 'terminal.dialog.closeTabApproval' : 'terminal.dialog.closeTabRunning', { running: running || translate('terminal.session.processFallback') });
   if (dirty) message += ` ${translate(dirty === 1 ? 'terminal.dialog.oneDirty' : 'terminal.dialog.manyDirty', { count: dirty.toLocaleString(getLocale()) })}`;
+  let title = translate(request?.name ? 'terminal.dialog.closeNamed' : 'terminal.dialog.closeSession', { name: request?.name });
+  if (tab) title = translate('terminal.dialog.closeTabNamed', { name: request.name });
   return (
     <Sheet
       open={open}
-      title={translate(request?.name ? 'terminal.dialog.closeNamed' : 'terminal.dialog.closeSession', { name: request?.name })}
+      title={title}
       onClose={onCancel}
       actions={(
         <>
           <Button onClick={onCancel}>{translate('terminal.common.cancel')}</Button>
-          <Button variant="contained" color="error" onClick={onConfirm}>{translate('terminal.dialog.closeSession')}</Button>
+          <Button variant="contained" color="error" onClick={onConfirm}>{translate(tab ? 'terminal.dialog.closeTab' : 'terminal.dialog.closeSession')}</Button>
         </>
       )}
     >
       {message}
+    </Sheet>
+  );
+}
+
+// Sessão nova numa pasta que já tem sessão: o terminal novo pode entrar como
+// aba dela, e criar outra sessão continua possível.
+export function OpenAsTabDialog({ request, onCancel, onCreate, onOpenAsTab }) {
+  return (
+    <Sheet
+      open={Boolean(request)}
+      title={translate('terminal.tabs.existingTitle', { name: request?.name || '' })}
+      onClose={onCancel}
+      actions={(
+        <>
+          <Button onClick={onCancel}>{translate('terminal.common.cancel')}</Button>
+          <Button onClick={onCreate}>{translate('terminal.tabs.createAnother')}</Button>
+          <Button variant="contained" autoFocus onClick={onOpenAsTab}>{translate('terminal.tabs.openAsTab')}</Button>
+        </>
+      )}
+    >
+      {translate('terminal.tabs.existingDetail')}
     </Sheet>
   );
 }

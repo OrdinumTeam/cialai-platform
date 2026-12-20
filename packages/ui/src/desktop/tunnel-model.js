@@ -4,6 +4,39 @@ import { getLocale, translate } from './i18n.js';
 
 export const PAIR_ROTATION_SECONDS = 90;
 export const PAIR_TTL_SECONDS = 600;
+
+// Formato do QR do pareamento, pela decisão 083. `text` é o payload
+// `CIALAI2.` puro, que todo app publicado lê. `link` põe o mesmo payload no
+// fragmento de https://cialai.com.br/p, que a câmera do celular entrega ao
+// app a partir da 0.8.0. Enquanto essa versão não estiver nas duas lojas o
+// diálogo abre no texto; trocar o padrão é mudar só esta constante.
+export const PAIR_QR_DEFAULT = 'text';
+export const PAIR_QR_MODES = Object.freeze(['text', 'link']);
+// Exatamente o que `apps/mobile/src/links/pair-link.ts` aceita: https, host
+// sem www, caminho sem barra no fim e o payload logo depois do `#`.
+export const PAIR_LINK_PREFIX = 'https://cialai.com.br/p#';
+// Primeira versão do app que abre pelo link.
+export const PAIR_LINK_APP_VERSION = '0.8.0';
+// Lado do QR em px. Com 700 bytes de JSON, o teto do payload, os dois textos
+// dão versão 25 em correção M, 121 módulos com a margem: 280 px deixam o
+// módulo com 2,3 px e 320 px com 2,6 px. O texto fica como sempre foi; o link,
+// que é para a câmera do sistema, ganha o QR maior.
+export const PAIR_QR_SIZE = Object.freeze({ text: 280, link: 320 });
+
+export const normalizePairQrMode = (mode) => (PAIR_QR_MODES.includes(mode) ? mode : PAIR_QR_DEFAULT);
+
+// Link do pareamento: o payload entra como veio, sem codificar.
+export function pairLink(payload) {
+  return `${PAIR_LINK_PREFIX}${payload}`;
+}
+
+// Texto desenhado no QR. Só o desenho muda de formato: um código para copiar
+// e colar fica sempre no formato puro, que é mais curto.
+export function pairQrText(payload, mode = PAIR_QR_DEFAULT) {
+  if (typeof payload !== 'string' || !payload) return '';
+  return normalizePairQrMode(mode) === 'link' ? pairLink(payload) : payload;
+}
+
 export const DESKTOP_NAME_MAX = 48;
 export const TRANSPORTS = Object.freeze(['direct', 'tor']);
 

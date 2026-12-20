@@ -172,3 +172,32 @@ test('atividade so manda retrato quando muda o que vira aviso: sino, vez do agen
     assert.equal(fixture.posted[3].sessions[0].viewed, true);
   } finally { stop(); }
 });
+
+test('com várias abas o feed escuta as abas e o terminal, e só manda quando muda o aviso', async () => {
+  const { fixture, stop } = start({ status: 'connected' });
+  const emit = (event) => fixture.runtimeListeners.forEach((listener) => listener(event));
+  try {
+    await tick();
+    assert.equal(fixture.posted.length, 1);
+    const tabs = [
+      { id: 's1', sessionId: 's1', status: 'running', activity: { agent: 'codex' }, agentTurn: { state: 'busy' } },
+      { id: 't_2', sessionId: 's1', status: 'running', activity: { agent: 'Claude Code' }, agentTurn: { state: 'busy' } },
+    ];
+    Object.assign(fixture.sessions[0], { terminals: tabs, activeTerminalId: 's1' });
+    emit({ type: 'terminals', id: 's1' });
+    await tick();
+    assert.equal(fixture.posted.length, 2, 'aba nova muda o retrato');
+    assert.deepEqual(fixture.posted[1].sessions[0].terminals.map((item) => item.id), ['s1', 't_2']);
+    for (let index = 0; index < 20; index += 1) emit({ type: 'terminal', id: 't_2', sessionId: 's1' });
+    await tick();
+    assert.equal(fixture.posted.length, 2, 'saída da aba sem mudança de aviso não manda retrato');
+    // A aba de fundo pede aprovação: o evento do terminal basta, sem esperar
+    // o da sessão.
+    tabs[1].agentTurn = { state: 'waiting', waitingFor: 'permission' };
+    emit({ type: 'terminal', id: 't_2', sessionId: 's1' });
+    await tick();
+    assert.equal(fixture.posted.length, 3);
+    assert.equal(fixture.posted[2].sessions[0].terminalId, 't_2');
+    assert.deepEqual({ ...fixture.posted[2].sessions[0].turn }, { state: 'waiting', waitingFor: 'permission' });
+  } finally { stop(); }
+});

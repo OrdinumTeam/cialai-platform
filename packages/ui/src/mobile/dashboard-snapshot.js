@@ -14,14 +14,22 @@
 // `badges` leva a imagem de cada sessao para o aviso, desenhada em
 // `notice-badges.js`: cada sessao aponta a chave da dela em `badge`, e cada
 // imagem vai uma vez so. Sem imagem pronta, `badge` fica nulo.
+//
+// Sessao com mais de um terminal leva tambem `terminals`, um item por aba, e
+// `terminalId`, a tag do terminal cujo estado os campos da sessao levam: o
+// mais urgente, o mesmo do card. Sessao de um terminal sai igual a antes, sem
+// os dois campos. A casca antiga ignora campo desconhecido; nenhum campo que
+// ja existia muda de formato.
 import { headlineWindow, readingState, weeklyWindow } from '../terminals/ui/AgentProfiles.jsx';
 import { windowLabel } from '../notch/copy.js';
 import { weeklyState } from '../notch/model.js';
 import { paletteEntry, resolveSessionAccent } from '../terminals/session-accent.js';
 import { validIcon } from '../terminals/session-icons.js';
-import { sessionSummary } from '../terminals/session-terminals.js';
+import { sessionSummary, sessionTerminals, terminalState } from '../terminals/session-terminals.js';
+import { tabTitle } from '../terminals/terminal-tabs.js';
+import { translate } from '../shared/i18n.js';
 
-export const DASHBOARD_LIMITS = Object.freeze({ accounts: 20, windows: 8, projects: 400, sessions: 100, recent: 10, text: 512 });
+export const DASHBOARD_LIMITS = Object.freeze({ accounts: 20, windows: 8, projects: 400, sessions: 100, recent: 10, text: 512, terminals: 16 });
 const AGENTS = new Set(['codex', 'claude']);
 // O computador nomeia o agente da sessao como o mostra, "Claude Code" ou
 // "Codex"; o retrato leva o id do contrato.
@@ -62,6 +70,35 @@ function turnOf(session) {
   const turn = session.agentTurn;
   if (!turn || !TURN_STATES.has(turn.state)) return null;
   return { state: turn.state, waitingFor: turn.waitingFor ? clip(String(turn.waitingFor)).slice(0, 40) : null };
+}
+
+const agentLabel = (kind) => translate(`terminal.profiles.agent.${kind}`);
+const titleOf = (terminal, session) => clip(tabTitle(terminal, { cwd: session.cwd, agentLabel }));
+
+// O aviso de uma sessao com varias abas diz qual aba. O ponto final da
+// mensagem sai para a frase continuar, e o limite e o mesmo da atencao. Sem
+// mensagem, fica vazia, para a casca usar o texto proprio do tipo.
+function attentionInTab(attention, tab) {
+  if (!attention || !tab || !attention.message) return attention;
+  const message = translate('terminal.phone.noticeInTab', { message: attention.message.replace(/[.。]+$/u, ''), tab });
+  return { ...attention, message: message.slice(0, ATTENTION_TEXT_MAX) };
+}
+
+// Um item por aba, na ordem da fileira, com os mesmos tipos dos campos da
+// sessao. `state` e a ordem de urgencia: approval, error, working, running,
+// fresh ou idle.
+function terminalView(terminal, session, viewed) {
+  return {
+    id: clip(String(terminal.id || '')),
+    title: titleOf(terminal, session),
+    status: clip(terminal.status || ''),
+    agent: sessionAgent(terminal.activity),
+    state: terminalState(terminal),
+    attention: attentionOf(terminal),
+    turn: turnOf(terminal),
+    viewed: Boolean(viewed(terminal)),
+    active: terminal.id === session.activeTerminalId,
+  };
 }
 
 function accountView(profile) {
@@ -114,9 +151,12 @@ export function buildDashboardSnapshot({ accounts, repos, sessions, recent, now 
       .slice(0, DASHBOARD_LIMITS.sessions)
       .map((session) => {
         // Os campos de estado levam o resumo da sessao: o terminal mais
-        // urgente, o mesmo que o card mostra.
+        // urgente, o mesmo que o card mostra. Com varias abas, `viewed` e o
+        // dele: quem olha uma aba nao esta vendo a outra pedir aprovacao.
         const terminal = sessionSummary(session).terminal || session;
-        return {
+        const terminals = sessionTerminals(session).filter((entry) => entry && typeof entry.id === 'string' && entry.id);
+        const multi = terminals.length > 1;
+        const view = {
           id: clip(session.id),
           name: clip(session.name || ''),
           cwd: clip(session.cwd),
@@ -125,10 +165,16 @@ export function buildDashboardSnapshot({ accounts, repos, sessions, recent, now 
           color: paletteEntry(session.color)?.id || null,
           tone: toneOf(session.color),
           icon: validIcon(session.icon),
-          attention: attentionOf(terminal),
+          attention: multi ? attentionInTab(attentionOf(terminal), titleOf(terminal, session)) : attentionOf(terminal),
           turn: turnOf(terminal),
-          viewed: Boolean(viewed(session)),
+          viewed: Boolean(multi ? viewed(terminal) : viewed(session)),
           badge: badgeOf(session.id),
+        };
+        if (!multi) return view;
+        return {
+          ...view,
+          terminalId: clip(String(terminal.id)),
+          terminals: terminals.slice(0, DASHBOARD_LIMITS.terminals).map((entry) => terminalView(entry, session, viewed)),
         };
       }),
     // Ultimas pastas em que o telefone abriu sessao, a mais nova primeiro.

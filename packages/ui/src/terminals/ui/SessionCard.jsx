@@ -12,15 +12,21 @@
 // O card assina so a atividade da propria sessao: a saida dos outros
 // terminais e as metricas dos outros cards nao o redesenham. As barras de
 // atividade so animam com um processo rodando de verdade.
+//
+// Com varios terminais, o card mostra o estado do mais urgente, qual aba ele
+// e, e a fileira de chips, um por terminal. Modelo, contexto e plano saem do
+// card e ficam na dica da aba. O resumo so redesenha quando o que ele mostra
+// muda; cada chip acompanha o proprio terminal.
 
-import React, { memo, useEffect, useReducer, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Bell, CheckCircle2, ChevronDown, ChevronUp, MoreHorizontal, Pin, Power, Sparkles, XCircle } from 'lucide-react';
 import { fmtCost, fmtCpu, fmtElapsed, fmtMemory, fmtPlan, fmtResetAt, shortPath } from '../files.js';
-import { describe, runningLabel, sessionPlan, sessionProfileLabel, sessionUsage, toggleCollapsed } from '../runtime.js';
+import { describe, revealTerminal, runningLabel, sessionPlan, sessionProfileLabel, sessionUsage, toggleCollapsed } from '../runtime.js';
 import { sessionSummary } from '../session-terminals.js';
 import { sessionAccentStyle } from '../session-accent.js';
+import { shownMetrics } from '../shown-metrics.js';
 import { wasDragged } from '../drag.js';
-import { useRuntimeEvents } from '../hooks.js';
+import TerminalChips, { TerminalGlyph, terminalLook, useCardWatch } from './TerminalChips.jsx';
 import { useToast } from '../../components/ui.jsx';
 import { invoke, isTauri } from '../../lib/native.js';
 import { platform } from '../../lib/platform.js';
@@ -145,6 +151,59 @@ function BrotoMark({ session, inline = false }) {
   return <span className={`terminais-card__broto${inline ? ' is-inline' : ''}`} role="img" aria-label={label} title={label} />;
 }
 
+// O que o card de uma sessao com varios terminais mostra, como texto: o
+// terminal mais urgente, o estado dele, qual aba e, o tempo, a atencao e CPU e
+// memoria somadas. O card so redesenha pelo `activity` quando isto muda.
+export function multiCardKey(session) {
+  const summary = sessionSummary(session);
+  const terminal = summary.terminal;
+  if (!terminal) return '';
+  const status = describe(terminal);
+  const elapsed = terminal.jobStartedAt && terminal.status === 'running' ? fmtElapsed(Date.now() - terminal.jobStartedAt) : '';
+  const attention = terminal.attention;
+  return [
+    terminal.id, summary.state, status.code, status.label, status.tone, status.animated, terminal.status, terminal.error || '',
+    terminalLook(terminal, session.cwd).key, elapsed, attention?.kind || '', attention?.message || '', shownMetrics(summary.metrics),
+  ].join('|');
+}
+
+// Corpo do card de uma sessao com varios terminais: subtitulo, a linha de
+// estado do terminal mais urgente com o tempo dele, qual aba e, a atencao
+// pendente, os chips e CPU e memoria somadas.
+function MultiTerminalBody({ session, summary, status, selected, touch, onOpen }) {
+  const terminal = summary.terminal;
+  const look = terminalLook(terminal, session.cwd);
+  const elapsed = terminal.jobStartedAt && terminal.status === 'running' ? fmtElapsed(Date.now() - terminal.jobStartedAt) : null;
+  const attention = terminal.attention;
+  const cpu = summary.metrics.available && summary.metrics.cpu != null ? fmtCpu(summary.metrics.cpu) : null;
+  const memory = summary.metrics.available && summary.metrics.memory > 0 ? fmtMemory(summary.metrics.memory) : null;
+  return <>
+    {session.subtitle ? <div className="terminais-card__subtitle">{session.subtitle}</div> : null}
+    <div className="terminais-card__state">
+      <ActivityIndicator tone={status.tone} animated={status.animated} />
+      <span className={`terminais-card__status terminais-card__status--${status.tone}`} title={terminal.status === 'error' ? terminal.error : undefined}>{status.label}</span>
+      {elapsed ? <span className="terminais-card__elapsed">{elapsed}</span> : null}
+    </div>
+    <div className="terminais-card__who">
+      <TerminalGlyph kind={look.kind} size={11} />
+      <span>{look.title}</span>
+    </div>
+    {attention && attention.kind !== 'exited' && attention.kind !== 'error' ? (
+      <div className={`terminais-card__attention terminais-card__attention--${attention.kind}`}>
+        <AttentionIcon kind={attention.kind} />
+        <span>{attention.message}</span>
+      </div>
+    ) : null}
+    <TerminalChips session={session} showActive={selected && !touch} onOpen={onOpen} />
+    {cpu != null || memory != null ? (
+      <div className="terminais-card__metrics">
+        {cpu != null ? <span><em>{translate('terminal.common.cpu')}</em> {cpu}</span> : null}
+        {memory != null ? <span><em>{translate('terminal.common.memory')}</em> {memory}</span> : null}
+      </div>
+    ) : null}
+  </>;
+}
+
 function SessionCard({
   order = 0,
   touch = false,
@@ -152,9 +211,16 @@ function SessionCard({
   onDragStart,
 }) {
   useI18n();
-  // Atividade da propria sessao e os eventos de lista, raros, que trazem
-  // nome, subtitulo, cor e fixacao mudados no mesmo objeto.
-  useRuntimeEvents(['activity', 'sessions'], session.id);
+  // Atividade da propria sessao, as abas dela e os eventos de lista, raros,
+  // que trazem nome, subtitulo, cor e fixacao mudados no mesmo objeto.
+  useCardWatch(session, () => multiCardKey(session));
+  // O chip seleciona a sessao e ativa aquela aba; o resto do clique do card,
+  // como tirar o aviso e devolver o foco, vem pelo mesmo `onSelect`.
+  const openTerminal = useCallback((tag) => {
+    if (wasDragged()) return;
+    revealTerminal(tag);
+    onSelect(session.id);
+  }, [session.id, onSelect]);
   // A dica do plano diz ha quanto tempo o numero foi lido. O card so redesenha
   // quando algo visivel muda, entao a dica se refaz quando o ponteiro chega.
   const [, refreshTitle] = useReducer((count) => count + 1, 0);
@@ -178,6 +244,7 @@ function SessionCard({
   // terminais. Com um terminal so, e ele, e o card sai igual ao de antes.
   const summary = sessionSummary(session);
   const terminal = summary.terminal;
+  const multi = summary.count > 1;
   const status = describe(terminal);
   const running = runningLabel(terminal);
   const activity = terminal.activity;
@@ -304,7 +371,9 @@ function SessionCard({
           <MoreHorizontal size={touch ? 20 : 14} strokeWidth={2} aria-hidden="true" />
         </button> : null}
       </div>
-      {collapsed ? null : <>
+      {collapsed ? (multi ? <TerminalChips session={session} showActive={selected} onOpen={openTerminal} /> : null) : multi ? (
+        <MultiTerminalBody session={session} summary={summary} status={status} selected={selected} touch={touch} onOpen={openTerminal} />
+      ) : <>
       {session.subtitle ? <div className="terminais-card__subtitle">{session.subtitle}</div> : null}
       {running ? (
         <div className="terminais-card__running-row">

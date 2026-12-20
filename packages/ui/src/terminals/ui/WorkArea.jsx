@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Area central: cabecalho da sessao com nome, subtitulo, pasta e branch, o
-// editor com abas quando ha arquivos abertos e o terminal real da sessao.
+// editor com abas quando ha arquivos abertos e o terminal real da sessao,
+// com a faixa de abas de terminal quando a sessao tem mais de um.
 // O terminal e adotado do runtime, nunca recriado; a divisao com o editor
 // tem altura ajustavel e qualquer um dos dois pode ser maximizado.
 //
@@ -20,6 +21,8 @@ import { accentStyle } from './SessionCard.jsx';
 import SessionIcon from './SessionIcon.jsx';
 import { describe, fitAndResize, hostTerminal, insertPaths, releaseTerminal, reopen, runningLabel, setEditorRatio, setMaximized } from '../runtime.js';
 import { activeTerminal } from '../session-terminals.js';
+import { showTabStrip } from '../terminal-tabs.js';
+import TerminalTabs, { tabDomId, tabPanelId } from './TerminalTabs.jsx';
 import { swapIn } from '../motion.js';
 import { searchDecorations } from '../theme.js';
 import { LAYOUT_LIMITS, getLayout, setLayout } from '../layout.js';
@@ -50,7 +53,8 @@ function FindBar({ terminal, onClose }) {
   const options = { incremental: true, decorations: searchDecorations() };
   const next = () => { if (query) terminal.search.findNext(query, options); };
   const previous = () => { if (query) terminal.search.findPrevious(query, options); };
-  useEffect(() => { if (query) terminal.search.findNext(query, options); else terminal.search.clearDecorations(); }, [query]);
+  // Trocar de aba com a busca aberta procura o mesmo texto no terminal novo.
+  useEffect(() => { if (query) terminal.search.findNext(query, options); else terminal.search.clearDecorations(); }, [query, terminal]);
   return (
     <div className="terminais-find" role="search">
       <Search size={13} strokeWidth={2} aria-hidden="true" />
@@ -101,9 +105,11 @@ function DisconnectedNotice({ session, terminal }) {
 }
 
 // O quadro mostra o terminal ativo da sessao. Trocar de aba troca o terminal
-// pelo mesmo caminho de trocar de sessao.
-function TerminalPane({ session, onCloseSession, onChangeDir, findOpen, onFindClose }) {
+// pelo mesmo caminho de trocar de sessao. A faixa entra antes do host, no
+// mesmo lugar da arvore, entao aparecer e sumir nao remonta o host.
+function TerminalPane({ session, onCloseSession, onChangeDir, findOpen, onFindClose, tabMenu = null, tabActions = null }) {
   const terminal = activeTerminal(session);
+  const strip = Boolean(tabActions) && showTabStrip(session, { requested: Boolean(tabMenu) });
   const paneRef = useRef(null);
   const hostRef = useRef(null);
   const [atBottom, setAtBottom] = useState(true);
@@ -175,8 +181,16 @@ function TerminalPane({ session, onCloseSession, onChangeDir, findOpen, onFindCl
       ref={paneRef}
       className={`terminais-terminal${dropping ? ' is-dropping' : ''}`}
       data-terminal-scope=""
+      data-tabs={strip ? '' : undefined}
     >
-      <div className="terminais-terminal__host" ref={hostRef} />
+      {strip ? <TerminalTabs session={session} menuRequest={tabMenu} actions={tabActions} /> : null}
+      <div
+        className="terminais-terminal__host"
+        ref={hostRef}
+        role={strip ? 'tabpanel' : undefined}
+        id={strip ? tabPanelId(session.id) : undefined}
+        aria-labelledby={strip ? tabDomId(terminal.id) : undefined}
+      />
       {findOpen ? <FindBar terminal={terminal} onClose={onFindClose} /> : null}
       {!atBottom && !disconnected ? (
         <button type="button" className="terminais-terminal__tobottom" onClick={() => { terminal.term.scrollToBottom(); terminal.term.focus(); }}>
@@ -210,6 +224,7 @@ function TerminalPane({ session, onCloseSession, onChangeDir, findOpen, onFindCl
 
 export default function WorkArea({
   session, layout, tabs, activeTab, editorActions, onCloseSession, onChangeDir, onToggleFocus, findOpen, onFindClose, editorFocusKey, panels = null,
+  tabMenu = null, tabActions = null,
 }) {
   useI18n();
   // `terminals` traz a troca de aba: o cabecalho e o quadro passam a mostrar o
@@ -381,6 +396,8 @@ export default function WorkArea({
             onChangeDir={onChangeDir}
             findOpen={findOpen}
             onFindClose={onFindClose}
+            tabMenu={tabMenu}
+            tabActions={tabActions}
           />
         ) : null}
       </div>

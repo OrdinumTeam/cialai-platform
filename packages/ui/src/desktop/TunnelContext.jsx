@@ -93,8 +93,19 @@ const demoDeviceList = () => [
 
 const DEMO_NAME_KEYS = Object.freeze({ dev_iphone: 'desktop.demo.iphoneName', dev_pixel: 'desktop.demo.androidName', dev_ipad: 'desktop.demo.ipadName', dev_new: 'desktop.demo.newPhoneName' });
 
+// `pairPayload=max` leva o JSON do demo ao teto de 700 bytes do payload real,
+// com enchimento aleatório como o das chaves, para medir e ler o QR mais denso.
+const DEMO_PAYLOAD_MAX_JSON = 700;
+const BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
 function demoPayload(pairId) {
-  const json = JSON.stringify({ v: 2, demo: true, pairId, desktop: DEMO_DESKTOP.id, onion: DEMO_ONION });
+  const base = { v: 2, demo: true, pairId, desktop: DEMO_DESKTOP.id, onion: DEMO_ONION };
+  let json = JSON.stringify(base);
+  if (queryParam('pairPayload') === 'max') {
+    const room = Math.max(0, DEMO_PAYLOAD_MAX_JSON - json.length - ',"pad":""'.length);
+    const pad = Array.from(crypto.getRandomValues(new Uint8Array(room)), (byte) => BASE64URL[byte % 64]).join('');
+    json = JSON.stringify({ ...base, pad });
+  }
   return `CIALAI2.${btoa(json).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')}`;
 }
 
@@ -121,7 +132,9 @@ export function TunnelProvider({ children }) {
   const { locale } = useI18n();
   const demo = previewMode();
   const native = isTauri();
-  const [preferences, setPreferences] = useState(() => normalizeNetworkPreferences(demo ? { desktopName: translate('desktop.demo.computerName'), requireApproval: queryParam('approval') === '1', keepAwakeWhilePaired: true } : {}));
+  // Demo: `approval=1` liga a aprovação e já manda o pedido; `approval=on` só
+  // liga, como o padrão do produto, e o pedido vem com `cialai:demo-phone-scan`.
+  const [preferences, setPreferences] = useState(() => normalizeNetworkPreferences(demo ? { desktopName: translate('desktop.demo.computerName'), requireApproval: ['1', 'on'].includes(queryParam('approval')), keepAwakeWhilePaired: true } : {}));
   const preferencesRef = useRef(preferences);
   preferencesRef.current = preferences;
   const [snapshot, setSnapshot] = useState(initialTunnelSnapshot);

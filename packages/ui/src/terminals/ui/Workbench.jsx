@@ -10,21 +10,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown, ArrowUp, Bell, ChevronsDownUp, ChevronsUpDown, Copy, FileSearch, Files, FolderOpen, FolderSearch, Globe, Maximize2, Palette, PanelLeft, PanelLeftOpen, PanelRightOpen, Pin, PinOff,
-  FilePlus2, Network, Plus, Power, RotateCcw, SquareTerminal, Tag, TextCursorInput, UserRound,
+  ArrowLeftRight, FilePlus2, Network, Plus, Power, RotateCcw, SquareTerminal, Tag, TextCursorInput, UserRound,
 } from 'lucide-react';
 import { AppModal, useToast } from '../../components/ui.jsx';
-import { hasBridge, invoke } from '../../lib/native.js';
+import { chooseDirectory, hasBridge, invoke } from '../../lib/native.js';
 import { copyToClipboard } from '../../lib/helpers.js';
 import { registerPaletteProvider } from '../../desktop/palette-registry.js';
 import { shell } from '../../desktop/shell-bridge.js';
 import {
-  SESSION_COLORS, activateTab, canMoveSession, changeDirectory, clearAttention, closeSession, describe, focusSelected, getRecent, getSession,
-  getState, hydrate, insertPaths, insertText, isDemo, localizeDemo, moveSessionBy, onCloseRequest, onNewFileRequest, onNewTerminalRequest, openSession, orderedSessions, pickAndOpen,
+  SESSION_COLORS, activateTab, activateTerminal, canMoveSession, changeDirectory, clearAttention, closeSession, closeTerminal, describe, focusSelected, getRecent, getSession,
+  getState, hydrate, insertPaths, insertText, isDemo, localizeDemo, moveSessionBy, onCloseRequest, onNewFileRequest, onNewTerminalRequest, openSession, openTerminal, orderedSessions,
   renameSession, reopen, restart, runningLabel, selectNext, selectNextAttention, selectSession, sessionsNeedingAttention,
-  setSessionColor, setSessionIcon, setSessionSubtitle, subscribe, toggleCollapsed, togglePinned, viewMounted,
+  setMaximized, setSessionColor, setSessionIcon, setSessionSubtitle, subscribe, toggleCollapsed, togglePinned, viewMounted,
 } from '../runtime.js';
 import { SESSION_ICONS } from '../session-icons.js';
-import { activeTerminal, sessionTerminals } from '../session-terminals.js';
+import { activeTerminal, sessionTerminals, terminalState } from '../session-terminals.js';
+import { closeTabDecision, folderSession, tabNumber, tabTitle } from '../terminal-tabs.js';
+import { runTabCommand } from '../tab-commands.js';
 import { closeTab, installEditorWatch, newUntitled, openDiff, openFile, reconvertTab, refreshPreview, reloadTab, restoreTabs, saveTab, setTabMode, viewAsPdf } from '../editor.js';
 import { copyPort, openBrowserTab, reconcileBrowsers, stopBrowser } from '../browser/runtime.js';
 import { closeDocGraphPreview, docGraphTabId, openDocGraphPreview, openDocGraphTab } from '../docgraph/tab.js';
@@ -44,9 +46,10 @@ import Splitter from './Splitter.jsx';
 import Menu from './Menu.jsx';
 import NewSessionPopover from './NewSessionPopover.jsx';
 import QuickOpen from './QuickOpen.jsx';
-import { CloseSessionDialog, ConflictDialog, DeleteDialog, NameDialog, UnsavedDialog } from './dialogs.jsx';
-import { isShortcut, isTerminalFocused, shortcutLabel } from '../../lib/keys.js';
-import { isTerminalAppShortcut, terminalEditAction, workbenchShortcutAction } from '../shortcut-actions.js';
+import { CloseSessionDialog, ConflictDialog, DeleteDialog, NameDialog, OpenAsTabDialog, UnsavedDialog } from './dialogs.jsx';
+import { agentLabel } from './TerminalChips.jsx';
+import { currentOs, isShortcut, isTerminalFocused, label as keyLabel, shortcutLabel } from '../../lib/keys.js';
+import { isTerminalAppShortcut, tabShortcutAction, tabShortcutCombo, terminalEditAction, workbenchShortcutAction } from '../shortcut-actions.js';
 import { getLocale, translate, useI18n } from '../../shared/i18n.js';
 
 function isDark() {
@@ -73,6 +76,11 @@ export default function Workbench() {
   const [menu, setMenu] = useState(null);
   const [renamingId, setRenamingId] = useState(null);
   const [closeRequest, setCloseRequest] = useState(null);
+  // Menu do mais pedido por ⌘T ou pelo menu da sessão: `{ sessionId, key }`.
+  // Com um terminal, a faixa aparece só enquanto ele está aberto.
+  const [tabMenu, setTabMenu] = useState(null);
+  // Pasta que já tem sessão: abrir como aba dela ou criar outra.
+  const [tabOffer, setTabOffer] = useState(null);
   const [unsavedRequest, setUnsavedRequest] = useState(null);
   const [conflictRequest, setConflictRequest] = useState(null);
   const [deleteRequest, setDeleteRequest] = useState(null);
@@ -136,6 +144,27 @@ export default function Workbench() {
   const openPickerRef = useRef(openPicker);
   openPickerRef.current = openPicker;
 
+  // ⌘T abre o menu do mais na sessão selecionada. Sem sessão, ou numa sessão
+  // de Broto, que tem um terminal só, abre o seletor de pasta como antes.
+  const newTab = useCallback((target = null) => {
+    const current = target || getState().selected;
+    if (!native || !current || current.deviceId) { openPickerRef.current?.(); return; }
+    if (getState().selectedId !== current.id) selectSession(current.id);
+    // Com o editor maximizado o quadro do terminal está fora da tela.
+    if (current.editor?.maximized === 'editor') setMaximized(current.id, 'editor');
+    setTabMenu({ sessionId: current.id, key: Date.now() });
+  }, [native]);
+  const newTabRef = useRef(newTab);
+  newTabRef.current = newTab;
+
+  // Pasta escolhida no seletor: com sessão já aberta nela, a pessoa decide
+  // entre abrir como aba e criar outra sessão.
+  const openOrOffer = useCallback((path, options = {}) => {
+    const existing = folderSession(getState().sessions, path);
+    if (existing) { setTabOffer({ path, options, id: existing.id, name: existing.name }); return; }
+    openSession(path, options);
+  }, []);
+
   // ⌘N: arquivo temporario na sessao selecionada, como o `Sem título` do VS
   // Code. Sem sessao aberta nao ha onde salvar depois, entao o seletor de
   // pasta vem antes.
@@ -169,7 +198,7 @@ export default function Workbench() {
         if (current && (!event.id || event.id === current.id)) openPathRef.current?.(event.path);
       }
     });
-    const releaseNew = onNewTerminalRequest(() => openPickerRef.current?.());
+    const releaseNew = onNewTerminalRequest(() => newTabRef.current?.());
     const releaseNewFile = onNewFileRequest(() => newFileRef.current?.());
     const releaseClose = onCloseRequest(() => closeShortcutRef.current());
     // A janela volta do fundo com o teclado na NSView do tao; o terminal
@@ -215,6 +244,8 @@ export default function Workbench() {
   }, [selectedId]);
 
   useEffect(() => { setFindOpen(false); }, [selectedId]);
+  // O menu do mais pedido para outra sessão não sobrevive à troca de sessão.
+  useEffect(() => { setTabMenu((current) => (current && current.sessionId !== selectedId ? null : current)); }, [selectedId]);
 
   useEffect(() => { localizeDemo(); }, [locale]);
 
@@ -265,6 +296,35 @@ export default function Workbench() {
     if (!busy && !dirty) { closeSession(session.id); return; }
     setCloseRequest({ id: session.id, name: session.name, running: busy ? (running?.text || translate('terminal.session.processFallback')) : null, dirtyTabs: dirty });
   }, []);
+
+  // Fechar uma aba de terminal. Com processo em primeiro plano pede
+  // confirmação no mesmo diálogo da sessão; sem ele fecha direto, e a aba
+  // pode voltar pela pilha. A última aba fecha a sessão, com a confirmação de
+  // sempre.
+  const requestCloseTerminal = useCallback((session, terminal) => {
+    if (!session || !terminal) return;
+    const decision = closeTabDecision(session, terminal);
+    if (decision === 'session') { requestCloseSession(session); return; }
+    if (decision === 'close') { closeTerminal(terminal.id).then(() => setTimeout(focusSelected, 30)).catch(() => {}); return; }
+    const running = runningLabel(terminal);
+    setCloseRequest({
+      kind: 'terminal',
+      id: terminal.id,
+      name: tabTitle(terminal, { cwd: session.cwd, agentLabel }),
+      running: running?.text || translate('terminal.session.processFallback'),
+      approval: terminalState(terminal) === 'approval',
+    });
+  }, [requestCloseSession]);
+  const requestCloseTerminalRef = useRef(requestCloseTerminal);
+  requestCloseTerminalRef.current = requestCloseTerminal;
+
+  // Ações da faixa de abas num objeto estável: a faixa é memoizada e só
+  // redesenha nos eventos de abas da própria sessão.
+  const tabActions = useMemo(() => ({
+    requestClose: (session, terminal) => requestCloseTerminalRef.current(session, terminal),
+    newSessionElsewhere: () => openPickerRef.current?.(),
+    onMenuDone: () => setTabMenu(null),
+  }), []);
 
   // Cor e icone do card, num menu so. As duas grades seguem o mesmo desenho:
   // com dezoito tons e trinta icones a lista vertical ficaria maior que a
@@ -355,6 +415,7 @@ export default function Workbench() {
         notify(translate(ok ? 'terminal.restore.idCopied' : 'terminal.common.copyFailed'), ok ? 'success' : 'warning');
       } } : null,
       { id: 'finder', disabled: Boolean(session.deviceId), label: translate('terminal.menu.openFolder'), icon: FolderOpen, run: () => fs.reveal(session.cwd).catch((error) => notify(error.message, 'warning')) },
+      { id: 'new-tab', disabled: Boolean(session.deviceId), label: translate('terminal.tabs.new'), icon: Plus, hint: shortcutLabel('Mod+T'), run: () => newTabRef.current?.(session) },
       { id: 'clone', disabled: Boolean(session.deviceId), label: translate('terminal.menu.newSessionDirectory'), icon: Plus, run: () => openSession(session.cwd) },
       {
         id: 'launch',
@@ -476,14 +537,23 @@ export default function Workbench() {
     viewAsPdf: (tab) => viewAsPdf(tab).catch((error) => notify(error?.message || String(error), 'warning')),
   }), [requestCloseTab, notify, openPath, previewPath, revealPathInExplorer, detachPreview]);
 
-  // ⌘W fecha o que esta mais por dentro: a aba ativa do editor enquanto
-  // houver abas, e so depois a sessao, com a confirmacao que couber.
+  // ⌘W fecha o que esta mais por dentro. Com um terminal, a aba ativa do
+  // editor enquanto houver abas, e so depois a sessao, com a confirmacao que
+  // couber. Com varios, a aba do editor quando o foco esta no editor, senao a
+  // aba do terminal; a ultima aba fecha a sessao.
   const closeShortcut = useCallback(() => {
     if (!selected) return false;
+    if (sessionTerminals(selected).length > 1) {
+      const focused = document.activeElement;
+      const inEditor = Boolean(focused?.closest?.('.terminais-editor'));
+      if (activeTab && inEditor) { requestCloseTab(activeTab); return true; }
+      requestCloseTerminal(selected, activeTerminal(selected));
+      return true;
+    }
     if (activeTab) { requestCloseTab(activeTab); return true; }
     requestCloseSession(selected);
     return true;
-  }, [selected, activeTab, requestCloseTab, requestCloseSession]);
+  }, [selected, activeTab, requestCloseTab, requestCloseSession, requestCloseTerminal]);
   closeShortcutRef.current = closeShortcut;
 
   // Conta nova de um agente: o modal Perfis de agentes cria a pasta e abre o
@@ -546,6 +616,14 @@ export default function Workbench() {
 
   useEffect(() => {
     const onKeyDown = (event) => {
+      // Abas de terminal: ⌃Tab e ⌃⇧Tab em todo sistema, e no macOS ⌥⌘1 a
+      // ⌥⌘9 e ⇧⌘T. O terminal devolve estas teclas à página.
+      const tabAction = selected && !selected.deviceId ? tabShortcutAction(event) : null;
+      if (tabAction) {
+        event.preventDefault();
+        runTabCommand(tabAction);
+        return;
+      }
       const inTerminal = isTerminalFocused();
       const action = workbenchShortcutAction(event, { inTerminal });
       if (!action) return;
@@ -608,6 +686,26 @@ export default function Workbench() {
     });
     const current = getState().selected;
     const currentTerminal = current ? activeTerminal(current) : null;
+    if (current && !current.deviceId && native) {
+      const tabs = translate('terminal.palette.tabs');
+      const os = currentOs();
+      const hint = (action) => { const combo = tabShortcutCombo(action, os); return combo ? keyLabel(combo, os) : undefined; };
+      items.push({ id: 'terminais:new-tab', kind: tabs, label: translate('terminal.tabs.new'), shortcut: shortcutLabel('Mod+T'), icon: Plus, run: () => { shell.navigate('terminais'); newTabRef.current?.(current); } });
+      if (current.closedTerminals?.length) {
+        items.push({ id: 'terminais:reopen-tab', kind: tabs, label: translate('terminal.tabs.reopen'), shortcut: hint('reopen'), icon: RotateCcw, run: () => { shell.navigate('terminais'); runTabCommand('reopen'); } });
+      }
+      const terminals = sessionTerminals(current);
+      if (terminals.length > 1) {
+        items.push({ id: 'terminais:next-tab', kind: tabs, label: translate('terminal.tabs.next'), shortcut: hint('next'), icon: ArrowLeftRight, run: () => { shell.navigate('terminais'); runTabCommand('next'); } });
+        items.push({ id: 'terminais:previous-tab', kind: tabs, label: translate('terminal.tabs.previous'), shortcut: hint('previous'), icon: ArrowLeftRight, run: () => { shell.navigate('terminais'); runTabCommand('previous'); } });
+        terminals.forEach((terminal, index) => {
+          const name = tabTitle(terminal, { cwd: current.cwd, agentLabel });
+          const number = tabNumber(index, terminals.length);
+          const combo = number ? tabShortcutCombo('number', os, number) : null;
+          items.push({ id: `terminais:tab:${terminal.id}`, kind: tabs, label: translate('terminal.tabs.goTo', { name }), hint: describe(terminal).label, shortcut: combo ? keyLabel(combo, os) : undefined, icon: SquareTerminal, run: () => { shell.navigate('terminais'); activateTerminal(terminal.id); setTimeout(focusSelected, 80); } });
+        });
+      }
+    }
     if (current && currentTerminal.status !== 'disconnected') {
       items.push({ id: 'terminais:file', kind: translate('terminal.palette.studio'), label: translate('terminal.palette.findProjectFile'), shortcut: shortcutLabel('Mod+P'), icon: FileSearch, run: () => { shell.navigate('terminais'); setTimeout(() => setQuickOpen(true), 60); } });
     }
@@ -624,7 +722,7 @@ export default function Workbench() {
       }
     }
     return items;
-  }), [explorerCollapsed, sessionsCollapsed, layout.focus, toggleFocus, locale]);
+  }), [explorerCollapsed, sessionsCollapsed, layout.focus, toggleFocus, locale, native]);
 
   /* ── layout ──────────────────────────────────────────────────────── */
 
@@ -687,7 +785,7 @@ export default function Workbench() {
 
   const toolbar = (
     <ToolbarSlot>
-      <button ref={newButtonRef} type="button" className="mac-tool" onClick={openPicker} disabled={!native} title={translate('terminal.session.openFolderShortcut', { shortcut: shortcutLabel('Mod+T') })}>
+      <button ref={newButtonRef} type="button" className="mac-tool" onClick={openPicker} disabled={!native} title={selected && !selected.deviceId ? translate('terminal.session.new') : translate('terminal.session.openFolderShortcut', { shortcut: shortcutLabel('Mod+T') })}>
         <Plus size={15} strokeWidth={1.75} />
         <span>{translate('terminal.session.new')}</span>
       </button>
@@ -699,8 +797,13 @@ export default function Workbench() {
       anchor={picker}
       customize
       onClose={() => setPicker(null)}
-      onPick={(path, name, look) => { setPicker(null); openSession(path, { name, ...look }); }}
-      onBrowse={(name, look) => { setPicker(null); pickAndOpen(undefined, { name, ...look }).catch((error) => notify(String(error?.message || error), 'warning')); }}
+      onPick={(path, name, look) => { setPicker(null); openOrOffer(path, { name, ...look }); }}
+      onBrowse={(name, look) => {
+        setPicker(null);
+        chooseDirectory({ title: translate('terminal.session.openAt') })
+          .then((picked) => { if (picked) openOrOffer(picked, { name, ...look }); })
+          .catch((error) => notify(String(error?.message || error), 'warning'));
+      }}
     />
   ) : null;
 
@@ -811,6 +914,8 @@ export default function Workbench() {
           findOpen={findOpen}
           onFindClose={() => { setFindOpen(false); focusSelected(); }}
           editorFocusKey={editorFocusKey}
+          tabMenu={tabMenu?.sessionId === selected.id ? tabMenu : null}
+          tabActions={tabActions}
         />
       ) : <section className="terminais-work" />}
       {!explorerCollapsed && selected ? (
@@ -859,7 +964,25 @@ export default function Workbench() {
       <CloseSessionDialog
         request={closeRequest}
         onCancel={() => setCloseRequest(null)}
-        onConfirm={() => { const id = closeRequest?.id; setCloseRequest(null); if (id) closeSession(id); }}
+        onConfirm={() => {
+          const request = closeRequest;
+          setCloseRequest(null);
+          if (!request?.id) return;
+          if (request.kind === 'terminal') closeTerminal(request.id).then(() => setTimeout(focusSelected, 30)).catch(() => {});
+          else closeSession(request.id);
+        }}
+      />
+      <OpenAsTabDialog
+        request={tabOffer}
+        onCancel={() => setTabOffer(null)}
+        onCreate={() => { const offer = tabOffer; setTabOffer(null); if (offer) openSession(offer.path, offer.options); }}
+        onOpenAsTab={() => {
+          const offer = tabOffer;
+          setTabOffer(null);
+          if (!offer || !getSession(offer.id)) return;
+          selectSession(offer.id);
+          if (openTerminal(offer.id)) setTimeout(focusSelected, 30);
+        }}
       />
       <UnsavedDialog
         request={unsavedRequest}

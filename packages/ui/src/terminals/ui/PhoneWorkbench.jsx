@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { ArrowDown, ChevronLeft, FolderOpen, MoreHorizontal, Plus, RotateCcw, UserRound } from 'lucide-react';
+import { ArrowDown, ChevronLeft, FolderOpen, MoreHorizontal, Plus, RotateCcw, Settings, UserRound } from 'lucide-react';
 import { AppModal, useToast } from '../../components/ui.jsx';
 import { hasBridge, invoke } from '../../lib/native.js';
 import { onNavigateBack, onShellIntent, postProjectPicked, postView, requestNavigateBack, takeShellIntent } from '../../lib/shell.js';
 import { baseName } from '../files.js';
-import { applicationCursorKeys, blurTerminal, bracketedPaste, changeDirectory, closeSession, describe, fitAndResize, focusTerminal, getSession, getState, hostTerminal, hydrate, isDemo, launchAgentWhenReady, moveSessionBy, onTerminalFocus, openSession, orderedSessions, pasteText, releaseTerminal, renameSession, reopen, requestTerminalControl, restart, scrollToBottom, selectSession, sendKey, setInputTransform, setSessionColor, setSessionIcon, setSessionSubtitle, submitText, subscribe, supportsPhoneTerminal, terminalAttaching, terminalHasFocus, togglePinned, viewMounted, watchTail } from '../runtime.js';
+import { activateTerminal, applicationCursorKeys, blurTerminal, bracketedPaste, changeDirectory, closeSession, closeTerminal, describe, fitAndResize, focusTerminal, getSession, getState, hostTerminal, hydrate, isDemo, launchAgentWhenReady, moveSessionBy, onTerminalFocus, openSession, orderedSessions, pasteText, releaseTerminal, renameSession, renameTerminal, reopen, requestTerminalControl, restart, runningLabel, scrollToBottom, selectSession, sendKey, setInputTransform, setSessionColor, setSessionIcon, setSessionSubtitle, submitText, subscribe, supportsPhoneTerminal, terminalAttaching, terminalHasFocus, togglePinned, viewMounted, watchTail } from '../runtime.js';
 import { phoneRoute, phoneRouteStorage, readPhoneRoute, writePhoneRoute } from '../phone-navigation.js';
 import { useRuntimeEvents } from '../hooks.js';
 import { sessionAccentStyle } from '../session-accent.js';
-import { activeTerminal, sessionSummary } from '../session-terminals.js';
+import { activeTerminal, sessionSummary, sessionTerminals } from '../session-terminals.js';
+import { stepTab, tabState } from '../terminal-tabs.js';
+import { TERMINAL_SWIPE_EVENT } from '../touch-scroll.js';
 import ActivityIndicator from './ActivityIndicator.jsx';
 import SessionIcon from './SessionIcon.jsx';
 import PhoneComposer from './PhoneComposer.jsx';
@@ -29,6 +31,9 @@ import { SearchInput, SegmentedControl } from '../../mobile/ui.jsx';
 import { countSessions, filterSessions, sessionPhase } from '../phone-session-list.js';
 import PhoneFiles from './PhoneFiles.jsx';
 import PhoneBrotoPairing from './PhoneBrotoPairing.jsx';
+import PhoneTabs from './PhoneTabs.jsx';
+import { PhoneNewTabSheet, PhoneSettingsSheet, PhoneTabActionsSheet } from './PhoneTabSheets.jsx';
+import { terminalLook } from './TerminalChips.jsx';
 import { getLocale, translate, useI18n } from '../../shared/i18n.js';
 
 // Vibração curta nas teclas, onde o WebView oferece: Android sim, iOS não.
@@ -36,9 +41,23 @@ const canVibrate = () => typeof navigator !== 'undefined' && typeof navigator.vi
 const modifierLabels = { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', meta: 'Meta' };
 const ATTACH_WAIT_MS = 10000;
 
-// O terminal ativo da sessao aberta, pela tag.
-function PhoneTerminal({ terminal, visible, onTakeControl, onPress }) {
+// Estados em que fechar a aba interrompe trabalho: pede confirmação.
+const BUSY_TAB_STATES = new Set(['approval', 'working', 'running']);
+
+// O terminal ativo da sessao aberta, pela tag. O deslizar para os lados chega
+// do tratador de toque do runtime como evento de DOM e troca de aba.
+function PhoneTerminal({ terminal, visible, onTakeControl, onPress, onSwipe }) {
   const host = useRef(null);
+  const scroll = useRef(null);
+  const swipe = useRef(onSwipe);
+  swipe.current = onSwipe;
+  useEffect(() => {
+    const element = scroll.current;
+    if (!element) return undefined;
+    const handle = (event) => swipe.current?.(event.detail?.direction);
+    element.addEventListener(TERMINAL_SWIPE_EVENT, handle);
+    return () => element.removeEventListener(TERMINAL_SWIPE_EVENT, handle);
+  }, []);
   const [tail, setTail] = useState({ detached: false, fresh: false });
   useEffect(() => watchTail(terminal.id, setTail), [terminal.id]);
   useEffect(() => {
@@ -62,7 +81,7 @@ function PhoneTerminal({ terminal, visible, onTakeControl, onPress }) {
     return () => clearTimeout(timer);
   }, [terminal.id, attaching]);
   const loading = attaching && !waited;
-  return <div className="phone-terminal__scroll">
+  return <div className="phone-terminal__scroll" ref={scroll}>
     <div className="phone-terminal__host" aria-hidden={!visible} inert={visible ? undefined : ''} ref={host} />
     {visible && tail.detached && <button type="button" className={`phone-terminal__tail${tail.fresh ? ' is-fresh' : ''}`} onPointerDown={onPress} onClick={() => { scrollToBottom(terminal.id); onPress(null, true); }}><ArrowDown size={15} aria-hidden="true" />{translate(tail.fresh ? 'terminal.phone.newOutput' : 'terminal.phone.backToEnd')}</button>}
     {loading && <div className="phone-terminal__loading" role="status">
@@ -106,6 +125,12 @@ export default function PhoneWorkbench() {
   const [launchFor, setLaunchFor] = useState(null);
   // QR de Broto que a câmera da casca leu, com o id do pedido dela.
   const [brotoQr, setBrotoQr] = useState(null);
+  // Abas: a sessão que vai ganhar uma aba nova, a aba cujas ações o toque
+  // longo abriu, a aba à espera de confirmação para fechar e as preferências.
+  const [tabMenuFor, setTabMenuFor] = useState(null);
+  const [tabActionsFor, setTabActionsFor] = useState(null);
+  const [closeTabFor, setCloseTabFor] = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [closing, setClosing] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
@@ -142,6 +167,9 @@ export default function PhoneWorkbench() {
   // O voltar do aparelho fecha antes a tela cheia que estiver aberta.
   useEffect(() => onNavigateBack(() => {
     if (brotoQr) setBrotoQr(null);
+    else if (settingsOpen) setSettingsOpen(false);
+    else if (tabMenuFor) setTabMenuFor(null);
+    else if (tabActionsFor) setTabActionsFor(null);
     else if (quickOpen) setQuickOpen(false);
     else if (keysOpen) setKeysOpen(false);
     else if (picker) setPicker(null);
@@ -149,7 +177,7 @@ export default function PhoneWorkbench() {
     else if (pickProject) { setPickProject(false); requestNavigateBack(); }
     else if (pane === 'list') requestNavigateBack();
     else navigate({ type: 'back' });
-  }), [pane, picker, folderFor, pickProject, keysOpen, quickOpen, brotoQr]);
+  }), [pane, picker, folderFor, pickProject, keysOpen, quickOpen, brotoQr, settingsOpen, tabMenuFor, tabActionsFor]);
   // Rota restaurada depois de recarregar: a sessao aparece com a hidratacao.
   useEffect(() => { if (selected) selectSession(selected.id); }, [selected?.id]);
   useEffect(() => {
@@ -314,6 +342,55 @@ export default function PhoneWorkbench() {
     catch (error) { notify(error.message, 'warning'); }
     finally { setClosing(false); }
   }
+
+  // Abas da sessão aberta. A troca pelo runtime já devolve na hora a
+  // concessão de vista da aba anterior, para o computador recuperar o tamanho
+  // dela. A sessão de um Broto continua com um terminal só, sem pílulas.
+  const tabs = selected ? sessionTerminals(selected) : [];
+  const showTabs = Boolean(selected) && !selected.deviceId;
+  const swipeTab = (direction) => {
+    const session = getSession(route.sessionId);
+    if (!session || session.deviceId) return;
+    const next = stepTab(sessionTerminals(session), activeTerminal(session)?.id, direction);
+    if (next) activateTerminal(next);
+  };
+  const tabActionsSession = tabActionsFor ? getSession(tabActionsFor.sessionId) : null;
+  const tabActionsTerminal = tabActionsSession ? sessionTerminals(tabActionsSession).find((terminal) => terminal.id === tabActionsFor.terminalId) || null : null;
+  function renameTab(terminal) {
+    const session = getSession(terminal.sessionId);
+    setTabActionsFor(null);
+    setNameRequest({
+      kind: 'tab',
+      terminalId: terminal.id,
+      title: translate('terminal.phone.renameTab'),
+      description: translate('terminal.phone.renameTabDescription'),
+      initial: terminal.customTitle ? terminal.title : '',
+      placeholder: terminalLook(terminal, session?.cwd).title,
+      confirmLabel: translate('terminal.common.save'),
+    });
+  }
+  // Fechar a última aba fecha a sessão e vale a confirmação dela. Uma aba
+  // trabalhando pede confirmação; parada, fecha direto. A biometria do
+  // `pty_kill` continua pedindo sempre na casca.
+  function requestCloseTab(terminal) {
+    setTabActionsFor(null);
+    const session = getSession(terminal.sessionId);
+    if (!session) return;
+    if (sessionTerminals(session).length <= 1) { setCloseFor(session); return; }
+    if (BUSY_TAB_STATES.has(tabState(terminal).state)) {
+      setCloseTabFor({ id: terminal.id, name: terminalLook(terminal, session.cwd).title, running: runningLabel(terminal)?.text || '' });
+      return;
+    }
+    closeTerminal(terminal.id).catch((error) => notify(error.message, 'warning'));
+  }
+  async function endTab() {
+    const target = closeTabFor;
+    if (!target) return;
+    setClosing(true);
+    try { await closeTerminal(target.id); setCloseTabFor(null); }
+    catch (error) { notify(error.message, 'warning'); }
+    finally { setClosing(false); }
+  }
   return <div className={`view active phone-terminal phone-terminal--${pane}`} id="view-terminais">
     {/* Embrulho sem caixa: os filhos seguem no fluxo da coluna, e as folhas e
         telas cheias de baixo ficam fora do tom da sessão. */}
@@ -322,6 +399,7 @@ export default function PhoneWorkbench() {
       {pane !== 'list' && <button type="button" className="mac-tool phone-terminal__back" aria-label={translate(pane === 'terminal' ? 'terminal.phone.backSessions' : pane === 'files' ? 'terminal.phone.backTerminal' : 'terminal.phone.backFiles')} onClick={() => navigate({ type: 'back' })}><ChevronLeft size={26} /></button>}
       <div className="phone-terminal__heading"><div className="phone-terminal__title">{pane === 'terminal' ? <SessionIcon session={selected} size={20} className="phone-terminal__icon" /> : null}<h1 tabIndex={-1} ref={heading}>{title}</h1></div>{subtitle ? <span className={subtitleTone.trim() || undefined}>{status ? <ActivityIndicator tone={status.tone} animated={status.animated} className="phone-terminal__activity" /> : <SessionIcon session={selected} size={14} className="phone-terminal__icon" />}{subtitle}</span> : null}</div>
       {pane === 'list' && <div className="phone-terminal__actions">
+        <button type="button" className="mac-tool phone-terminal__settings" aria-label={translate('terminal.phone.settings')} title={translate('terminal.phone.settings')} onClick={() => setSettingsOpen(true)}><Settings size={22} /></button>
         <button type="button" className="mac-tool" disabled={!available} aria-label={translate('terminal.profiles.title')} title={translate('terminal.profiles.title')} onClick={() => setProfiles(true)}><UserRound size={22} /></button>
         <button type="button" className="mac-tool phone-terminal__new-icon" disabled={!available} aria-label={translate('terminal.session.new')} onClick={() => setPicker({ path: '' })}><Plus size={24} /></button>
       </div>}
@@ -359,7 +437,10 @@ export default function PhoneWorkbench() {
       </div>}
     </> : pane === 'terminal' ? <>
       {!supported && <p className="phone-terminal__notice" role="status">{translate('terminal.phone.updateDesktop')}</p>}
-      {supported && <PhoneTerminal key={selectedTerminal.id} terminal={selectedTerminal} visible={terminalVisible} onPress={press} onTakeControl={() => requestTerminalControl(selectedTerminal.id).catch(error => notify(error.message, 'warning'))} />}
+      {supported && showTabs && <PhoneTabs session={selected} onActivate={activateTerminal} onAdd={() => setTabMenuFor(selected.id)}
+        onActions={(terminal) => setTabActionsFor({ sessionId: selected.id, terminalId: terminal.id })} />}
+      {supported && <PhoneTerminal key={selectedTerminal.id} terminal={selectedTerminal} visible={terminalVisible} onPress={press} onSwipe={swipeTab} onTakeControl={() => requestTerminalControl(selectedTerminal.id).catch(error => notify(error.message, 'warning'))} />}
+      {supported && showTabs && tabs.length > 1 && <p className="phone-tabs__caption" aria-hidden="true">{translate('terminal.phone.tabCaption', { index: (tabs.indexOf(selectedTerminal) + 1).toLocaleString(getLocale()), count: tabs.length.toLocaleString(getLocale()) })}</p>}
       {supported && <PhoneComposer
         open={composing}
         sessionId={selected.id}
@@ -456,6 +537,9 @@ export default function PhoneWorkbench() {
       }} />
     </Sheet>
     <PhoneBrotoPairing request={brotoQr} onClose={() => setBrotoQr(null)} />
+    <PhoneNewTabSheet session={tabMenuFor ? getSession(tabMenuFor) : null} onClose={() => setTabMenuFor(null)} />
+    <PhoneTabActionsSheet session={tabActionsSession} terminal={tabActionsTerminal} onClose={() => setTabActionsFor(null)} onRename={renameTab} onCloseTab={requestCloseTab} />
+    <PhoneSettingsSheet open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     <PhoneSessionMenu
       session={menuFor}
       open={Boolean(menuFor)}
@@ -470,6 +554,7 @@ export default function PhoneWorkbench() {
         setNameRequest(null);
         if (!request) return;
         if (request.kind === 'rename') renameSession(request.sessionId, value);
+        else if (request.kind === 'tab') renameTerminal(request.terminalId, value);
         else if (request.kind === 'profile') createProfile(request, value);
         else setSessionSubtitle(request.sessionId, value);
       }}
@@ -482,5 +567,9 @@ export default function PhoneWorkbench() {
       <button type="button" className="btn btn-ghost" autoFocus disabled={closing} onClick={() => setRestartFor(null)}>{translate('terminal.common.cancel')}</button>
       <button type="button" className="btn btn-danger" disabled={closing} onClick={restartSession}>{translate(closing ? 'terminal.phone.restarting' : 'terminal.menu.restartTerminal')}</button>
     </>}><p>{translate('terminal.phone.restartDescription')}</p></AppModal>
+    <AppModal open={Boolean(closeTabFor)} title={translate('terminal.phone.closeTabNamed', { name: closeTabFor?.name })} onClose={() => { if (!closing) setCloseTabFor(null); }} footer={<>
+      <button type="button" className="btn btn-ghost" autoFocus disabled={closing} onClick={() => setCloseTabFor(null)}>{translate('terminal.common.cancel')}</button>
+      <button type="button" className="btn btn-danger" disabled={closing} onClick={endTab}>{translate(closing ? 'terminal.phone.closingTab' : 'terminal.phone.closeTab')}</button>
+    </>}><p>{closeTabFor?.running ? translate('terminal.phone.closeTabBusy', { running: closeTabFor.running }) : translate('terminal.phone.closeDescription')}</p></AppModal>
   </div>;
 }

@@ -58,7 +58,8 @@ test('filtrar preserva a ordem recebida, com as fixadas na frente', () => {
 
 // O card, renderizado com o runtime trocado por dados fixos.
 const boundaries = {
-  runtime: `import {profileBadge} from './src/terminals/profile-badge.js'; export const describe=(s)=>fixture.status[s.id], runningLabel=(s)=>fixture.running[s.id]||null, sessionAccent=(s)=>s.color?{light:'#1a4fa0',dark:'#4a8ae6'}:null, sessionProfileLabel=(activity)=>profileBadge(activity,fixture.account);`,
+  runtime: `import {profileBadge} from './src/terminals/profile-badge.js'; export const describe=(s)=>fixture.status[s.id], runningLabel=(s)=>fixture.running[s.id]||null, sessionAccent=(s)=>s.color?{light:'#1a4fa0',dark:'#4a8ae6'}:null, sessionProfileLabel=(activity)=>profileBadge(activity,fixture.account);
+    export const revealTerminal=(tag)=>{ (fixture.revealed??=[]).push(tag); return true; }, subscribe=()=>()=>{};`,
   files: `export const fmtCpu=(v)=>v+'%', fmtMemory=(v)=>Math.round(v/1048576)+' MB', fmtElapsed=()=>'2 min', shortPath=(p)=>p.replace('/home/ana','~');`,
   hooks: `export const useRuntimeEvents=()=>{};`,
 };
@@ -221,4 +222,77 @@ test('agente, atividade e botão de abrir seguem o tom da sessão; pronto fica n
   assert.doesNotMatch(phoneRule('.phone-session__open'), /--phone-primary/);
   assert.match(css, /:is\(\.phone-session__head,\.phone-terminal__heading\) \.terminais-card__dot--busy,\n\[data-form-factor="phone"\] :is\(\.phone-session,\.phone-terminal__heading\) \.terminais-activity i \{ background: var\(--session-accent\); \}/);
   assert.match(css, /:is\(\.phone-session__head,\.phone-terminal__heading\) \.terminais-card__dot--ok \{ background: var\(--phone-success\); \}/);
+});
+
+// ── sessão com várias abas ──────────────────────────────────────────────
+// O `createElement` do React embrulhado guarda os botões dos chips, para o
+// clique deles rodar sem DOM.
+function multiCard(session) {
+  const chips = [];
+  const patched = { ...React, createElement(type, props, ...children) {
+    if (type === 'button' && props?.['data-terminal-id']) chips.push(props);
+    return React.createElement(type, props, ...children);
+  } };
+  const base = createRequire(import.meta.url);
+  fixture.revealed = [];
+  const context = vm.createContext({
+    fixture, module: { exports: {} }, exports: {}, require: (name) => (name === 'react' ? patched : base(name)),
+    document: { documentElement: { lang: 'pt-BR', dataset: {} } }, localStorage: { getItem: () => null, setItem: () => {} },
+    window: {}, Date,
+  });
+  vm.runInContext(bundle.outputFiles[0].text, context);
+  const picked = [];
+  const html = renderToStaticMarkup(React.createElement(context.module.exports.default, { session, onSelect: (id) => picked.push(id), onMenu() {}, onClose() {} }));
+  return { html, chips, picked };
+}
+function phoneTab(id, { agent = null, turn = null, cpu = 4, memory = 128 * 1048576, title = '', status = 'running' } = {}) {
+  return { id, sessionId: 'multi', status, title, customTitle: Boolean(title), cwd: '/home/ana/psicoapp', agentTurn: turn ? { state: turn } : null,
+    activity: { available: true, cpu, memory, agent, foreground: agent ? { agent, stopped: false } : null } };
+}
+const multi = () => ({
+  ...base, id: 'multi', name: 'psicoapp', subtitle: 'Estúdio',
+  terminals: [
+    phoneTab('multi', { agent: 'Claude Code', turn: 'busy', title: 'Abas na sessão' }),
+    phoneTab('t_codex', { agent: 'Codex', turn: 'waiting', title: 'Revisão do protocolo' }),
+    phoneTab('t_shell'),
+  ],
+  activeTerminalId: 'multi',
+});
+
+test('com várias abas o card do celular troca o agente pelos chips e diz qual aba', () => {
+  Object.assign(fixture.status, {
+    multi: { code: 'agent-busy', label: 'Processando', tone: 'busy', animated: true },
+    t_codex: { code: 'agent-waiting', label: 'Aguardando você', tone: 'warn', animated: false },
+    t_shell: { code: 'running', label: 'Pronto para comando', tone: 'ok', animated: false },
+  });
+  const { html } = multiCard(multi());
+  assert.doesNotMatch(html, /phone-session__agent|phone-session__profile/);
+  assert.match(html, /terminal-chips terminal-chips--phone/);
+  const labels = [...html.matchAll(/class="terminal-chip terminal-chip--phone[^"]*"[^>]*aria-label="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(labels, ['Abas na sessão, Processando', 'Revisão do protocolo, Aguardando você', 'psicoapp, Pronto para comando']);
+  assert.match(html, /phone-session__status--warn"[^>]*>Aguardando você</, 'o estado é o da aba mais urgente');
+  assert.match(html, /phone-session__who[\s\S]*?<span>Revisão do protocolo<\/span>/);
+  assert.ok(html.indexOf('terminal-chips') < html.indexOf('phone-session__dir'), 'os chips ficam no lugar do agente');
+  assert.ok(html.indexOf('phone-session__state') < html.indexOf('phone-session__who'), 'qual aba vem sob o estado');
+  assert.match(html, /<em>CPU<\/em> 12%/, 'CPU soma as abas');
+  assert.match(html, /<em>Mem<\/em> 384 MB/, 'memória soma as abas');
+});
+
+test('o toque no chip do celular abre a sessão já naquela aba, sem passar ao card', () => {
+  const { chips, picked } = multiCard(multi());
+  assert.deepEqual(chips.map((props) => props['data-terminal-id']), ['multi', 't_codex', 't_shell']);
+  let stopped = false;
+  chips[2].onClick({ stopPropagation: () => { stopped = true; } });
+  assert.ok(stopped);
+  assert.deepEqual(fixture.revealed, ['t_shell']);
+  assert.deepEqual(picked, ['multi']);
+});
+
+test('o chip do celular tem alvo de toque de 44 px e a sessão de um terminal não ganha chips', () => {
+  const chipsCss = readFileSync(fileURLToPath(new URL('../src/views/terminal-chips.css', import.meta.url)), 'utf8');
+  assert.match(chipsCss, /\.terminal-chip--phone\{[^}]*width:40px;height:32px/);
+  assert.match(chipsCss, /\.terminal-chip--phone::after\{content:'';position:absolute;inset:-6px -2px\}/, '32 + 12 de altura e 40 + 4 de largura');
+  assert.match(chipsCss, /:is\(\.phone-tab,\.phone-tabs__add\)::after\{content:'';position:absolute;inset:-5px -3px\}/, 'a pílula de 34 px cresce para 44');
+  assert.doesNotMatch(card({ ...base, id: 'busy', name: 'psicoapp', activity: { agent: 'Codex' } }), /terminal-chip/);
+  assert.doesNotMatch(chipsCss, /-empty/);
 });

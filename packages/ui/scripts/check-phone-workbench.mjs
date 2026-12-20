@@ -2,6 +2,7 @@
 // Render the shipping phone screen with inert session data and no PTY or network.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
@@ -13,6 +14,7 @@ const boundaries = {
   runtime: `export const getSession=()=>fixture.session, getState=()=>({hydrated:fixture.hydrated??true}), orderedSessions=()=>fixture.sessions??[fixture.session], isDemo=()=>fixture.demo, supportsPhoneTerminal=()=>true, describe=()=>({label:'Em execução'});
     export const SESSION_COLORS=[{id:'verde',light:'#1f9d5b',dark:'#3ccf76'}], canMoveSession=()=>true, launchAgentWhenReady=async()=>{}, changeDirectory=async()=>{}, moveSessionBy=()=>{}, renameSession=()=>{}, restart=async()=>{}, setSessionColor=()=>{}, setSessionIcon=()=>{}, setSessionSubtitle=()=>{}, togglePinned=()=>{};
   export const applicationCursorKeys=()=>false, blurTerminal=()=>{}, onTerminalFocus=()=>()=>{}, setInputTransform=()=>()=>{};
+  export const activateTerminal=(tag)=>{ (fixture.activated??=[]).push(tag); return true; }, closeTerminal=async()=>true, renameTerminal=()=>true, runningLabel=()=>null, revealTerminal=()=>true, openTerminal=()=>null, reopenClosedTerminal=()=>null;
   export const bracketedPaste=()=>true, closeSession=async()=>{}, fitAndResize=()=>{}, focusTerminal=()=>{}, hostTerminal=()=>{}, hydrate=async()=>{}, insertText=()=>{}, openSession=()=>{}, pasteText=()=>false, releaseTerminal=()=>{}, reopen=()=>{}, requestTerminalControl=async()=>{}, scrollToBottom=()=>{}, selectSession=()=>{}, sendKey=()=>false, submitText=async()=>true, subscribe=()=>()=>{}, terminalAttaching=()=>false, terminalHasFocus=()=>false, viewMounted=()=>{}, watchTail=()=>()=>{};`,
   native: `export const hasBridge=()=>true, NATIVE_ONLY_MESSAGE='', invoke=async()=>[];`,
   AgentProfiles: `export default ()=>null;`,
@@ -30,6 +32,8 @@ const boundaries = {
   PhoneFiles: `export default ()=>null;`,
   // A folha do QR do Broto tem gate proprio, em check-broto-qr.mjs.
   PhoneBrotoPairing: `export default ()=>null;`,
+  // As folhas das abas sobem o MUI; o gate delas fica em check-phone-tabs.mjs.
+  PhoneTabSheets: `export const PhoneNewTabSheet=()=>null, PhoneTabActionsSheet=()=>null, PhoneSettingsSheet=()=>null;`,
 };
 const bundle = await build({ entryPoints:['src/terminals/ui/PhoneWorkbench.jsx'], bundle:true, write:false, format:'cjs', external:['react','react-dom','lucide-react'], plugins:[{
   name:'phone-workbench-boundaries', setup(api) {
@@ -202,4 +206,165 @@ test('botoes do cabecalho e a barra de teclas usam o tom da sessao',async()=>{
   assert.match(css,/\[data-form-factor="phone"\] \.phone-terminal__heading \.session-icon \{ display: inline-flex; margin: 0; color: var\(--session-accent-text\); \}/);
   // As barras do indicador no subtitulo voltam a aparecer.
   assert.match(css,/span\.terminais-activity\.phone-terminal__activity \{ width: 11px; height: 10px; gap: 2px;/);
+});
+
+// ── abas da sessão ──────────────────────────────────────────────────────
+// A tela da sessão com várias abas. O `createElement` do React embrulhado
+// guarda as pílulas e as props do terminal, para o toque e o deslizar rodarem
+// sem DOM.
+function renderTabs({ terminals, active, deviceId, list = false } = {}) {
+  const captured = { tabs: [], terminal: null, buttons: [] };
+  const patched = { ...React, createElement(type, props, ...children) {
+    if (type === 'button' && props?.role === 'tab') captured.tabs.push(props);
+    else if (type === 'button' && props) captured.buttons.push(props);
+    if (typeof type === 'function' && type.name === 'PhoneTerminal') captured.terminal = props;
+    return React.createElement(type, props, ...children);
+  } };
+  const session = { id: 'fixture', name: 'Projeto', cwd: '/home/ana/projeto', status: 'running', viewport: { owned: true }, deviceId };
+  if (terminals) Object.assign(session, { terminals: terminals.map((id) => ({ id, sessionId: 'fixture', status: 'running', viewport: { owned: true }, title: id === 'fixture' ? '' : `Aba ${id}`, customTitle: id !== 'fixture' })), activeTerminalId: active || terminals[0] });
+  const fixture = { demo: false, hydrated: true, session, activated: [], route: list ? { pane: 'list', sessionId: null, path: null } : undefined };
+  const base = createRequire(import.meta.url);
+  const context = vm.createContext({ fixture, module: { exports: {} }, exports: {}, require: (name) => (name === 'react' ? patched : base(name)) });
+  vm.runInContext(bundle.outputFiles[0].text, context);
+  const html = renderToStaticMarkup(React.createElement(context.module.exports.default));
+  return { html, captured, fixture };
+}
+
+test('a tela da sessão mostra as abas em pílulas acima do terminal, com o mais e a legenda', () => {
+  const { html, captured } = renderTabs({ terminals: ['fixture', 't_2', 't_3'], active: 't_2' });
+  assert.match(html, /<div class="phone-tabs__list" role="tablist" aria-label="Abas de Projeto">/);
+  assert.deepEqual(captured.tabs.map((props) => [props['data-terminal-id'], props['aria-selected']]), [['fixture', false], ['t_2', true], ['t_3', false]]);
+  assert.match(html, /class="phone-tab phone-tab--idle is-active"[^>]*>[\s\S]*?Aba t_2/);
+  assert.match(html, /phone-tabs__add" aria-label="Nova aba"/);
+  assert.ok(html.indexOf('phone-tabs') < html.indexOf('phone-terminal__scroll'), 'as pílulas vêm antes do terminal');
+  assert.match(html, /<p class="phone-tabs__caption" aria-hidden="true">Aba 2 de 3, deslize para trocar<\/p>/);
+  assert.equal(captured.terminal.terminal.id, 't_2', 'o terminal à vista é o da aba ativa');
+});
+
+test('a sessão de um terminal mostra a pílula dele e o mais, sem legenda; a de um Broto não tem abas', () => {
+  const single = renderTabs().html;
+  assert.equal((single.match(/role="tab"/g) || []).length, 1);
+  assert.match(single, /phone-tabs__add/);
+  assert.doesNotMatch(single, /phone-tabs__caption/);
+  const broto = renderTabs({ deviceId: 'broto-1' }).html;
+  assert.doesNotMatch(broto, /phone-tabs/);
+});
+
+test('tocar a pílula e deslizar o terminal trocam de aba, com volta nas pontas', () => {
+  const { captured, fixture } = renderTabs({ terminals: ['fixture', 't_2', 't_3'], active: 't_3' });
+  captured.tabs[0].onClick();
+  assert.deepEqual([...fixture.activated], ['fixture']);
+  captured.terminal.onSwipe(1);
+  captured.terminal.onSwipe(-1);
+  assert.deepEqual([...fixture.activated], ['fixture', 'fixture', 't_2'], 'da última aba, a seguinte é a primeira');
+  const single = renderTabs();
+  single.captured.terminal.onSwipe(1);
+  assert.deepEqual([...single.fixture.activated], [], 'uma aba só não troca');
+});
+
+test('o terminal do celular usa a tag como key e escuta o deslizar do runtime', () => {
+  const source = readFileSync(new URL('../src/terminals/ui/PhoneWorkbench.jsx', import.meta.url), 'utf8');
+  assert.match(source, /<PhoneTerminal key=\{selectedTerminal\.id\}/);
+  assert.match(source, /addEventListener\(TERMINAL_SWIPE_EVENT, handle\)/);
+  assert.match(source, /removeEventListener\(TERMINAL_SWIPE_EVENT, handle\)/);
+  const runtime = readFileSync(new URL('../src/terminals/runtime.js', import.meta.url), 'utf8');
+  assert.match(runtime, /onSwipe: isPhone\(\) \? \(direction\) => element\.dispatchEvent\(new CustomEvent\(TERMINAL_SWIPE_EVENT, \{ bubbles: true, detail: \{ direction \} \}\)\) : null/);
+  assert.match(runtime, /scroll\.move\(touch\.clientY, performance\.now\(\), touch\.clientX\)/);
+});
+
+test('a lista abre as preferências da página pela engrenagem', () => {
+  const { html } = renderTabs({ list: true });
+  assert.match(html, /aria-label="Preferências" title="Preferências"/);
+});
+
+// As folhas das abas, com o Sheet trocado por um embrulho simples.
+const sheetMocks = {
+  runtime: `export const isDemo=()=>fixture.demo, openTerminal=(id,options)=>{ fixture.opened.push(options===undefined?[id]:[id,options]); return 't_new'; }, reopenClosedTerminal=(id)=>{ fixture.reopened.push(id); return 't_old'; }, describe=()=>({label:'Em execução'}), subscribe=()=>()=>{};`,
+  native: `export const hasBridge=()=>true, invoke=async()=>[];`,
+  dialogs: `import React from 'react'; export const Sheet=({open,title,children,actions})=>open?React.createElement('section',{'data-title':title},children,actions):null;`,
+  AgentProfiles: `export const AGENTS=['claude','codex']; export function groupProfiles(list){ return AGENTS.map((id)=>({id,profiles:(list||[]).filter((p)=>p.agent===id)})).filter((g)=>g.profiles.length); }`,
+  files: `export const shortPath=(p)=>p;`,
+};
+const sheetBundle = await build({ entryPoints:['src/terminals/ui/PhoneTabSheets.jsx'], bundle:true, write:false, format:'cjs', external:['react','react-dom','lucide-react'], plugins:[{
+  name:'phone-tab-sheets', setup(api) {
+    api.onResolve({filter:/\.svg\?raw$/}, ({path}) => ({path,namespace:'glyph'}));
+    api.onLoad({filter:/.*/,namespace:'glyph'}, () => ({contents:'export default "<svg></svg>";',loader:'js'}));
+    api.onResolve({filter:/\.(js|jsx)$/}, ({path}) => { const key=path.split('/').at(-1).replace(/\.jsx?$/,''); if(sheetMocks[key]) return {path:key,namespace:'fixture'}; });
+    api.onLoad({filter:/.*/,namespace:'fixture'}, ({path}) => ({contents:sheetMocks[path],loader:'js',resolveDir:process.cwd()}));
+  },
+}] });
+function sheets({ demo = false } = {}) {
+  const fixture = { demo, opened: [], reopened: [], stored: [] };
+  const inputs = [];
+  const buttons = [];
+  const patched = { ...React, createElement(type, props, ...children) {
+    if (type === 'input' && props) inputs.push(props);
+    if (type === 'button' && props) buttons.push({ props, children });
+    return React.createElement(type, props, ...children);
+  } };
+  const base = createRequire(import.meta.url);
+  const context = vm.createContext({ fixture, module: { exports: {} }, exports: {}, console,
+    require: (name) => (name === 'react' ? patched : base(name)),
+    localStorage: { getItem: () => null, setItem: (key, value) => fixture.stored.push([key, value]) },
+    document: { documentElement: { lang: 'pt-BR', dataset: {} } } });
+  vm.runInContext(sheetBundle.outputFiles[0].text, context);
+  const draw = (element) => { inputs.length = 0; buttons.length = 0; return renderToStaticMarkup(element); };
+  return { exports: context.module.exports, fixture, inputs, buttons, draw };
+}
+
+test('o som de aviso da página nasce desligado e o interruptor grava a escolha do aparelho', () => {
+  const { exports, fixture, inputs, draw } = sheets();
+  const html = draw(React.createElement(exports.PhoneSettingsSheet, { open: true, onClose() {} }));
+  assert.match(html, /data-title="Preferências"/);
+  assert.match(html, /Som quando um terminal terminar/);
+  assert.match(html, /No Android, sai no volume de mídia/);
+  const [toggle] = inputs;
+  assert.equal(toggle.role, 'switch');
+  assert.equal(toggle.checked, false, 'nasce desligado');
+  toggle.onChange({ target: { checked: true } });
+  const [key, value] = fixture.stored.at(-1);
+  assert.equal(key, 'cialai_terminals_layout');
+  assert.equal(JSON.parse(value).alertSound, true);
+  draw(React.createElement(exports.PhoneSettingsSheet, { open: true, onClose() {} }));
+  assert.equal(inputs[0].checked, true);
+});
+
+test('a aba nova abre na mesma sessão com o agente na conta ativa, ou o terminal sem agente', () => {
+  const { exports, fixture } = sheets();
+  const session = { id: 'fixture', name: 'Projeto' };
+  const profiles = [{ id: 'codex-a', agent: 'codex' }, { id: 'codex-b', agent: 'codex', active: true }, { id: 'claude', agent: 'claude' }];
+  assert.equal(exports.openTab(session, 'codex', profiles), 't_new');
+  assert.equal(exports.openTab(session, 'claude', profiles), 't_new');
+  assert.equal(exports.openTab(session, 'shell', profiles), 't_new');
+  assert.equal(exports.openTab(session, 'codex', []), null, 'sem conta não abre');
+  assert.deepEqual(JSON.parse(JSON.stringify(fixture.opened)), [['fixture', { agent: 'codex', profile: 'codex-b' }], ['fixture', { agent: 'claude', profile: 'claude' }], ['fixture']]);
+  const demo = sheets({ demo: true });
+  demo.exports.openTab(session, 'claude', []);
+  assert.deepEqual(JSON.parse(JSON.stringify(demo.fixture.opened)), [['fixture', { agent: 'claude' }]], 'a demonstração abre o agente sem conta');
+});
+
+test('a folha de aba nova oferece Claude Code, Codex e terminal, e reabrir quando há aba fechada', () => {
+  const { exports, fixture, buttons, draw } = sheets({ demo: true });
+  const closed = draw(React.createElement(exports.PhoneNewTabSheet, { session: { id: 'fixture', name: 'Projeto', cwd: '/p', closedTerminals: [{ id: 't_x' }] }, onClose() {} }));
+  assert.match(closed, /data-title="Nova aba em Projeto"/);
+  assert.ok(closed.indexOf('Claude Code') < closed.indexOf('Codex') && closed.indexOf('Codex') < closed.indexOf('Terminal padrão'));
+  assert.match(closed, /Reabrir aba fechada/);
+  const reopen = buttons.find((entry) => JSON.stringify(entry.children).includes('Reabrir'));
+  reopen.props.onClick();
+  assert.deepEqual([...fixture.reopened], ['fixture']);
+  const fresh = draw(React.createElement(exports.PhoneNewTabSheet, { session: { id: 'fixture', name: 'Projeto', cwd: '/p', closedTerminals: [] }, onClose() {} }));
+  assert.doesNotMatch(fresh, /Reabrir aba fechada/);
+  assert.equal(draw(React.createElement(exports.PhoneNewTabSheet, { session: null, onClose() {} })), '');
+});
+
+test('segurar a pílula abre renomear e fechar daquela aba', () => {
+  const { exports, buttons, draw } = sheets();
+  const terminal = { id: 't_2', sessionId: 'fixture', status: 'running', title: 'Revisão', customTitle: true };
+  const calls = [];
+  const html = draw(React.createElement(exports.PhoneTabActionsSheet, { session: { id: 'fixture', name: 'Projeto', cwd: '/p' }, terminal, onClose() {}, onRename: (t) => calls.push(['rename', t.id]), onCloseTab: (t) => calls.push(['close', t.id]) }));
+  assert.match(html, /data-title="Revisão"/);
+  assert.match(html, /Renomear aba[\s\S]*Fechar aba/);
+  assert.match(html, /phone-menu__item is-danger/);
+  for (const entry of buttons.filter((item) => item.props.role === 'menuitem')) entry.props.onClick();
+  assert.deepEqual(calls, [['rename', 't_2'], ['close', 't_2']]);
 });

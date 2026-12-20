@@ -7,6 +7,9 @@
    das proprias margens. O terminal e o protagonista: superficie suave com
    raio de painel, sem borda, e o resto em canvas com fios de cabelo. */
 
+/* Chips de terminal do card e pilulas de aba do celular, em arquivo proprio. */
+@import './terminal-chips.css';
+
 :is([data-shell="desktop"],[data-platform="macos"]) .mac-content:has(> .terminais-page){padding:52px 0 0;overflow:hidden;scroll-behavior:auto}
 :is([data-shell="desktop"],[data-platform="macos"]) .view.terminais-page{display:flex;height:100%;min-height:0;max-width:none;margin:0;animation:macFade var(--mac-normal) var(--mac-ease) both}
 :is([data-shell="desktop"],[data-platform="macos"]) .view.terminais-page--empty{display:block;padding:24px 32px 56px;overflow:auto}

@@ -1,0 +1,102 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Chips de terminal no card de uma sessao com varias abas e as abas em
+   pilulas da tela da sessao no celular, pelo documento 18 e pelo prototipo
+   aprovado. Entra por Terminais.css, antes das regras de la: as classes daqui
+   sao todas novas e nao disputam peso com as do card.
+
+   O chip e um botao de verdade: icone do agente e, no canto, a bolinha de
+   estado. A bolinha usa os tons semanticos; o trabalho usa o tom da sessao.
+   No celular o alvo de toque cresce por um pseudo-elemento ate 44 px, sem
+   mudar o desenho. */
+
+/* ── icone do terminal ──────────────────────────────────────────────── */
+.terminal-glyph{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;color:inherit}
+.terminal-glyph svg{display:block;width:100%;height:100%}
+
+/* ── card do computador ─────────────────────────────────────────────── */
+/* Qual aba o estado descreve, sob a linha de estado, alinhada ao texto dela. */
+.terminais-card__who{display:flex;align-items:center;gap:5px;min-width:0;margin-top:-1px;padding-left:18px;font-size:11.5px;line-height:15px;color:var(--mac-label-3);white-space:nowrap;overflow:hidden}
+.terminais-card__who span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+
+.terminal-chips{display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-width:0;margin:4px 0 2px}
+.terminal-chip{
+  --terminal-chip-ring:var(--mac-surface);
+  position:relative;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
+  width:30px;height:24px;margin:0;padding:0;border:0;border-radius:8px;
+  background:var(--mac-surface-3,var(--mac-surface-2));color:var(--mac-label-2);
+  font:inherit;cursor:default;
+  transition:background var(--mac-fast,140ms) var(--mac-ease,ease),color var(--mac-fast,140ms) var(--mac-ease,ease),box-shadow var(--mac-fast,140ms) var(--mac-ease,ease);
+}
+.terminais-card.is-selected .terminal-chip{--terminal-chip-ring:color-mix(in srgb,var(--mac-accent) 9%,var(--mac-surface))}
+.terminal-chip:hover{background:var(--mac-accent-soft);color:var(--mac-label)}
+.terminal-chip:focus-visible{outline:none;box-shadow:0 0 0 3px var(--mac-accent-ring)}
+.terminal-chip.is-active{background:color-mix(in srgb,var(--session-accent,var(--mac-accent)) 18%,transparent);color:var(--session-accent-text,var(--mac-accent-text));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--session-accent,var(--mac-accent)) 45%,transparent)}
+.terminal-chip.is-active:focus-visible{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--session-accent,var(--mac-accent)) 45%,transparent),0 0 0 3px var(--mac-accent-ring)}
+.terminal-chip__badge{position:absolute;top:-2px;right:-2px;width:9px;height:9px;border-radius:50%;box-shadow:0 0 0 2px var(--terminal-chip-ring);pointer-events:none}
+.terminal-chip__badge--ok{background:var(--mac-ok)}
+.terminal-chip__badge--warn{background:var(--mac-warn)}
+.terminal-chip__badge--bad{background:var(--mac-bad)}
+.terminal-chip__badge--accent{background:var(--session-accent,var(--terminais-accent,var(--mac-accent)))}
+.terminal-chip__badge.is-pulse{animation:macPulse 1.6s ease-in-out infinite}
+.terminal-chip__badge.is-breath{animation:macBreathe 1.8s ease-in-out infinite}
+.terminal-chips__more{display:inline-flex;align-items:center;flex:0 0 auto;height:24px;padding:0 7px;border-radius:8px;background:var(--mac-surface-3,var(--mac-surface-2));font-size:11px;font-weight:500;color:var(--mac-label-3);font-variant-numeric:tabular-nums}
+/* Card recolhido: os chips descem para uma linha propria, sob o nome. */
+.terminais-card.is-collapsed .terminal-chips{margin:3px 0 0}
+
+/* ── lista do celular ───────────────────────────────────────────────── */
+[data-form-factor="phone"] .terminal-chips--phone{gap:6px;margin:6px 0 4px;padding-left:18px}
+/* A pagina do celular da 44 px de altura minima a todo botao; o chip e a
+   pilula ficam no desenho do prototipo e alcancam os 44 px pelo alvo de toque
+   do pseudo-elemento. */
+[data-form-factor="phone"] .terminal-chip--phone{--terminal-chip-ring:var(--phone-surface);width:40px;height:32px;min-height:0;border-radius:10px;background:var(--phone-surface-muted);color:var(--phone-text-2);-webkit-tap-highlight-color:transparent}
+/* Alvo de toque de 44 px por 44 px em volta do chip de 40 por 32. */
+[data-form-factor="phone"] .terminal-chip--phone::after{content:'';position:absolute;inset:-6px -2px}
+[data-form-factor="phone"] .terminal-chip--phone:active{background:var(--session-accent-soft,var(--phone-primary-soft));color:var(--phone-text)}
+[data-form-factor="phone"] .terminal-chip--phone:focus-visible{box-shadow:0 0 0 2px var(--session-accent-ring,var(--mac-accent-ring))}
+[data-form-factor="phone"] .terminal-chip--phone .terminal-chip__badge{width:10px;height:10px}
+[data-form-factor="phone"] .terminal-chip--phone .terminal-chip__badge--ok{background:var(--phone-success)}
+[data-form-factor="phone"] .terminal-chip--phone .terminal-chip__badge--warn{background:var(--phone-warning)}
+[data-form-factor="phone"] .terminal-chip--phone .terminal-chip__badge--bad{background:var(--phone-danger)}
+[data-form-factor="phone"] .terminal-chips--phone .terminal-chips__more{height:32px;padding:0 9px;border-radius:10px;background:var(--phone-surface-muted);font-size:13px;color:var(--phone-text-3)}
+[data-form-factor="phone"] .phone-session__who{display:flex;align-items:center;gap:6px;min-width:0;padding-left:18px;font-size:13px;line-height:18px;color:var(--phone-text-3)}
+[data-form-factor="phone"] .phone-session__who span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ── pilulas da tela da sessao no celular ───────────────────────────── */
+/* A fileira vai de borda a borda e rola de lado. A coluna da tela ja separa
+   os filhos por 8 px; a margem negativa e o respiro de 5 px deixam 10 px em
+   cima e embaixo, como no prototipo, sem cortar o alvo de toque das pilulas. */
+[data-form-factor="phone"] .phone-tabs{display:flex;align-items:center;gap:6px;flex:none;min-width:0;margin:-3px calc(-1 * max(12px, env(safe-area-inset-right))) -3px calc(-1 * max(12px, env(safe-area-inset-left)));padding:5px max(12px, env(safe-area-inset-right)) 5px max(12px, env(safe-area-inset-left));overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+[data-form-factor="phone"] .phone-tabs::-webkit-scrollbar{display:none}
+[data-form-factor="phone"] .phone-tabs__list{display:flex;align-items:center;gap:6px;flex:none}
+[data-form-factor="phone"] .phone-tab,
+[data-form-factor="phone"] .phone-tabs__add{position:relative;display:inline-flex;align-items:center;flex:0 0 auto;height:34px;min-height:0;margin:0;border:0;border-radius:11px;background:var(--phone-surface-muted);color:var(--phone-text-2);font:inherit;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+[data-form-factor="phone"] .phone-tab{gap:7px;max-width:190px;padding:0 12px;font-size:13.5px;line-height:18px;font-weight:500}
+[data-form-factor="phone"] .phone-tabs__add{justify-content:center;width:40px;padding:0}
+/* Alvo de toque de 44 px de altura em volta da pilula de 34. */
+[data-form-factor="phone"] :is(.phone-tab,.phone-tabs__add)::after{content:'';position:absolute;inset:-5px -3px}
+[data-form-factor="phone"] .phone-tab__title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-form-factor="phone"] .phone-tab.is-active{background:color-mix(in srgb,var(--session-accent) 18%,transparent);color:var(--phone-text);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--session-accent) 50%,transparent)}
+[data-form-factor="phone"] .phone-tab.is-active .terminal-glyph{color:var(--session-accent-text)}
+[data-form-factor="phone"] :is(.phone-tab,.phone-tabs__add):active{background:var(--session-accent-soft,var(--phone-primary-soft))}
+[data-form-factor="phone"] :is(.phone-tab,.phone-tabs__add):focus-visible{outline:none;box-shadow:0 0 0 2px var(--session-accent-ring,var(--mac-accent-ring))}
+[data-form-factor="phone"] .phone-tab__dot{flex:0 0 auto;width:9px;height:9px;border-radius:50%}
+[data-form-factor="phone"] .phone-tab__dot--ok{background:var(--phone-success)}
+[data-form-factor="phone"] .phone-tab__dot--warn{background:var(--phone-warning);box-shadow:0 0 0 3px var(--phone-warning-soft)}
+[data-form-factor="phone"] .phone-tab__dot--bad{background:var(--phone-danger)}
+[data-form-factor="phone"] .phone-tab__dot--accent{background:var(--session-accent)}
+[data-form-factor="phone"] .phone-tab__dot.is-pulse{animation:macPulse 1.6s ease-in-out infinite}
+[data-form-factor="phone"] .phone-tab .terminais-activity.phone-tab__bars{width:13px;height:12px}
+[data-form-factor="phone"] .phone-tab .terminais-activity.phone-tab__bars i{width:3px;background:var(--session-accent)}
+[data-form-factor="phone"] .phone-tabs__caption{flex:none;margin:-2px 0;padding:0;font-size:11px;line-height:14px;text-align:center;color:var(--phone-text-3)}
+[data-form-factor="phone"] .phone-settings{display:flex;flex-direction:column;gap:4px;min-width:min(320px,70vw)}
+[data-form-factor="phone"] .phone-tab-agents{margin:4px 0 8px}
+
+@media (prefers-reduced-motion:reduce){
+  .terminal-chip__badge.is-pulse,.terminal-chip__badge.is-breath,[data-form-factor="phone"] .phone-tab__dot.is-pulse{animation:none}
+}
+[data-motion="none"] :is(.terminal-chip__badge,.phone-tab__dot){animation:none}
+
+/* Engrenagem das preferencias na lista do celular: botao discreto ao lado dos
+   dois rosas, como no prototipo, porque abre ajuste e nao cria nada. */
+[data-form-factor="phone"] .phone-terminal--list .phone-terminal__toolbar .mac-tool.phone-terminal__settings{background:var(--phone-surface-muted);color:var(--phone-text)}
+[data-form-factor="phone"] .phone-terminal--list .phone-terminal__toolbar .mac-tool.phone-terminal__settings:not(:disabled):active{background:color-mix(in srgb,var(--phone-surface-muted) 86%,var(--phone-text))}

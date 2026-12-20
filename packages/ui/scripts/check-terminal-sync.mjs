@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { windowsPty } from '../src/terminals/pty-compat.js';
+import { terminalState } from '../src/terminals/session-terminals.js';
 
 const mocks = {
   native: `export const isTauri = () => fixture.desktop; export const hasBridge = () => true;
@@ -14,8 +15,8 @@ const mocks = {
     export const chooseDirectory = async () => null;`,
   renderer: `const off = () => ({dispose(){}}); export class Terminal {
     constructor(options) { this.options=options; this.cols=options.cols; this.rows=options.rows;
-      this.parser={registerOscHandler:off}; this.buffer={active:{}}; }
-    onData=off; onBinary=off; onBell=off; onResize(handler){this.resizeHandler=handler;return {dispose(){}};}
+      this.osc={}; this.parser={registerOscHandler:(code,handler)=>{this.osc[code]=handler;return {dispose(){}};}}; this.buffer={active:{}}; }
+    onData=off; onBinary=off; onTitleChange(handler){this.titleHandler=handler;return {dispose(){}};} onBell(handler){this.bell=handler;return {dispose(){}};} onResize(handler){this.resizeHandler=handler;return {dispose(){}};}
     open(parent) { this.element={isConnected:true,parentElement:parent,addEventListener(){},removeEventListener(){}}; }
     loadAddon(addon){addon.term=this;} registerLinkProvider(){return off();} attachCustomKeyEventHandler(){} write(data, done){fixture.output.push(...data);done?.();} resize(cols,rows){this.cols=cols;this.rows=rows;this.resizeHandler?.({cols,rows});}
     reset(){fixture.output=[];} focus(){} blur(){} dispose(){} refresh(){fixture.refreshed=(fixture.refreshed||0)+1;}
@@ -26,6 +27,8 @@ const mocks = {
   layout: 'export const getLayout = () => ({fontSize:13}); export const subscribeLayout = () => () => {};',
   remote: 'export const state = () => fixture.remoteState; export const subscribeState = handler => {fixture.remoteListener=handler; return () => {};};',
   shell: 'export const isPhone = () => !fixture.desktop; export const onShellLock = () => () => {}; export const isMobileShell = () => false;',
+  // O som de aviso fica de fora: os testes leem o que o runtime pediu.
+  'alert-sound': 'export const notifyTerminalEvent = (event) => { fixture.alerts.push(event); return Promise.resolve(null); };',
 };
 const bundle = (entry) => build({
   entryPoints: [entry], bundle: true, write: false, format: 'iife', globalName: 'runtime',
@@ -47,7 +50,7 @@ function scenario({ saved = [], alive = [], desktop = true, storageEntries } = {
   const storageKey = desktop ? 'cialai_terminals' : 'cialai_terminals_phone';
   const initialStore = JSON.stringify({version:2, sessions:saved, selectedId:saved[0]?.id, recent:[]});
   const storage = new Map(storageEntries || [[storageKey, initialStore]]);
-  const fixture = { desktop, remoteState: {status:'connected',features:['terminal-mobile-v1']}, alive: [...alive], calls: [], listeners: new Map(), output: [], async invoke(cmd, args) {
+  const fixture = { desktop, remoteState: {status:'connected',features:['terminal-mobile-v1']}, alive: [...alive], calls: [], alerts: [], listeners: new Map(), output: [], async invoke(cmd, args) {
     this.calls.push({cmd,args});
     if (cmd === 'pty_list') return this.alive.map(item => ({...item}));
     if (cmd === 'pty_attach') { const info=this.alive.find(item=>item.id===args.id); if (!info) throw new Error('exited'); return {...info}; }
@@ -1308,4 +1311,168 @@ test('saida numa aba fora da vista nao redesenha a lista nem os vizinhos, igual 
     assert.ok(result.ownCard <= 25, `card redesenhou ${result.ownCard} vezes`);
   }
   same(large, small, 'o custo nao cresce com o numero de terminais');
+});
+
+/* ── som de aviso ligado ao runtime, ABA-10 ────────────────────────── */
+
+// O runtime so diz o que aconteceu, com a vista calculada na hora; quem
+// decide se toca e `alert-decision.js`, testado a parte.
+const heard = (s) => s.fixture.alerts.map(({ kind, terminalId, viewed, restoring }) => `${kind} ${terminalId} ${viewed ? 'vista' : 'fora'}${restoring ? ' restaurando' : ''}`);
+let turnSince = 0;
+const agentAt = (tag, id, turn) => ({id, tag, pid:1000+id, available:true, cpuPercent:0.4, memoryBytes:1024, processes:3,
+  foreground:{pid:2000+id, name:'claude', command:'claude', agent:'Claude Code', stopped:false, cwd:'/fixture/mac'},
+  agent:'Claude Code', agentProfile:'claude', agentConfigDir:'/fixture/.claude', agentProfileName:null, shellCwd:'/fixture/mac',
+  agentTurn: turn ? {state:turn, sinceMs:++turnSince} : null, outputAgeMs:120});
+const shellAt = (tag, id, job) => ({id, tag, pid:1000+id, available:true, cpuPercent:0, memoryBytes:1024, processes:job ? 2 : 1,
+  foreground: job ? {pid:3000+id, name:'cargo', command:'cargo build', agent:null, stopped:false, cwd:'/fixture'} : null,
+  agent:null, shellCwd:'/fixture', agentTurn:null, outputAgeMs:100});
+
+test('o som nasce na mudanca de turno de cada aba e a aba de tras da sessao a vista toca', async () => {
+  const s = scenario({desktop:true, alive:[{...mac}]});
+  s.fixture.metrics = [agentAt(mac.tag, 1, 'busy')];
+  await s.runtime.hydrate(); await settle();
+  s.runtime.viewMounted(true);
+  s.runtime.selectSession(mac.tag);
+  s.runtime.hostTerminal(mac.tag, host());
+  await s.advance(2500);
+  same(heard(s), [], 'a primeira leitura do turno nao toca');
+
+  const tab = s.runtime.openTerminal(mac.tag); await settle();
+  const first = s.runtime.getTerminal(mac.tag);
+  const second = s.runtime.getTerminal(tab);
+  assert.equal(s.runtime.isViewed(second), true, 'a aba ativa da sessao escolhida esta a vista');
+  assert.equal(s.runtime.isViewed(first), false, 'a outra aba da mesma sessao esta fora da vista');
+
+  // A aba nova ja chega pedindo aprovacao: primeira leitura, sem som.
+  s.fixture.metrics = [agentAt(mac.tag, 1, 'done'), agentAt(tab, second.ptyId, 'waiting')];
+  await s.advance(2000);
+  same(heard(s), [`delivered ${mac.tag} fora`], 'turno entregue na aba de tras toca, a primeira leitura da aba nova nao');
+  assert.equal(terminalState(first), 'fresh', 'card, chip e sino mostram a resposta nova pelo mesmo ponto');
+
+  s.fixture.metrics = [agentAt(mac.tag, 1, 'done'), agentAt(tab, second.ptyId, 'busy')];
+  await s.advance(2000);
+  s.fixture.metrics = [agentAt(mac.tag, 1, 'done'), agentAt(tab, second.ptyId, 'waiting')];
+  await s.advance(2000);
+  same(heard(s).slice(1), [`approval ${tab} vista`], 'pedido de aprovacao segue para a decisao com a aba a vista');
+  assert.equal(terminalState(second), 'approval');
+
+  // Do pedido de volta ao trabalho e de entregue para ocupado nao ha aviso.
+  s.fixture.metrics = [agentAt(mac.tag, 1, 'busy'), agentAt(tab, second.ptyId, 'busy')];
+  await s.advance(2000);
+  same(heard(s).length, 2);
+
+  // Durante o replay do historico a mudanca chega marcada como restauracao.
+  second.outputChannel.onmessage({type:'replay', offset:0, length:4});
+  s.fixture.metrics = [agentAt(mac.tag, 1, 'busy'), agentAt(tab, second.ptyId, 'done')];
+  await s.advance(2000);
+  same(heard(s).slice(2), [`delivered ${tab} vista restaurando`]);
+  second.outputChannel.onmessage(new Uint8Array([104,105,104,105]));
+  await settle();
+});
+
+test('a queda da ponte zera o turno e a volta dela nao toca', async () => {
+  const one = {...mac, view:{id:1,owner:'local',leaseId:1,revision:1,cols:120,rows:32}};
+  const s = scenario({desktop:false, alive:[one]});
+  s.fixture.metrics = [agentAt(mac.tag, 1, 'busy')];
+  await s.runtime.hydrate(); await s.advance(400); await settle();
+  s.fixture.remoteState = {status:'reconnecting', features:[]};
+  s.fixture.remoteListener({status:'reconnecting'}); await settle();
+  s.fixture.metrics = [agentAt(mac.tag, 1, 'waiting')];
+  s.fixture.remoteState = {status:'connected', features:['terminal-mobile-v1']};
+  s.fixture.remoteListener({status:'connected'}); await settle();
+  await s.advance(3200); await settle();
+  assert.equal(terminalState(s.runtime.getTerminal(mac.tag)), 'approval', 'o card mostra o pedido');
+  same(heard(s), [], 'o estado que ja existia antes da volta nao e mudanca');
+});
+
+test('trabalho longo, erro de saida e falha ao abrir tocam; sino, OSC, trabalho curto e morte pedida nao', async () => {
+  const s = scenario({desktop:true, alive:[{...mac}, {...phone}]});
+  s.fixture.metrics = [shellAt(mac.tag, 1, false), shellAt(phone.tag, 2, false)];
+  await s.runtime.hydrate(); await settle();
+  // A tela fica na outra sessao: o terminal de mac-session esta fora da vista.
+  s.runtime.viewMounted(true);
+  s.runtime.selectSession(phone.tag);
+  s.runtime.hostTerminal(phone.tag, host());
+  await s.advance(2500);
+  const terminal = s.runtime.getTerminal(mac.tag);
+  assert.equal(s.runtime.isViewed(terminal), false);
+
+  s.fixture.metrics = [shellAt(mac.tag, 1, true), shellAt(phone.tag, 2, false)];
+  await s.advance(2000);
+  s.fixture.metrics = [shellAt(mac.tag, 1, false), shellAt(phone.tag, 2, false)];
+  await s.advance(2000);
+  same(heard(s), [], 'trabalho de menos de 4 s nao toca');
+  assert.equal(terminal.attention, null);
+
+  s.fixture.metrics = [shellAt(mac.tag, 1, true), shellAt(phone.tag, 2, false)];
+  await s.advance(6000);
+  s.fixture.metrics = [shellAt(mac.tag, 1, false), shellAt(phone.tag, 2, false)];
+  await s.advance(2000);
+  assert.equal(terminal.attention?.kind, 'finished', 'o card mostra o fim pelo mesmo ponto');
+  assert.equal(terminalState(terminal), 'fresh');
+  same(heard(s), [`delivered ${mac.tag} fora`]);
+
+  terminal.term.bell();
+  terminal.term.osc[9]('9;pronto');
+  terminal.term.osc[777]('notify;Claude;pronto');
+  assert.equal(terminal.attention?.kind, 'notify', 'sino e OSC seguem marcando o card');
+  same(heard(s).length, 1, 'sino e OSC nunca tocam');
+
+  // Fechar, reiniciar ou trocar de pasta mata o PTY de proposito. O fim pode
+  // chegar pelo canal antes da resposta do pty_kill; nao e erro do programa.
+  const other = s.runtime.getTerminal(phone.tag);
+  const restarting = s.runtime.restart(phone.tag);
+  other.outputChannel.onmessage({type:'exit', code:-1, signal:'SIGTERM'});
+  await restarting; await settle();
+  same(heard(s).length, 1, 'morte pedida nao toca');
+
+  // O Rust tira a sessao da lista antes de avisar o fim.
+  s.fixture.alive = s.fixture.alive.filter((item) => item.id !== 1);
+  s.fixture.listeners.get('pty://exit')({id:1, code:2}); await s.advance(500);
+  assert.equal(terminal.status, 'exited');
+  assert.equal(terminal.attention?.kind, 'error', 'o card mostra o erro pelo mesmo ponto');
+  assert.equal(terminalState(terminal), 'error');
+  same(heard(s).slice(1), [`error ${mac.tag} fora`], 'saida com codigo diferente de zero toca');
+
+  const invoke = s.fixture.invoke;
+  s.fixture.invoke = async function (cmd, args) {
+    if (cmd === 'pty_spawn') throw new Error('sem shell');
+    return invoke.call(this, cmd, args);
+  };
+  const opened = s.runtime.openSession('/fixture/novo'); await settle();
+  const failed = s.runtime.getTerminal(opened);
+  assert.equal(failed.status, 'error');
+  same(heard(s).slice(2), [`error ${opened} ${s.runtime.isViewed(failed) ? 'vista' : 'fora'}`], 'falha ao abrir o shell toca');
+});
+
+test('no celular a sessao escolhida so fica a vista com a tela do terminal aberta', async () => {
+  const one = {...mac, view:{id:1,owner:'local',leaseId:1,revision:1,cols:120,rows:32}};
+  const s = scenario({desktop:false, alive:[one]});
+  s.fixture.metrics = [agentAt(mac.tag, 1, 'busy')];
+  await s.runtime.hydrate(); await s.advance(400); await settle();
+  s.runtime.viewMounted(true);
+  s.runtime.selectSession(mac.tag);
+  const terminal = s.runtime.getTerminal(mac.tag);
+  const session = s.runtime.getSession(mac.tag);
+  assert.equal(s.runtime.isViewed(terminal), false, 'escolhida, mas a lista ainda esta na tela');
+  assert.equal(s.runtime.isViewed(session), false);
+
+  s.runtime.hostTerminal(mac.tag, host()); await settle();
+  assert.equal(s.runtime.isViewed(terminal), true, 'a tela do terminal aberta conta como vista');
+  assert.equal(s.runtime.isViewed(session), true);
+
+  s.runtime.releaseTerminal(mac.tag); await settle();
+  assert.equal(s.runtime.getState().selectedId, mac.tag, 'voltar para a lista mantem a escolha');
+  assert.equal(s.runtime.isViewed(terminal), false, 'de volta na lista, nada esta a vista');
+
+  terminal.term.bell();
+  assert.equal(terminal.attention?.kind, 'bell', 'na lista o sino marca o card em vez de sumir');
+  // A tela de Terminais montou depois da primeira amostra: a proxima vem no
+  // ritmo de oculta, 6 s depois.
+  s.fixture.metrics = [agentAt(mac.tag, 1, 'waiting')];
+  await s.advance(6500); await settle();
+  same(heard(s), [`approval ${mac.tag} fora`], 'o pedido feito com a lista na tela segue como fora da vista');
+
+  s.runtime.hostTerminal(mac.tag, host()); await settle();
+  assert.equal(terminal.attention, null, 'abrir a tela do terminal limpa a atencao');
 });

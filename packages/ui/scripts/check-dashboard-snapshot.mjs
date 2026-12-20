@@ -199,3 +199,83 @@ test('o pedido que chega com a pagina aberta, como o toque num aviso, vale uma v
   assert.equal(avisos, 1, 'quem parou de ouvir nao recebe');
   window.__CIALAI_SHELL__ = {};
 });
+
+// ── sessão com várias abas ──────────────────────────────────────────────
+// A casca valida cada campo conhecido e derruba o retrato inteiro num formato
+// errado; `terminals` é campo novo e opcional. Os tipos de cada item espelham
+// os da sessão, para a validação nativa ser a mesma.
+const TERMINAL_STATES = ['approval', 'error', 'working', 'running', 'fresh', 'idle'];
+function assertSessionShape(session) {
+  for (const key of ['id', 'name', 'cwd', 'status']) assert.equal(typeof session[key], 'string', key);
+  assert.ok([null, 'codex', 'claude'].includes(session.agent));
+  if (session.attention !== null) {
+    assert.ok(['bell', 'notify', 'finished'].includes(session.attention.kind));
+    assert.equal(typeof session.attention.at, 'number');
+    assert.ok(session.attention.message.length <= snapshot.ATTENTION_TEXT_MAX);
+  }
+  if (session.turn !== null) {
+    assert.ok(['busy', 'waiting', 'done', 'idle'].includes(session.turn.state));
+    assert.ok(session.turn.waitingFor === null || session.turn.waitingFor.length <= 40);
+  }
+  assert.equal(typeof session.viewed, 'boolean');
+}
+function terminal(id, extra = {}) {
+  return { id, sessionId: 'multi', status: 'running', cwd: '/p/cialai', title: '', customTitle: false, attention: null, agentTurn: null, activity: null, ...extra };
+}
+
+test('sessão de um terminal sai igual, com ou sem a lista de terminais, e sem os campos novos', () => {
+  const single = { id: 's1', name: 'psicoapp', cwd: '/p', status: 'running', activity: { agent: 'codex' }, attention: { kind: 'bell', message: 'Pediu atenção.', at: 7 }, agentTurn: { state: 'waiting', waitingFor: 'permission' } };
+  const plain = JSON.parse(JSON.stringify(snapshot.buildDashboardSnapshot({ sessions: [single], now: 1, viewed: () => true })));
+  const wrapped = JSON.parse(JSON.stringify(snapshot.buildDashboardSnapshot({ sessions: [{ ...single, terminals: [{ ...single, sessionId: 's1' }], activeTerminalId: 's1' }], now: 1, viewed: () => true })));
+  assert.deepEqual(wrapped, plain);
+  assert.deepEqual(Object.keys(plain.sessions[0]), ['id', 'name', 'cwd', 'status', 'agent', 'color', 'tone', 'icon', 'attention', 'turn', 'viewed', 'badge']);
+  assert.equal(plain.sessions[0].attention.message, 'Pediu atenção.', 'sem abas, a mensagem não muda');
+});
+
+test('sessão com várias abas leva o resumo da mais urgente e um item por aba', () => {
+  const tabs = [
+    terminal('multi', { title: 'Abas na sessão', customTitle: true, activity: { agent: 'Claude Code' }, agentTurn: { state: 'busy' } }),
+    terminal('t_codex', { activity: { agent: 'Codex' }, agentTurn: { state: 'waiting', waitingFor: 'permission' }, attention: { kind: 'notify', message: 'Codex precisa de aprovação.', at: 42 } }),
+    terminal('t_shell', { status: 'exited', activity: null }),
+  ];
+  const result = JSON.parse(JSON.stringify(snapshot.buildDashboardSnapshot({
+    sessions: [{ id: 'multi', name: 'cialai', cwd: '/p/cialai', terminals: tabs, activeTerminalId: 'multi' }],
+    viewed: (target) => target.id === 'multi',
+  })));
+  const [session] = result.sessions;
+  assertSessionShape(session);
+  assert.equal(session.terminalId, 't_codex', 'a aprovação passa na frente do trabalho');
+  assert.deepEqual([session.status, session.agent], ['running', 'codex']);
+  assert.deepEqual(session.turn, { state: 'waiting', waitingFor: 'permission' });
+  assert.equal(session.attention.message, 'Codex precisa de aprovação na aba Codex', 'o aviso diz qual aba');
+  assert.equal(session.attention.at, 42);
+  assert.equal(session.viewed, false, 'olhar outra aba não conta como ver a que pede aprovação');
+  assert.deepEqual(session.terminals, [
+    { id: 'multi', title: 'Abas na sessão', status: 'running', agent: 'claude', state: 'working', attention: null, turn: { state: 'busy', waitingFor: null }, viewed: true, active: true },
+    { id: 't_codex', title: 'Codex', status: 'running', agent: 'codex', state: 'approval', attention: { kind: 'notify', at: 42, message: 'Codex precisa de aprovação.' }, turn: { state: 'waiting', waitingFor: 'permission' }, viewed: false, active: false },
+    { id: 't_shell', title: 'cialai', status: 'exited', agent: null, state: 'idle', attention: null, turn: null, viewed: false, active: false },
+  ]);
+  for (const item of session.terminals) {
+    assertSessionShape({ ...item, name: item.title, cwd: '' });
+    assert.ok(TERMINAL_STATES.includes(item.state));
+    assert.equal(typeof item.active, 'boolean');
+  }
+});
+
+test('a lista de abas tem limite e os textos seguem o limite dos campos da sessão', () => {
+  const tabs = Array.from({ length: 40 }, (_, index) => terminal(index ? `t_${index}` : 'multi', { title: 'x'.repeat(900), customTitle: true, attention: index === 3 ? { kind: 'bell', message: 'y'.repeat(400), at: 9 } : null }));
+  const [session] = snapshot.buildDashboardSnapshot({ sessions: [{ id: 'multi', name: 'cialai', cwd: '/p/cialai', terminals: tabs, activeTerminalId: 'multi' }] }).sessions;
+  assert.equal(snapshot.DASHBOARD_LIMITS.terminals, 16);
+  assert.equal(session.terminals.length, 16);
+  assert.ok(session.terminals.every((item) => item.title.length === snapshot.DASHBOARD_LIMITS.text));
+  assert.equal(session.terminalId, 't_3', 'a aba com sino é a mais urgente');
+  assert.equal(session.attention.message.length, snapshot.ATTENTION_TEXT_MAX);
+  assert.equal(session.terminals[3].attention.message.length, snapshot.ATTENTION_TEXT_MAX);
+});
+
+test('aviso sem mensagem segue vazio com várias abas, para a casca usar o texto dela', () => {
+  const tabs = [terminal('multi'), terminal('t_bell', { attention: { kind: 'bell', message: '', at: 5 } })];
+  const [session] = snapshot.buildDashboardSnapshot({ sessions: [{ id: 'multi', name: 'cialai', cwd: '/p/cialai', terminals: tabs, activeTerminalId: 'multi' }] }).sessions;
+  assert.equal(session.terminalId, 't_bell');
+  assert.deepEqual({ ...session.attention }, { kind: 'bell', at: 5, message: '' });
+});

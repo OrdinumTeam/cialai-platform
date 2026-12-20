@@ -327,3 +327,244 @@ test('recolher e escolha deste aparelho e nao vai para a apresentacao do Rust', 
   assert.match(layout, /cardsCompact: false/);
   assert.match(layout, /next\.cardsCompact = raw\.cardsCompact === true/);
 });
+
+// ── sessão com várias abas ──────────────────────────────────────────────
+// O mesmo card com o runtime real, só com `revealTerminal` trocado por um
+// espião. O `createElement` do React é embrulhado para guardar os botões dos
+// chips e chamar o clique deles sem DOM.
+const chipMocks = {
+  ...mocks,
+  runtime: "export * from 'real-runtime'; export const revealTerminal = (tag) => { fixture.revealed.push(tag); return true; };",
+};
+// Montado na primeira prova com abas, e não no carregamento: os testes de
+// relógio acima medem a idade da amostra a partir do `NOW` do arquivo, e um
+// segundo bundle antes deles os faria envelhecer sob carga.
+let chipBundle = null;
+const buildChipBundle = () => build({
+  stdin: {
+    contents: `export { default, multiCardKey } from './src/terminals/ui/SessionCard.jsx';
+      export { terminalLook, CHIP_LIMIT } from './src/terminals/ui/TerminalChips.jsx';
+      export { watchShown, cardEvents, terminalEvents } from './src/terminals/card-watch.js';`,
+    resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'js',
+  },
+  bundle: true, write: false, format: 'cjs', external: ['react', 'react-dom', 'lucide-react'],
+  plugins: [{ name: 'session-card-chips', setup(api) {
+    api.onResolve({ filter: /^real-runtime$/ }, () => ({ path: fileURLToPath(new URL('../src/terminals/runtime.js', import.meta.url)) }));
+    api.onResolve({ filter: /\.svg\?raw$/ }, ({ path }) => ({ path, namespace: 'glyph' }));
+    api.onLoad({ filter: /.*/, namespace: 'glyph' }, () => ({ contents: 'export default "<svg></svg>";', loader: 'js' }));
+    api.onResolve({ filter: /./ }, ({ path }) => {
+      if (path.startsWith('@xterm/')) return { path: 'renderer', namespace: 'fixture' };
+      const key = path.split('/').at(-1)?.replace(/\.jsx?$/, '');
+      if (chipMocks[key]) return { path: key, namespace: 'fixture' };
+    });
+    api.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: chipMocks[path], loader: 'js', resolveDir: fileURLToPath(new URL('..', import.meta.url)) }));
+  } }],
+});
+
+async function chipModule(fixture) {
+  chipBundle ??= await buildChipBundle();
+  const base = createRequire(import.meta.url);
+  // Botões com `data-terminal-id`, na ordem em que o card os criou.
+  const chips = [];
+  const patched = { ...React, createElement(type, props, ...children) {
+    if (type === 'button' && props?.['data-terminal-id']) chips.push(props);
+    return React.createElement(type, props, ...children);
+  } };
+  const context = vm.createContext({
+    fixture, console, URLSearchParams, Uint8Array, ArrayBuffer,
+    setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+    localStorage: { getItem: () => null, setItem: () => {} },
+    window: { location: { search: '' }, addEventListener() {}, devicePixelRatio: 1, matchMedia: () => ({ addEventListener() {}, removeEventListener() {} }) },
+    document: { hasFocus: () => true, visibilityState: 'visible', addEventListener() {}, body: { appendChild() {} }, createElement: () => ({ isConnected: true, setAttribute() {}, appendChild() {} }) },
+    module: { exports: {} }, exports: {}, require: (name) => (name === 'react' ? patched : base(name)),
+  });
+  vm.runInContext(chipBundle.outputFiles[0].text, context);
+  return { exports: context.module.exports, chips };
+}
+
+async function renderMulti(session, { touch = false, selected = false, collapsed } = {}) {
+  const fixture = { desktop: !touch, revealed: [] };
+  const { exports, chips } = await chipModule(fixture);
+  const picked = [];
+  const html = renderToStaticMarkup(React.createElement(exports.default, {
+    session: collapsed === undefined ? session : { ...session, collapsed }, touch, selected, dragging: false, renaming: false,
+    onSelect: (id) => picked.push(id), onMenu() {}, onClose() {}, onRename() {}, onRenameDone() {},
+  }));
+  return { html, chips, fixture, picked };
+}
+
+// Um terminal da sessão `multi`, no formato que o runtime guarda.
+function tab(id, { agent = null, turn = null, cpu = 2, memory = 64 * 1048576, title = '', customTitle = false, status = 'running', attention = null, exitCode = null } = {}) {
+  const foreground = agent ? { pid: 1, agent, command: agent.toLowerCase(), stopped: false, cwd: CWD } : null;
+  return {
+    id, sessionId: 'multi', status, exitCode, cwd: CWD, title, customTitle, attention,
+    agentTurn: turn ? { state: turn } : null, jobStartedAt: null, lastOutputAt: 0, outputAgeMs: null,
+    metricsAt: null, evidenceSince: null, spawnToken: null,
+    activity: { available: true, cpu, memory, agent, foreground, shellCwd: CWD },
+  };
+}
+function multiSession(terminals, activeTerminalId = terminals[0].id, extra = {}) {
+  return { id: 'multi', name: 'cialai-platform', cwd: CWD, subtitle: 'Estúdio de terminal', pinned: false, color: null,
+    terminals, activeTerminalId, closedTerminals: [], ...extra };
+}
+const chipLabels = (html) => [...html.matchAll(/<button[^>]*class="terminal-chip[^"]*"[^>]*aria-label="([^"]+)"/g)].map((match) => match[1]);
+
+test('card de um terminal sai igual com ou sem a lista de terminais, sem chips', () => {
+  for (const touch of [false, true]) {
+    const plain = render({ touch });
+    const wrapped = render({ touch, session: { ...sample(), terminals: [sample()], activeTerminalId: 'fixture' } });
+    assert.equal(wrapped, plain);
+    assert.doesNotMatch(plain, /terminal-chip|terminais-card__who/);
+  }
+});
+
+test('com várias abas o card mostra o estado da mais urgente, qual aba é e um chip por terminal', async () => {
+  const session = multiSession([
+    tab('multi', { agent: 'Claude Code', turn: 'busy', cpu: 30, memory: 512 * 1048576, title: 'Abas na sessão', customTitle: true }),
+    tab('t_codex', { agent: 'Codex', turn: 'waiting', cpu: 5, memory: 256 * 1048576, title: 'Revisão do protocolo', customTitle: true }),
+    tab('t_shell', { cpu: 0.5, memory: 32 * 1048576 }),
+  ]);
+  const { html } = await renderMulti(session);
+  assert.match(html, /terminais-card__status[^>]*>Aguardando você</, 'a aprovação pendente passa na frente do trabalho');
+  assert.match(html, /terminais-card__who[\s\S]*?Revisão do protocolo/, 'a linha de baixo diz qual aba');
+  assert.ok(html.indexOf('terminais-card__state') < html.indexOf('terminais-card__who'));
+  assert.ok(html.indexOf('terminais-card__who') < html.indexOf('terminal-chips'));
+  const labels = chipLabels(html);
+  assert.equal(labels.length, 3);
+  assert.match(labels[0], /^Abas na sessão, /);
+  assert.match(labels[1], /^Revisão do protocolo, Aguardando você/);
+  assert.match(labels[2], /^projeto, /, 'o terminal sem agente leva o nome da pasta');
+  assert.match(html, /terminal-chip__badge--warn is-pulse/, 'a aprovação pulsa');
+  assert.match(html, /terminal-chip__badge--accent is-breath/, 'o trabalho respira no tom da sessão');
+  assert.match(html, /<em>CPU<\/em> 36%/, 'CPU soma as abas');
+  assert.match(html, /<em>Mem<\/em> 800 MB/, 'memória soma as abas');
+  assert.doesNotMatch(html, /terminais-card__running-row|terminais-card__agent-row|terminais-card__close/);
+  assert.match(html, /role="group" aria-label="Terminais de cialai-platform"/);
+});
+
+test('até cinco chips, e o resto num contador com texto para leitor de tela', async () => {
+  const session = multiSession(Array.from({ length: 7 }, (_, index) => tab(index ? `t_${index}` : 'multi')));
+  const { html } = await renderMulti(session);
+  assert.equal(chipLabels(html).length, 5);
+  assert.match(html, /terminal-chips__more[^>]*><span aria-hidden="true">\+2<\/span><span class="sr-only">Mais 2 terminais nesta sessão<\/span>/);
+  const six = (await renderMulti(multiSession(Array.from({ length: 6 }, (_, index) => tab(index ? `t_${index}` : 'multi'))))).html;
+  assert.match(six, /Mais um terminal nesta sessão/);
+});
+
+test('o chip seleciona a sessão e ativa aquela aba, sem passar o clique ao card', async () => {
+  const session = multiSession([tab('multi'), tab('t_two', { agent: 'Codex', turn: 'busy' }), tab('t_three')]);
+  const { chips, fixture, picked } = await renderMulti(session);
+  assert.deepEqual(chips.map((props) => props['data-terminal-id']), ['multi', 't_two', 't_three']);
+  let stopped = 0;
+  chips[1].onClick({ stopPropagation: () => { stopped += 1; } });
+  assert.equal(stopped, 1, 'o clique para no chip');
+  assert.deepEqual(fixture.revealed, ['t_two']);
+  assert.deepEqual(picked, ['multi']);
+  assert.equal(chips[1].type, 'button');
+});
+
+test('o chip da aba à vista fica marcado só no card escolhido do computador', async () => {
+  const session = multiSession([tab('multi'), tab('t_two')], 't_two');
+  assert.match((await renderMulti(session, { selected: true })).html, /terminal-chip--card terminal-chip--idle is-active" data-terminal-id="t_two"[^>]*aria-current="true"/);
+  assert.doesNotMatch((await renderMulti(session)).html, /is-active/);
+});
+
+test('o card recolhido de uma sessão com várias abas guarda os chips', async () => {
+  const session = multiSession([tab('multi'), tab('t_two', { turn: 'waiting', agent: 'Codex' })]);
+  const { html } = await renderMulti(session, { collapsed: true });
+  assert.match(html, /is-collapsed/);
+  assert.equal(chipLabels(html).length, 2);
+  assert.doesNotMatch(html, /terminais-card__metrics/);
+});
+
+test('a ordem de urgência decide qual terminal o resumo do card mostra', async () => {
+  const cases = [
+    [[tab('multi', { turn: 'busy', agent: 'Codex' }), tab('t_x', { status: 'exited', exitCode: 1 })], 't_x'],
+    [[tab('multi', { status: 'exited', exitCode: 2 }), tab('t_x', { turn: 'waiting', agent: 'Codex' })], 't_x'],
+    [[tab('multi'), tab('t_x', { turn: 'busy', agent: 'Claude Code' })], 't_x'],
+    [[tab('multi', { turn: 'done', agent: 'Codex' }), tab('t_x', { turn: 'busy', agent: 'Codex' })], 't_x'],
+  ];
+  for (const [terminals, expected] of cases) {
+    const session = multiSession(terminals);
+    const { exports } = await chipModule({ desktop: true, revealed: [] });
+    assert.equal(exports.multiCardKey(session).split('|')[0], expected);
+  }
+});
+
+// Conta os redesenhos com a mesma regra dos componentes: cada card assina a
+// própria sessão e compara o resumo; cada chip assina o próprio terminal e
+// compara o que mostra.
+function mountWatchers(exports, sessions) {
+  const listeners = new Set();
+  const subscribe = (listener) => { listeners.add(listener); return () => listeners.delete(listener); };
+  const emit = (event) => { for (const listener of [...listeners]) listener(event); };
+  const redraws = new Map();
+  const count = (key) => redraws.set(key, (redraws.get(key) || 0) + 1);
+  for (const session of sessions) {
+    let card = exports.multiCardKey(session);
+    exports.watchShown({
+      subscribe, matches: exports.cardEvents(session.id, () => session.terminals.length > 1),
+      shown: () => exports.multiCardKey(session), rendered: () => card,
+      redraw: () => { card = exports.multiCardKey(session); count(`card:${session.id}`); },
+    });
+    for (const terminal of session.terminals.slice(0, exports.CHIP_LIMIT)) {
+      let look = exports.terminalLook(terminal, session.cwd).key;
+      exports.watchShown({
+        subscribe, matches: exports.terminalEvents(terminal.id),
+        shown: () => exports.terminalLook(terminal, session.cwd).key, rendered: () => look,
+        redraw: () => { look = exports.terminalLook(terminal, session.cwd).key; count(`chip:${terminal.id}`); },
+      });
+    }
+  }
+  return { emit, redraws, total: () => [...redraws.values()].reduce((sum, value) => sum + value, 0) };
+}
+
+async function redrawScript(sessionCount, tabsPerSession) {
+  const { exports } = await chipModule({ desktop: true, revealed: [] });
+  const sessions = Array.from({ length: sessionCount }, (_, s) => ({
+    ...multiSession(Array.from({ length: tabsPerSession }, (_, t) => ({ ...tab(t ? `s${s}_t${t}` : `s${s}`, { agent: 'Claude Code', turn: 'busy', cpu: 10 }), sessionId: `s${s}` }))),
+    id: `s${s}`, name: `sessao ${s}`,
+  }));
+  const watch = mountWatchers(exports, sessions);
+  const [first] = sessions;
+  const working = first.terminals[1];
+  // Saída contínua numa aba: o runtime manda o evento do terminal e, no pior
+  // caso, o da sessão. Nada do que aparece muda.
+  for (let index = 0; index < 200; index += 1) {
+    watch.emit({ type: 'terminal', id: working.id, sessionId: first.id });
+    watch.emit({ type: 'activity', id: first.id });
+  }
+  const quiet = watch.total();
+  // A aba passa a pedir aprovação: muda o chip dela e o resumo do card.
+  working.agentTurn = { state: 'waiting' };
+  watch.emit({ type: 'terminal', id: working.id, sessionId: first.id });
+  watch.emit({ type: 'activity', id: first.id });
+  const changed = Object.fromEntries(watch.redraws);
+  // CPU de outra aba sobe: só a soma do card muda, nenhum chip.
+  first.terminals[2].activity = { ...first.terminals[2].activity, cpu: 70 };
+  watch.emit({ type: 'terminal', id: first.terminals[2].id, sessionId: first.id });
+  watch.emit({ type: 'activity', id: first.id });
+  return { quiet, changed, after: Object.fromEntries(watch.redraws), working: working.id, session: first.id };
+}
+
+test('a saída de uma aba não redesenha os outros chips nem o card vizinho, com N e 10 vezes N terminais', async () => {
+  const small = await redrawScript(3, 4);
+  const large = await redrawScript(30, 4);
+  for (const run of [small, large]) {
+    assert.equal(run.quiet, 0, 'saída sem mudança visível não redesenha nada');
+    assert.deepEqual(run.changed, { [`chip:${run.working}`]: 1, [`card:${run.session}`]: 1 });
+    assert.deepEqual(run.after, { [`chip:${run.working}`]: 1, [`card:${run.session}`]: 2 }, 'a soma de CPU redesenha só o card');
+  }
+  assert.deepEqual(Object.values(small.after), Object.values(large.after), 'dez vezes mais terminais, os mesmos redesenhos');
+});
+
+test('o card de um terminal segue redesenhando a cada atividade da própria sessão, como antes', async () => {
+  const { exports } = await chipModule({ desktop: true, revealed: [] });
+  const matches = exports.cardEvents('fixture', () => false);
+  assert.equal(matches({ type: 'activity', id: 'fixture' }), 'always');
+  assert.equal(matches({ type: 'sessions' }), 'always');
+  assert.equal(matches({ type: 'terminals', id: 'fixture' }), 'always');
+  assert.equal(matches({ type: 'activity', id: 'outra' }), false);
+  assert.equal(matches({ type: 'terminal', id: 'fixture' }), false, 'o card não assina o terminal');
+  assert.equal(exports.cardEvents('fixture', () => true)({ type: 'activity', id: 'fixture' }), 'compare');
+});

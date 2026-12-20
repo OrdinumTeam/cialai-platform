@@ -10,9 +10,10 @@
 // `keepOpen` roda sem fechar o menu, para escolher cor e icone de uma vez.
 // Um item com `current` definido vira opcao de escolha unica, com a marca na
 // opcao em uso. `style` e `className` deixam o menu de uma sessao herdar o
-// tom dela.
+// tom dela. Um item com `accessKey` roda com a letra, sem modificador, e a
+// mostra a direita quando nao tem `hint`.
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 import { translate, useI18n } from '../../shared/i18n.js';
@@ -59,7 +60,10 @@ export default function Menu({ anchor, items, onClose, label, style, className =
     setPosition({ top, left, ready: true });
   }, [anchor]);
 
-  useEffect(() => {
+  // Os ouvintes entram no mesmo commit em que o menu aparece: uma letra de
+  // acesso apertada logo depois do atalho que abriu o menu já é do menu, e
+  // não cai no terminal que ainda tem o foco.
+  useLayoutEffect(() => {
     const onDown = (event) => {
       if (boxRef.current && !boxRef.current.contains(event.target)) onClose();
     };
@@ -74,6 +78,13 @@ export default function Menu({ anchor, items, onClose, label, style, className =
         const item = enabled[index];
         event.stopPropagation();
         activate(item);
+        return;
+      }
+      const keyed = accessItem(enabled, event, boxRef.current);
+      if (keyed) {
+        event.preventDefault();
+        event.stopPropagation();
+        activate(keyed);
       }
     };
     // Rolar com a roda fora do menu fecha; a rolagem programatica do terminal
@@ -172,6 +183,7 @@ export default function Menu({ anchor, items, onClose, label, style, className =
             type="button"
             role={choice ? 'menuitemradio' : 'menuitem'}
             aria-checked={choice ? Boolean(item.current) : undefined}
+            aria-keyshortcuts={item.accessKey ? item.accessKey.toUpperCase() : undefined}
             className={`terminais-menu__item${active ? ' is-active' : ''}${item.danger ? ' is-danger' : ''}${item.current ? ' is-current' : ''}`}
             disabled={item.disabled}
             onMouseEnter={() => setIndex(enabled.indexOf(item))}
@@ -180,6 +192,7 @@ export default function Menu({ anchor, items, onClose, label, style, className =
             {Icon ? <Icon size={14} strokeWidth={1.75} aria-hidden="true" /> : <span className="terminais-menu__spacer" />}
             <span className="terminais-menu__label">{item.label}</span>
             {item.hint ? <span className="terminais-menu__hint">{item.hint}</span> : null}
+            {!item.hint && item.accessKey ? <span className="terminais-menu__key" aria-hidden="true">{item.accessKey.toUpperCase()}</span> : null}
             {choice ? <Check className="terminais-menu__check" size={13} strokeWidth={2} aria-hidden="true" style={{ visibility: item.current ? 'visible' : 'hidden' }} /> : null}
           </button>
         );
@@ -210,6 +223,20 @@ function moveIndex(enabled, value, direction) {
   }
   if (value < 0) return 0;
   return Math.min(enabled.length - 1, Math.max(0, current + delta));
+}
+
+// Item habilitado cuja letra de acesso e a tecla, sem modificador.
+export function accessItem(enabled, event, box = null) {
+  if (!event || typeof event.key !== 'string' || event.key.length !== 1) return null;
+  if (event.metaKey || event.ctrlKey || event.altKey) return null;
+  // Com o menu aberto a letra é dele, mesmo que o foco ainda esteja no
+  // terminal que o abriu, cujo teclado é um textarea. Só um campo de texto do
+  // próprio menu fica com a tecla.
+  const tag = event.target?.tagName;
+  const editable = tag === 'INPUT' || tag === 'TEXTAREA' || event.target?.isContentEditable;
+  if (editable && box?.contains?.(event.target)) return null;
+  const key = event.key.toLowerCase();
+  return enabled.find((entry) => entry.accessKey && !entry.disabled && entry.accessKey.toLowerCase() === key) || null;
 }
 
 // Posicao do menu a partir de um elemento ancora, alinhado a direita dele.

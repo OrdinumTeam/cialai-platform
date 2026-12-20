@@ -11,7 +11,7 @@ import * as remote from '../lib/remote.js';
 import { isMobileShell, postDashboard } from '../lib/shell.js';
 import { getRecent, getState, hydrate, isDemo, isViewed, subscribe } from '../terminals/runtime.js';
 import { buildDashboardSnapshot } from './dashboard-snapshot.js';
-import { sessionSummary } from '../terminals/session-terminals.js';
+import { sessionSummary, sessionTerminals } from '../terminals/session-terminals.js';
 import { sessionBadges } from './notice-badges.js';
 
 const SNAPSHOT_MS = 60_000;
@@ -23,10 +23,25 @@ const ATTENTION_DEBOUNCE_MS = 500;
 
 // O que, numa sessao, muda o aviso: o sino ou o fim de processo, a vez do
 // agente e se a pessoa esta olhando a sessao. Com varios terminais, vale o
-// terminal mais urgente, o mesmo do card.
+// terminal mais urgente, o mesmo do card, com a tag dele, e cada aba entra
+// com a propria tag: a troca de estado de uma aba sai logo, mesmo quando o
+// resumo do card nao muda.
+function terminalSignature(terminal, viewed) {
+  return [
+    terminal.attention?.at || '',
+    terminal.agentTurn?.state || '',
+    terminal.agentTurn?.waitingFor || '',
+    viewed(terminal) ? 1 : 0,
+  ].join(':');
+}
+
 export function attentionSignature(sessions, viewed = () => false) {
   return (Array.isArray(sessions) ? sessions : []).map((session) => {
     const terminal = sessionSummary(session).terminal || session;
+    const terminals = sessionTerminals(session);
+    if (terminals.length > 1) {
+      return [session.id, terminal.id, ...terminals.map((entry) => `${entry.id}:${terminalSignature(entry, viewed)}`)].join(':');
+    }
     return [
       session.id,
       terminal.attention?.at || '',
@@ -36,6 +51,12 @@ export function attentionSignature(sessions, viewed = () => false) {
     ].join(':');
   }).join('|');
 }
+
+// Eventos que podem mudar o retrato. Lista, abas e terminal abrem a conta;
+// `activity` e `terminal` so mandam quando o aviso mudou, porque chegam com a
+// saida dos terminais.
+const SNAPSHOT_EVENTS = new Set(['sessions', 'terminals', 'activity', 'terminal']);
+const OUTPUT_EVENTS = new Set(['activity', 'terminal']);
 
 export function startDashboardFeed() {
   if (!isMobileShell()) return () => {};
@@ -75,9 +96,9 @@ export function startDashboardFeed() {
   hydrate().then(() => { if (connected()) void send(); }).catch(() => undefined);
   timer = setInterval(() => { void send(); }, SNAPSHOT_MS);
   const off = subscribe((event) => {
-    if (event.type !== 'sessions' && event.type !== 'activity') return;
+    if (!SNAPSHOT_EVENTS.has(event.type)) return;
     const urgent = attentionSignature(getState().sessions, isViewed) !== signature;
-    if (event.type === 'activity' && !urgent) return;
+    if (OUTPUT_EVENTS.has(event.type) && !urgent) return;
     clearTimeout(soon);
     soon = setTimeout(() => { void send({ fresh: false }); }, urgent ? ATTENTION_DEBOUNCE_MS : SESSIONS_DEBOUNCE_MS);
   });

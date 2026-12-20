@@ -148,8 +148,11 @@ No macOS a tabela do documento 02 fica inalterada, porque ⌘ nunca chega ao she
 
 | Ação | macOS | Linux e Windows |
 | --- | --- | --- |
-| Nova sessão | ⌘T | Ctrl Shift T |
-| Fechar aba, sessão ou janela | ⌘W | Ctrl Shift W |
+| Novo terminal na sessão, pelo menu do mais; sem sessão aberta, o seletor | ⌘T | Ctrl Shift T |
+| Fechar aba do editor, aba do terminal, sessão ou janela | ⌘W | Ctrl Shift W |
+| Aba de terminal seguinte e anterior | ⌃Tab e ⌃⇧Tab | Ctrl Tab e Ctrl Shift Tab |
+| Aba de terminal por número, com o 9 na última | ⌥⌘1 a ⌥⌘9 | Sem atalho |
+| Reabrir aba de terminal fechada | ⇧⌘T | Menu do mais e paleta |
 | Buscar arquivo | ⌘P | Ctrl Shift P |
 | Buscar na saída ou no editor | ⌘F | Ctrl Shift F no terminal, Ctrl F no editor |
 | Novo arquivo temporário | ⌘N | Ctrl Shift N |
@@ -164,6 +167,8 @@ No macOS a tabela do documento 02 fica inalterada, porque ⌘ nunca chega ao she
 | Colunas | ⇧⌘J e ⇧⌘E | Ctrl Shift J e Ctrl Shift E |
 | Paleta | ⌘K | Ctrl Shift K |
 | Excluir na árvore | ⌘⌫ | Delete e Ctrl Shift Backspace |
+
+Os atalhos das abas de terminal seguem o documento 18 e nenhum tira tecla de quem já a tinha: ⌘N, ⌘1 a ⌘9 e ⇧⌘[ com ⇧⌘] continuam onde estavam. Nenhum usa Ctrl Alt, que é o AltGr no Windows, e Ctrl Shift T fica só com o menu do mais. Qual tecla faz o quê em cada sistema sai de uma função pura, `tabShortcutAction` em `terminals/shortcut-actions.js`, testada em `scripts/tests/terminal-tab-shortcuts.test.cjs`. A mesma função entra em `isTerminalAppShortcut`, o filtro que o xterm consulta antes de consumir uma tecla, então ⌃Tab chega à página com o foco no terminal. No macOS, ⇧⌘T, ⌃Tab e ⌃⇧Tab também estão no menu nativo de `desktop/menu.js`: o WKWebView entrega a tecla primeiro à página, que a trata e cancela, e o menu só a recebe quando a página não tratou.
 
 ## Frontend em `packages/ui`
 
@@ -241,6 +246,22 @@ No Rust, o `sessions/<pid>.json` do Claude Code, lido pelas métricas e pela Bar
 
 `sessionsCollapsed` e `explorerCollapsed` ficam em `cialai_terminals_layout`, e `panels.js` recolhe sozinho abaixo de 720 px para as sessões e 980 px para os arquivos, sem tocar na preferência. Todo mostrar e esconder passa por `showPanel` em `Workbench.jsx`, que grava a preferência, vence o recolhimento automático e, na primeira vez de cada coluna, mostra o aviso de onde reabrir. Cada coluna mostra um botão por vez. Recolhida, só a faixa da lateral a reabre, com a contagem do Git ou das sessões; a faixa dos arquivos fica desligada na sessão de outro aparelho, como o alternador antigo. Aberta, só o alternador do cabeçalho da área de trabalho a recolhe. Os atalhos Mod Shift J e Mod Shift E e a paleta valem nos dois estados.
 
+### Faixa de abas de terminal
+
+Uma sessão pode ter vários terminais na mesma pasta, pela decisão 082 e pelo documento 18. No computador eles aparecem como abas numa faixa dentro do quadro do terminal, em `terminals/ui/TerminalTabs.jsx`, com estilo próprio em `views/terminal-tabs.css`. A faixa só aparece quando a sessão tem mais de um terminal ou quando a pessoa pede um com ⌘T. A sessão de um terminal fica com o quadro de sempre, sem faixa e sem os papéis de aba, e a sessão de Broto nunca tem faixa.
+
+| Peça | Regra |
+| --- | --- |
+| Aba | Ícone do agente, título e marca de estado. O título vem do nome dado pela pessoa, do título escrito pelo agente, da primeira mensagem, do nome do agente e da pasta, nessa ordem, sempre como texto. O título do agente é limpo de controle e de marca de direção e cortado em 80 caracteres. Estado, cor e ícone vêm de `terminalState` e do processo medido, nunca do título |
+| Botão mais | Menu com Claude Code, Codex, Terminal e Nova sessão em outra pasta, com as letras C, X, T e N. Com aba na pilha de fechadas, Reabrir aba fechada aparece com a letra R. O agente abre na conta ativa do perfil, como no celular |
+| Gestos | Clique ativa, dois cliques renomeiam, arrastar reordena por `drag.js`, clique do meio fecha, botão direito abre Renomear, Nova aba com o mesmo agente e Fechar aba |
+| Fechar | Sem processo em primeiro plano, fecha na hora. Com processo, pede confirmação no mesmo diálogo de fechar sessão. A última aba vai pela confirmação de fechar sessão |
+| Pasta já aberta | Abrir sessão numa pasta que já tem sessão oferece abrir como aba dela, ou criar outra sessão |
+| Teclado | Papéis `tablist`, `tab` e `tabpanel`. Com o foco na faixa, as setas, Home e End trocam de aba, Enter volta ao terminal, F2 renomeia, Delete fecha e a tecla de menu abre o menu da aba |
+| Ferramentas da sessão | Explorador, editor, navegador e grafo continuam da sessão. A busca na saída e o arquivo solto vão ao terminal ativo |
+
+Desempenho: cada aba assina só o evento `terminal` da própria tag e redesenha quando muda o que ela mostra, pelo `useWatched` dos chips do card. A faixa assina só `terminals` da própria sessão, o evento de abrir, fechar, renomear, reordenar e trocar a ativa. A saída de um terminal não redesenha as outras abas, a faixa nem o card vizinho, e não existe temporizador por aba. Trocar de aba move o xterm já criado, sem recriá-lo. `scripts/tests/terminal-tabs.test.cjs` conta os redesenhos com 3 e com 30 terminais e cobre quando a faixa aparece, o título, o estado, fechar, a pasta já aberta e a ordem por arraste.
+
 ## Onboarding
 
 Fluxo de primeira abertura, dentro do webview, com o splash e a coreografia de janela do Control preservados:
@@ -264,11 +285,16 @@ O bloco `agents.activeProfile` guarda a conta que os terminais novos vão usar, 
   "projectRoots": ["~/Projects"],
   "devBrowser": { "chromiumPath": null },
   "window": { "backdrop": "auto" },
-  "network": { "controlUrl": null, "userId": null, "userName": null, "desktopName": null, "requireApproval": false, "keepAwakeWhilePaired": false }
+  "network": { "desktopName": "Mac do estúdio", "requireApproval": true, "keepAwakeWhilePaired": false },
+  "networkRevision": 1,
+  "alerts": { "sound": true, "approval": true, "delivered": true, "error": true, "volume": 70 },
+  "agents": { "activeProfile": { "claude": "", "codex": "" } }
 }
 ```
 
-A chave da API do Headscale nunca entra no arquivo: fica no keychain pelo `keyring`, sob o serviço `br.com.ordinum.cialai` e a conta `headscale-api-key`.
+Com o campo vazio na interface, o nome do computador vem do sistema, e o arquivo guarda o nome resolvido. `requireApproval` nasce verdadeiro pela decisão 083: cada celular novo espera a pessoa conferir o código de quatro dígitos e autorizar no computador, e a opção pode ser desligada em Preferências. `networkRevision` fica fora do bloco `network`, que a interface monta do zero, e só o Rust o muda. Um arquivo sem o campo é de antes desse padrão: a leitura liga a aprovação uma vez e grava a versão 1, e quem desligar depois continua desligado. `alerts` é o som dos terminais da decisão 084, com tudo ligado e volume 70 numa escala de 0 a 100. O bloco `notch`, da Barra de IA, está no documento 15 e ficou fora do exemplo.
+
+Os campos do Headscale das prévias 0.1.x são ignorados na leitura e somem ao salvar. A chave da API do Headscale nunca entrou no arquivo: fica no keychain pelo `keyring`, sob o serviço `br.com.ordinum.cialai` e a conta `headscale-api-key`.
 
 O tema do terminal, em Aparência, fica fora do arquivo, como o idioma e `cardsCompact`: vale na hora, fica neste computador e Cancelar não o desfaz. `terminals/terminal-theme.js` guarda `app`, `light` ou `dark` em `cialai_terminal_theme` e marca o html com `data-terminal-theme`, ausente quando o terminal segue a janela. Cada bloco de tokens de tema das folhas do desktop repete o seletor para `[data-terminal-scope]` com a mesma especificidade do original, e o contenedor do terminal em `WorkArea.jsx` leva esse atributo, então recebe o conjunto inteiro do esquema escolhido com o mesmo resultado de cascata do html, sem cópia de valor. O tom da sessão é escolhido de novo ali, na variante do esquema do terminal. O xterm lê os tokens de uma sonda escondida com o mesmo atributo, presa ao body e fora de qualquer `session-scope`, e é reaplicado por `watchTerminalTheme`. `packages/ui/scripts/check-terminal-theme.mjs` reprova bloco de tokens sem espelho de mesma especificidade, e `tools/check/css-cascade.mjs` confere que o build não juntou o atributo repetido. O celular não usa: o terminal dele é sempre escuro.
 

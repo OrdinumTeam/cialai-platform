@@ -27,7 +27,11 @@ const mocks = {
     export const isTauri = () => globalThis.fixture.tauri;`,
 };
 
-async function load() {
+// `qrDefault` troca PAIR_QR_DEFAULT no build do teste, para provar que mudar
+// só a constante muda o formato com que o diálogo abre.
+const DEFAULT_LINE = "export const PAIR_QR_DEFAULT = 'text';";
+
+async function load({ qrDefault } = {}) {
   const result = await build({
     entryPoints: [entry],
     bundle: true, write: false, format: 'cjs', external: ['react', 'react-dom', 'lucide-react', 'qrcode'],
@@ -38,6 +42,11 @@ async function load() {
         return undefined;
       });
       api.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: key }) => ({ contents: mocks[key], loader: 'jsx', resolveDir: path.dirname(entry) }));
+      if (qrDefault) api.onLoad({ filter: /tunnel-model\.js$/ }, ({ path: file }) => {
+        const contents = readFileSync(file, 'utf8');
+        assert.ok(contents.includes(DEFAULT_LINE), 'o padrão do QR mora numa linha só de tunnel-model.js');
+        return { contents: contents.replace(DEFAULT_LINE, `export const PAIR_QR_DEFAULT = '${qrDefault}';`), loader: 'js' };
+      });
     } }],
   });
   const context = vm.createContext({
@@ -134,4 +143,75 @@ test('a fonte pede a pasta de registros ao app e leva ao diagnóstico pelo event
   assert.match(source, /onClose\(\);\s*if \(onDiagnostics\) onDiagnostics\(\);\s*else window\.dispatchEvent\(new CustomEvent\('cialai:network-diagnostics'\)\)/, 'fecha o diálogo e abre o diagnóstico avançado');
   assert.match(source, /networkFailed\(tunnel\.snapshot\)/);
   assert.match(source, /networkFailureReason\(tunnel\.snapshot, tunnel\.lastError\)/);
+});
+
+// QR em link, decisão 083. Sem efeitos no render estático, o diálogo fica na
+// espera da rede: é onde ele já mostra o formato escolhido e a troca.
+test('com o padrão text o diálogo abre no texto puro e oferece a câmera do celular', async () => {
+  const { PairingDialog, context } = await load();
+  const { markup } = render(PairingDialog, context, tunnelFixture());
+  assert.match(markup, /data-qr-mode="text"/);
+  assert.match(markup, /--pair-qr-size:280px/, 'o QR do texto puro segue com 280 px');
+  assert.match(markup, /Abra o Cialai no celular e leia este código\./, 'mesma instrução de hoje');
+  assert.match(markup, /Ler com a câmera do celular/);
+  assert.doesNotMatch(markup, /Meu app não reconhece este QR/);
+  assert.doesNotMatch(markup, /mac-pair__link-note/, 'a explicação do link só aparece no modo link');
+});
+
+test('com o padrão link o diálogo abre no link, explica a câmera e oferece o texto puro', async () => {
+  const { PairingDialog, context } = await load({ qrDefault: 'link' });
+  const { markup } = render(PairingDialog, context, tunnelFixture());
+  assert.match(markup, /data-qr-mode="link"/);
+  assert.match(markup, /--pair-qr-size:320px/, 'o QR em link é maior');
+  assert.match(markup, /Aponte a câmera do celular para este código para abrir o app Cialai\./);
+  assert.match(markup, /Precisa do app Cialai 0\.8\.0 ou mais novo\. Sem o app, o celular abre a página que leva à loja\. Depois de instalar, leia o código de novo\./);
+  assert.match(markup, /Meu app não reconhece este QR/);
+  assert.doesNotMatch(markup, /Ler com a câmera do celular/);
+  assert.doesNotMatch(markup, /[()]|–|—/, 'texto visível sem parênteses nem travessão');
+});
+
+test('nos dois formatos o endereço do link não vira texto, atributo nem link clicável', async () => {
+  for (const qrDefault of [undefined, 'link']) {
+    const { PairingDialog, context } = await load({ qrDefault });
+    const { markup } = render(PairingDialog, context, tunnelFixture());
+    assert.doesNotMatch(markup, /cialai\.com\.br|CIALAI2|href=|<a\b/, `formato ${qrDefault || 'text'}`);
+  }
+  assert.doesNotMatch(source, /console\.|href/, 'o diálogo não loga nem cria link');
+  assert.match(source, /QRCode\.toCanvas\(canvasRef\.current, qrText,/, 'o QR desenha o texto do formato escolhido');
+  assert.match(source, /const qrText = pairQrText\(pair\?\.payload, qrMode\)/, 'o link nasce de cada código, então acompanha o giro');
+});
+
+test('sem QR válido não há troca de formato', async () => {
+  for (const qrDefault of [undefined, 'link']) {
+    const { PairingDialog, context } = await load({ qrDefault });
+    const tunnel = tunnelFixture({ snapshot: { startup: 'failed', supervisor: 'idle', net: null, tor: null }, lastError: 'falhou' });
+    const { markup } = render(PairingDialog, context, tunnel);
+    assert.doesNotMatch(markup, /mac-pair__mode/, `formato ${qrDefault || 'text'}`);
+  }
+});
+
+test('a escolha do formato vale só com o diálogo aberto', () => {
+  assert.match(source, /useState\(PAIR_QR_DEFAULT\)/);
+  assert.match(source, /useEffect\(\(\) => \{ if \(!open\) setQrMode\(PAIR_QR_DEFAULT\); \}, \[open\]\)/);
+  assert.doesNotMatch(source, /localStorage|applyNetworkPreferences|set_preferences/, 'o formato não vira preferência');
+});
+
+test('com a aprovação ligada o diálogo avisa antes da leitura o que vai acontecer', async () => {
+  const { PairingDialog, context } = await load();
+  const on = render(PairingDialog, context, tunnelFixture({ preferences: { requireApproval: true } })).markup;
+  assert.match(on, /Depois da leitura, este computador mostra um código de quatro dígitos\. Confira com o do celular e autorize\./);
+  const off = render(PairingDialog, context, tunnelFixture({ preferences: { requireApproval: false } })).markup;
+  assert.doesNotMatch(off, /mac-pair__approval-next/);
+  assert.match(source, /<p className="mac-pair__approval-hint">\{translate\('desktop\.pair\.confirmCode'\)\}<\/p>/, 'o pedido diz o que conferir antes de autorizar');
+});
+
+// Com a aprovação ligada por padrão, o giro de 90 s não pode cancelar o pedido
+// que a pessoa está conferindo: `pair.cancel` tiraria o pedido da tela e o
+// celular só saberia no prazo de 60 s do sidecar.
+test('o pedido de aprovação segura o giro e tira os cronômetros da frente', () => {
+  assert.match(source, /if \(!freshWindow && approvalPendingRef\.current\) \{ rotationTimerRef\.current = setTimeout\(\(\) => rotate\(false\), APPROVAL_HOLD_POLL_MS\); return; \}/, 'o giro automático espera');
+  assert.match(source, /if \(approvalPendingRef\.current\) \{ rotationTimerRef\.current = setTimeout\(schedule, APPROVAL_HOLD_POLL_MS\); return; \}/, 'o giro depois de Gerar outro código também espera');
+  assert.match(source, /useEffect\(\(\) => \{ approvalPendingRef\.current = approvalPending; \}, \[approvalPending\]\)/);
+  assert.match(source, /\{blocked \|\| approval \? null : <div className="mac-pair__timers">/);
+  assert.match(source, /\{blocked \|\| approval \? null : <p className="mac-pair__timers-hint">/);
 });

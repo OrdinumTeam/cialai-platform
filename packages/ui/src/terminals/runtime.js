@@ -85,7 +85,7 @@ import { createResumeCoordinator, restoredNotice, savedSize, waitForPrompt } fro
 import { installTerminalClipboard } from './clipboard.js';
 import { currentOs } from '../lib/keys.js';
 import { TerminalViewport } from './viewport.js';
-import { createTouchScroll } from './touch-scroll.js';
+import { createTouchScroll, TERMINAL_SWIPE_EVENT } from './touch-scroll.js';
 import { installImeInput } from './ime-input.js';
 
 // Cores que um card pode receber. `null` deixa o card transparente. Cada uma tem um
@@ -93,9 +93,11 @@ import { installImeInput } from './ime-input.js';
 import { ORGANIZATION_COLORS as SESSION_COLORS } from '../lib/organization-colors.js';
 import { demoParam } from '../lib/demo.js';
 import { validIcon } from './session-icons.js';
+import { agentTitleText } from './terminal-tabs.js';
 import { resolveSessionAccent } from './session-accent.js';
 import { activeTerminal, sessionSummary, sessionTerminals, turnMark } from './session-terminals.js';
 import { cleanAgent, cleanTitle, emptyStore, parseStore, storeText, validTag } from './session-store.js';
+import { notifyTerminalEvent } from './alert-sound.js';
 export { SESSION_COLORS };
 export { activeTerminal, sessionSummary, sessionTerminals };
 
@@ -577,18 +579,22 @@ function installTouchScroll(terminal) {
     hasScrollback: () => term.buffer.active.type === 'normal',
     requestFrame: (callback) => window.requestAnimationFrame(callback),
     cancelFrame: (handle) => window.cancelAnimationFrame(handle),
+    // No celular, deslizar para os lados troca de aba. O elemento avisa quem
+    // o hospeda por um evento de DOM; no computador o gesto segue so vertical.
+    onSwipe: isPhone() ? (direction) => element.dispatchEvent(new CustomEvent(TERMINAL_SWIPE_EVENT, { bubbles: true, detail: { direction } })) : null,
+    viewportWidth: () => window.innerWidth,
   });
   const single = (event) => (event.touches.length === 1 ? event.touches[0] : null);
   element.addEventListener('touchstart', (event) => {
     const touch = single(event);
-    if (touch) { locate(touch); scroll.start(touch.clientY, performance.now()); }
+    if (touch) { locate(touch); scroll.start(touch.clientY, performance.now(), touch.clientX); }
     else scroll.cancel();
   }, { passive: true });
   element.addEventListener('touchmove', (event) => {
     const touch = single(event);
     if (!touch) return;
     locate(touch);
-    scroll.move(touch.clientY, performance.now());
+    scroll.move(touch.clientY, performance.now(), touch.clientX);
     if (event.cancelable) event.preventDefault();
   }, { passive: false });
   element.addEventListener('touchend', (event) => { if (!event.touches.length) scroll.end(performance.now()); }, { passive: true });
@@ -795,6 +801,9 @@ function createTerminalRecord(session, { id, title = '', customTitle = false, ag
     // Titulo dado pela pessoa, que vale so com `customTitle`.
     title: cleanedTitle,
     customTitle: Boolean(customTitle) && Boolean(cleanedTitle),
+    // Titulo escrito por um agente em primeiro plano, por OSC 0 ou 2, so na
+    // memoria. Nunca decide estado, cor nem icone.
+    agentTitle: '',
     // Agente pedido na criacao da aba, com a conta.
     agent: cleanAgent(agent),
     // Posicao da aba publicada pelo outro lado, lida da apresentacao.
@@ -914,6 +923,16 @@ function createTerminalRecord(session, { id, title = '', customTitle = false, ag
   };
   terminal.disposables.push(term.parser.registerOscHandler(9, oscNotify));
   terminal.disposables.push(term.parser.registerOscHandler(777, oscNotify));
+  // Titulo da aba escrito pelo agente. So vale o que chega com um agente em
+  // primeiro plano; o titulo que o shell escreve apaga o anterior. A aba so
+  // redesenha quando o texto limpo muda, nunca a cada quadro do glifo.
+  terminal.disposables.push(term.onTitleChange((value) => {
+    if (terminal.replaying) return;
+    const next = terminal.activity?.foreground?.agent ? agentTitleText(value) : '';
+    if (next === terminal.agentTitle) return;
+    terminal.agentTitle = next;
+    emitTerminalActivity(terminal);
+  }));
 
   term.open(parking());
   // Teclado virtual rapido nao duplica nem perde texto; a conta esta em ime-input.js.
@@ -1057,6 +1076,10 @@ function setStatus(terminal, status) {
 
 function markExited(terminal, { code, signal, early }) {
   if (terminal.status !== 'running' && terminal.status !== 'starting' && terminal.status !== 'disconnected') return;
+  // O fim de um PTY que o proprio app matou nao e erro do programa.
+  // A marca vale so para a conexao em que foi feita: um PTY novo, mesmo com
+  // o mesmo numero, tem outro token.
+  const asked = terminal.spawnToken != null && terminal.killedToken === terminal.spawnToken;
   if (terminal.ackTimer) { clearTimeout(terminal.ackTimer); terminal.ackTimer = null; }
   terminal.pendingAck = 0;
   terminal.exitCode = Number.isFinite(code) ? code : -1;
@@ -1078,6 +1101,14 @@ function markExited(terminal, { code, signal, early }) {
     at: Date.now(),
   };
   setStatus(terminal, 'exited');
+  if (failed && !asked) soundAlert(terminal, 'error');
+}
+
+// Morte pedida pela pessoa: fechar, reiniciar ou trocar de pasta. O fim dela
+// pode chegar pelo canal antes da resposta do `pty_kill`.
+function killPty(terminal, id) {
+  terminal.killedToken = terminal.spawnToken;
+  return invoke('pty_kill', { id });
 }
 
 function spawnSize(terminal) {
@@ -1151,6 +1182,7 @@ async function spawnSession(terminal) {
     terminal.error = messageOf(error);
     setStatus(terminal, 'error');
     dispatch({ type: 'error', message: terminal.error });
+    soundAlert(terminal, 'error');
   } finally {
     if (terminal.spawnToken === token) terminal.spawning = false;
     const tomb = state.tombstones.get(terminal.id);
@@ -1556,6 +1588,13 @@ export function isViewed(target) {
   const terminal = Array.isArray(target.terminals) ? null : target;
   const sessionId = terminal ? terminal.sessionId ?? terminal.id : target.id;
   if (!(state.viewMounted && state.viewVisible && state.windowFocused && state.selectedId === sessionId)) return false;
+  // No celular a lista cobre a sessao escolhida, que continua escolhida depois
+  // de voltar: so conta a tela do terminal, a unica que hospeda o xterm.
+  if (isPhone()) {
+    const hosted = state.hostedId ? state.terminals.get(state.hostedId) : null;
+    if (!hosted || hosted.sessionId !== sessionId) return false;
+    if (terminal && terminal.sessionId != null && hosted !== terminal) return false;
+  }
   if (!terminal || terminal.sessionId == null) return true;
   return activeTerminal(state.sessions.get(sessionId)) === terminal;
 }
@@ -1571,6 +1610,21 @@ function signalAttention(terminal, kind, message) {
   terminal.attention = { kind, message, at: Date.now() };
   emitTerminalActivity(terminal);
   emitSessions();
+  // Sino e OSC ficam so no card; o fim de um trabalho comum tambem toca.
+  if (kind === 'finished') soundAlert(terminal, 'delivered');
+}
+
+// Som de aviso, decisao 084. Nasce nos mesmos pontos que mudam o que card,
+// chip e sino mostram; vista, rajada e repeticao sao decididas em
+// `alert-decision.js`. Replay do historico e a abertura, ate a hidratacao,
+// contam como restauracao.
+function soundAlert(terminal, kind) {
+  notifyTerminalEvent({
+    kind,
+    terminalId: terminal.id,
+    viewed: isViewed(terminal),
+    restoring: Boolean(terminal.replaying) || !state.hydrated,
+  });
 }
 
 // Aceita o terminal, a tag dele ou a sessao, que vale o terminal ativo.
@@ -1774,6 +1828,15 @@ function applyMetrics(list) {
       || turnBefore?.state !== terminal.agentTurn?.state
       || turnBefore?.waitingFor !== terminal.agentTurn?.waitingFor;
     if (changed) emitTerminalActivity(terminal);
+    // Mudanca de turno vira som, com o card ja avisado acima. Sem turno
+    // anterior, como na primeira leitura do terminal ou depois de a ponte
+    // voltar, nao ha mudanca, so o estado que ja existia.
+    const turnWas = turnBefore?.state || null;
+    const turnNow = terminal.agentTurn?.state || null;
+    if (turnWas && turnNow !== turnWas) {
+      if (turnNow === 'waiting') soundAlert(terminal, 'approval');
+      else if (turnWas === 'busy' && turnNow === 'done') soundAlert(terminal, 'delivered');
+    }
     // O explorador acompanha o diretorio do shell do terminal ativo quando a
     // sessao pediu.
     const session = sessionOf(terminal);
@@ -2655,7 +2718,7 @@ export async function closeTerminal(tag) {
   if (!terminal || !session || state.sessions.get(session.id) !== session) return false;
   if (session.terminals.length <= 1) return closeSession(session.id);
   if (terminal.ptyId != null) {
-    try { await invoke('pty_kill', { id: terminal.ptyId }); }
+    try { await killPty(terminal, terminal.ptyId); }
     catch (error) { dispatch({ type: 'error', message: messageOf(error) }); return false; }
   }
   if (!isLive(terminal)) return false;
@@ -2748,6 +2811,9 @@ function hostTerminalRecord(terminal, element) {
   if (!isTauri() && terminal.status === 'disconnected') syncSharedSessions().catch(() => {});
   if (isPhone()) requestControl(terminal).catch((error) => dispatch({ type: 'error', message: messageOf(error) }));
   else if (state.selectedId === terminal.sessionId) term.focus();
+  // No celular a sessao so fica a vista com a tela do terminal aberta: e aqui
+  // que o sinal de atencao sai, e nao ao escolher a sessao na lista.
+  if (isPhone()) onViewedChange();
 }
 
 export function releaseTerminal(id) {
@@ -2859,7 +2925,7 @@ export async function restart(id) {
   if (!terminal) return;
   if (terminal.ptyId != null) {
     const old = terminal.ptyId;
-    try { await invoke('pty_kill', { id: old }); }
+    try { await killPty(terminal, old); }
     catch (error) { dispatch({ type: 'error', message: messageOf(error) }); return; }
     terminal.spawnToken = null;
     terminal.ptyId = null;
@@ -2881,7 +2947,7 @@ export async function changeDirectory(id, cwd) {
   const terminal = activeTerminal(session);
   if (terminal.ptyId != null) {
     const old = terminal.ptyId;
-    try { await invoke('pty_kill', { id: old }); }
+    try { await killPty(terminal, old); }
     catch (error) { dispatch({ type: 'error', message: messageOf(error) }); return; }
     terminal.spawnToken = null;
     terminal.ptyId = null;
@@ -2909,7 +2975,7 @@ export async function closeSession(id) {
   if (!session) return false;
   for (const terminal of [...session.terminals]) {
     if (terminal.ptyId == null) continue;
-    try { await invoke('pty_kill', { id: terminal.ptyId }); }
+    try { await killPty(terminal, terminal.ptyId); }
     catch (error) { dispatch({ type: 'error', message: messageOf(error) }); return false; }
   }
   if (state.sessions.get(id) !== session) return false;
@@ -3515,12 +3581,40 @@ function seedDemo() {
     agentSessionId: 'demo',
   };
   first.lastOutputAt = Date.now();
-  // O agente esta no meio de um turno: e o unico card que anima.
-  first.agentTurn = { state: 'busy', sinceMs: Date.now() - 12000 };
+  // Sessao de tres abas na mesma pasta: Claude Code pede aprovacao, Codex
+  // trabalha e um shell espera parado. A aba ativa e a do Claude Code.
+  first.agentTurn = { state: 'waiting', sinceMs: Date.now() - 12000 };
   first.outputAgeMs = 400;
   first.metricsAt = Date.now();
   first.jobStartedAt = Date.now() - 154000;
-  first.term.write(`\x1b[2m$ claude --resume\x1b[0m\r\n\r\n\x1b[1m⏺\x1b[0m ${translate('terminal.demo.reading')}\r\n\x1b[2m  ⎿  Read 612 lines\x1b[0m\r\n\r\n\x1b[1m⏺\x1b[0m ${translate('terminal.demo.adjustCard')}\r\n`);
+  first.term.write(`\x1b[2m$ claude --resume\x1b[0m\r\n\r\n\x1b[1m⏺\x1b[0m ${translate('terminal.demo.reading')}\r\n\x1b[2m  ⎿  Read 612 lines\x1b[0m\r\n\r\n\x1b[1m⏺\x1b[0m ${translate('terminal.demo.adjustCard')}\r\n\r\n\x1b[1mBash command\x1b[0m\r\n\r\n  cargo test -p cialai-bridge\r\n\r\n\x1b[1mDo you want to proceed?\x1b[0m\r\n\x1b[35m❯\x1b[0m 1. Yes\r\n  2. Yes, and don't ask again\r\n  3. No\r\n`);
+  const demoTab = (session, { agent = null, titleKey = null } = {}) => {
+    const terminal = createTerminalRecord(session, { id: newTerminalTag(), agent });
+    session.terminals.push(terminal);
+    terminal.status = 'running';
+    terminal.metricsAt = Date.now();
+    if (titleKey) { terminal.demoTitleKey = titleKey; terminal.agentTitle = translate(titleKey); }
+    return terminal;
+  };
+  first.terminals[0].demoTitleKey = 'terminal.demo.tabTitleTabs';
+  first.terminals[0].agentTitle = translate('terminal.demo.tabTitleTabs');
+  const review = demoTab(first, { agent: { kind: 'codex', profile: 'codex' }, titleKey: 'terminal.demo.tabTitleProtocol' });
+  review.activity = {
+    available: true, cpu: 12.4, memory: 190 * 1024 * 1024, processes: 3, shellCwd: `${home}/cialai-platform`,
+    foreground: { pid: 4310, name: 'codex', command: 'codex', agent: 'Codex', stopped: false, cwd: `${home}/cialai-platform`, profile: 'codex' },
+    agent: 'Codex', profile: 'codex', profileName: null, configDir: null, usage: null,
+  };
+  review.agentTurn = { state: 'busy', sinceMs: Date.now() - 190000 };
+  review.outputAgeMs = 300;
+  review.lastOutputAt = Date.now();
+  review.jobStartedAt = Date.now() - 190000;
+  review.term.write(`$ codex\r\n\r\n• ${translate('terminal.demo.codexReview')}\r\n\x1b[2m  └ cargo test -p cialai-bridge\x1b[0m\r\n`);
+  const idle = demoTab(first);
+  idle.activity = { available: true, cpu: 0, memory: 6 * 1024 * 1024, processes: 1, foreground: null, agent: null, shellCwd: `${home}/cialai-platform/apps/desktop` };
+  idle.outputAgeMs = 900000;
+  idle.lastOutputAt = Date.now() - 900000;
+  idle.term.write('$ git status --short\r\n M packages/ui/src/terminals/runtime.js\r\n$ ');
+  refreshSummary(first);
   first.explorer.git = { isRepo: true, branch: 'main', ahead: 2, behind: 0, changes: [{ path: 'packages/ui/src/terminals/runtime.js', status: 'modified', staged: false, worktree: true }, { path: 'packages/ui/src/views/Terminais.css', status: 'modified', staged: false, worktree: true }, { path: 'docs/arquitetura/04-desktop.md', status: 'untracked', staged: false, worktree: true }] };
   const second = createSession({ cwd: `${home}/site-exemplo`, name: 'site-exemplo', pinned: true, color: 'azul', icon: 'globe', subtitle: translate('terminal.demo.devServer') });
   second.status = 'running';
@@ -3540,6 +3634,20 @@ function seedDemo() {
   third.metricsAt = Date.now();
   third.term.write('$ git pull\r\nAlready up to date.\r\n$ ');
   third.attention = { kind: 'finished', message: translate('terminal.session.finishedNamed', { name: 'pytest' }), at: Date.now() - 60000 };
+  // Segunda aba da mesma pasta: Claude Code corrigindo uma rota.
+  const login = demoTab(third, { agent: { kind: 'claude', profile: 'claude-main' }, titleKey: 'terminal.demo.tabTitleLogin' });
+  login.activity = {
+    available: true, cpu: 21.7, memory: 380 * 1024 * 1024, processes: 5, shellCwd: `${home}/api-exemplo`,
+    foreground: { pid: 7020, name: 'node', command: 'node', agent: 'Claude Code', stopped: false, cwd: `${home}/api-exemplo`, profile: 'claude-main', profileName: translate('terminal.demo.profileMain'), configDir: '/Users/exemplo/.claude-main' },
+    agent: 'Claude Code', profile: 'claude-main', profileName: translate('terminal.demo.profileMain'), configDir: '/Users/exemplo/.claude-main',
+    usage: usageFor('Claude Code', 'claude-main'),
+  };
+  login.agentTurn = { state: 'busy', sinceMs: Date.now() - 95000 };
+  login.outputAgeMs = 500;
+  login.lastOutputAt = Date.now();
+  login.jobStartedAt = Date.now() - 95000;
+  login.term.write(`\x1b[2m$ claude\x1b[0m\r\n\r\n\x1b[1m⏺\x1b[0m ${translate('terminal.demo.loginFix')}\r\n\x1b[2m  ⎿  Read 214 lines\x1b[0m\r\n`);
+  refreshSummary(third);
   // Codex que ja entregou a resposta e espera a proxima instrucao.
   const codex = createSession({ cwd: `${home}/relatorios`, name: 'relatórios', subtitle: translate('terminal.demo.codexAnswered') });
   codex.status = 'running';
@@ -3575,18 +3683,26 @@ export function localizeDemo() {
     }));
   }
   for (const session of state.sessions.values()) {
+    // A primeira aba e a que a demonstracao preenche; as outras so mudam de
+    // titulo.
+    const lead = session.terminals[0];
+    session.terminals.forEach((terminal) => {
+      if (!terminal.demoTitleKey) return;
+      terminal.agentTitle = translate(terminal.demoTitleKey);
+      emitSoon({ type: 'terminal', id: terminal.id, sessionId: session.id });
+    });
     if (session.cwd.endsWith('/cialai-platform')) {
       session.subtitle = translate('terminal.demo.studioSubtitle');
-      if (session.activity) {
-        session.activity.profileName = translate('terminal.demo.profileMain');
-        session.activity.usage = usage || null;
-        if (session.activity.foreground) session.activity.foreground.profileName = translate('terminal.demo.profileMain');
+      if (lead?.activity) {
+        lead.activity.profileName = translate('terminal.demo.profileMain');
+        lead.activity.usage = usage || null;
+        if (lead.activity.foreground) lead.activity.foreground.profileName = translate('terminal.demo.profileMain');
       }
     } else if (session.cwd.endsWith('/site-exemplo')) {
       session.subtitle = translate('terminal.demo.devServer');
     } else if (session.cwd.endsWith('/api-exemplo')) {
       session.subtitle = translate('terminal.demo.backendTests');
-      session.attention = { ...session.attention, message: translate('terminal.session.finishedNamed', { name: 'pytest' }) };
+      if (lead?.attention) lead.attention = { ...lead.attention, message: translate('terminal.session.finishedNamed', { name: 'pytest' }) };
     } else if (session.cwd.endsWith('/rascunho')) {
       session.attention = { ...session.attention, message: translate('terminal.session.endedCode', { code: 1 }) };
     }

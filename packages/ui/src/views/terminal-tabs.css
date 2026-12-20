@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Faixa de abas de terminal dentro do quadro do terminal do computador, pelo
+   documento 18 e pelo prototipo aprovado. Entra pelo proprio componente, com
+   classes novas: a faixa nao usa .terminais-tab, que e da fileira do editor.
+
+   O quadro passa a coluna so quando tem faixa; a sessao de um terminal fica
+   com o desenho de sempre. A faixa herda os tokens do quadro, entao acompanha
+   o tema proprio do terminal. O tom da sessao marca o icone da aba ativa, as
+   barras de trabalho e a linha de soltar. */
+
+html[data-shell="desktop"] .terminais-terminal[data-tabs]{--terminais-termtabs-h:42px;flex-direction:column}
+html[data-shell="desktop"] .terminais-terminal[data-tabs] .terminais-find{top:calc(var(--terminais-termtabs-h) + 10px)}
+html[data-shell="desktop"] .terminais-terminal[data-tabs] :is(.terminais-terminal__drop,.terminais-terminal__disconnected){top:var(--terminais-termtabs-h)}
+
+/* ── faixa ──────────────────────────────────────────────────────────── */
+
+html[data-shell="desktop"] .terminais-termtabs{position:relative;z-index:1;display:flex;align-items:center;gap:4px;flex:0 0 var(--terminais-termtabs-h,42px);height:var(--terminais-termtabs-h,42px);min-width:0;padding:0 7px 0 4px;box-shadow:inset 0 -1px 0 var(--mac-separator)}
+html[data-shell="desktop"] .terminais-termtabs__list{display:flex;align-items:center;gap:3px;flex:0 1 auto;min-width:0;height:100%;padding:0 4px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
+html[data-shell="desktop"] .terminais-termtabs__list::-webkit-scrollbar{display:none}
+
+/* ── aba ────────────────────────────────────────────────────────────── */
+/* A aba tem a largura do titulo, de 112 a 220 px, e nao encolhe: com muitas
+   abas a lista rola, e a ativa fica a vista. */
+
+html[data-shell="desktop"] .terminais-termtab{position:relative;display:flex;align-items:center;gap:7px;flex:0 0 auto;width:max-content;min-width:112px;max-width:220px;height:30px;padding:0 5px 0 10px;border-radius:var(--mac-radius-control);color:var(--mac-label-3);font-size:12.5px;font-weight:500;line-height:1;white-space:nowrap;cursor:default;user-select:none;-webkit-user-select:none;outline:none;transition:background-color var(--mac-fast) var(--mac-ease),color var(--mac-fast) var(--mac-ease),opacity var(--mac-fast) var(--mac-ease)}
+html[data-shell="desktop"] .terminais-termtab:hover{background:var(--mac-hover);color:var(--mac-label-2)}
+html[data-shell="desktop"] .terminais-termtab.is-active{background:var(--mac-surface-3);color:var(--mac-label);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+html[data-shell="desktop"][data-theme="dark"] .terminais-termtab.is-active{box-shadow:0 1px 2px rgba(0,0,0,.25)}
+html[data-shell="desktop"] .terminais-termtab:focus-visible{box-shadow:0 0 0 2px var(--mac-accent-ring,color-mix(in srgb,var(--mac-accent) 55%,transparent))}
+html[data-shell="desktop"] .terminais-termtab.is-dragging{opacity:.4}
+
+html[data-shell="desktop"] .terminais-termtab__glyph{width:14px;height:14px;color:var(--mac-label-3)}
+html[data-shell="desktop"] .terminais-termtab:hover .terminais-termtab__glyph{color:var(--mac-label-2)}
+html[data-shell="desktop"] .terminais-termtab.is-active .terminais-termtab__glyph{color:var(--mac-accent-text)}
+html[data-shell="desktop"] .terminais-termtab__title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+
+/* Marca de estado: barras no tom da sessao, bolinha nos tons semanticos.
+   A aprovacao pulsa pelo mesmo macPulse dos avisos. */
+html[data-shell="desktop"] .terminais-termtab__bars{flex:0 0 auto}
+html[data-shell="desktop"] .terminais-termtab__bars i{background:var(--mac-accent)}
+html[data-shell="desktop"] .terminais-termtab__dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%}
+html[data-shell="desktop"] .terminais-termtab__dot--warn{background:var(--mac-warn);box-shadow:0 0 0 3px color-mix(in srgb,var(--mac-warn) 22%,transparent)}
+html[data-shell="desktop"] .terminais-termtab__dot--bad{background:var(--mac-bad)}
+html[data-shell="desktop"] .terminais-termtab__dot--ok{background:var(--mac-ok)}
+html[data-shell="desktop"] .terminais-termtab__dot--accent{background:var(--mac-accent)}
+html[data-shell="desktop"] .terminais-termtab__dot.is-pulse{animation:macPulse 1.6s ease-in-out infinite}
+
+/* Fechar: visivel na aba ativa e ao passar o mouse; nas outras o lugar fica
+   reservado, para o titulo nao pular. */
+html[data-shell="desktop"] .terminais-termtab__close{display:inline-flex;align-items:center;justify-content:center;flex:0 0 20px;width:20px;height:20px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--mac-label-3);opacity:0;cursor:default;transition:opacity var(--mac-fast) var(--mac-ease),background-color var(--mac-fast) var(--mac-ease),color var(--mac-fast) var(--mac-ease)}
+html[data-shell="desktop"] :is(.terminais-termtab:hover,.terminais-termtab.is-active) .terminais-termtab__close{opacity:1}
+html[data-shell="desktop"] .terminais-termtab__close:hover{background:var(--mac-hover);color:var(--mac-label)}
+html[data-shell="desktop"] .terminais-termtab__close:active{background:var(--mac-press)}
+html[data-shell="desktop"] .terminais-termtab__close:focus-visible{opacity:1}
+
+/* Renomear no lugar do titulo. */
+html[data-shell="desktop"] .terminais-termtab__input{flex:1 1 auto;width:150px;min-width:0;height:22px;padding:0 6px;border:0;border-radius:6px;outline:1px solid var(--mac-accent);outline-offset:0;background:var(--mac-surface);color:var(--mac-label);font:inherit;font-size:12.5px;font-weight:500;box-shadow:none}
+html[data-shell="desktop"] .terminais-termtab__input:focus-visible{box-shadow:none}
+
+/* Linha de soltar no tom da sessao, antes ou depois da aba alvo. */
+html[data-shell="desktop"] .terminais-termtab:is(.is-drop-before,.is-drop-after)::before{content:'';position:absolute;top:5px;bottom:5px;width:2px;border-radius:1px;background:var(--mac-accent);pointer-events:none}
+html[data-shell="desktop"] .terminais-termtab.is-drop-before::before{left:-3px}
+html[data-shell="desktop"] .terminais-termtab.is-drop-after::before{right:-3px}
+
+/* ── botao mais e menu ──────────────────────────────────────────────── */
+
+html[data-shell="desktop"] .terminais-termtabs__add{display:inline-flex;align-items:center;justify-content:center;flex:0 0 28px;width:28px;height:28px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--mac-label-2);cursor:default;transition:background-color var(--mac-fast) var(--mac-ease),color var(--mac-fast) var(--mac-ease)}
+html[data-shell="desktop"] .terminais-termtabs__add:hover{background:var(--mac-hover);color:var(--mac-label)}
+html[data-shell="desktop"] .terminais-termtabs__add:active,html[data-shell="desktop"] .terminais-termtabs__add.is-open{background:var(--mac-press);color:var(--mac-label)}
+html[data-shell="desktop"] .terminais-termtabs__add:focus-visible{outline:none;box-shadow:0 0 0 2px var(--mac-accent-ring,color-mix(in srgb,var(--mac-accent) 55%,transparent))}
+
+html[data-shell="desktop"] .terminais-menu__glyph{width:14px;height:14px;color:var(--mac-label-2)}
+html[data-shell="desktop"] .terminais-menu__item.is-active .terminais-menu__glyph{color:var(--mac-accent-text)}
+html[data-shell="desktop"] .terminais-menu__key{font:inherit;font-size:11.5px;font-weight:500;color:var(--mac-label-3);text-transform:uppercase}
+html[data-shell="desktop"] .terminais-menu__item.is-active .terminais-menu__key{color:inherit;opacity:.75}
+html[data-shell="desktop"] .terminais-termtabs__menu{min-width:252px}
+
+@media (prefers-reduced-motion:reduce){html[data-shell="desktop"] .terminais-termtab__dot.is-pulse{animation:none}}
+html[data-shell="desktop"][data-motion="none"] .terminais-termtab__dot.is-pulse{animation:none}
