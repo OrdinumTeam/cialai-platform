@@ -160,3 +160,71 @@ test('titulo limpo: sem controle, sem bidi, ate 80 caracteres', async () => {
   assert.equal(validTag('broto:mac'), false);
   assert.equal(validTag('a'.repeat(81)), false);
 });
+
+const tabs = (id, extra = [], active = id) => ({ id, cwd: `/fixture/${id}`, name: id,
+  terminals: [id, ...extra].map((tag) => ({ id: tag, title: '', customTitle: false, agent: null })), activeTerminalId: active });
+const pair = async (sessions, selectedId = sessions[0]?.id, recent = []) => {
+  const { hashText, mirrorText, storeText } = await store();
+  const legacy = mirrorText({ sessions, selectedId, recent });
+  return { legacy, current: storeText({ sessions, selectedId, recent, mirror: hashText(legacy) }) };
+};
+
+test('leitura inteira so com as duas chaves legiveis, sem versao desconhecida e sem descarte', async () => {
+  const { readStores } = await store();
+  const good = await pair([tabs('a', ['t_b'])]);
+  const check = (input, format, trusted) => {
+    const result = readStores(input);
+    assert.equal(result.format, format, JSON.stringify(input).slice(0, 80));
+    assert.equal(result.trusted, trusted, JSON.stringify(input).slice(0, 80));
+    return result;
+  };
+  check(good, 'v3', true);
+  check({}, 'empty', true);
+  check({ legacy: JSON.stringify({ version: 2, sessions: [{ id: 'a', cwd: '/a' }] }) }, 'v2', true);
+  check({ legacy: '{"version":2,' }, 'corrupt', false);
+  check({ legacy: '{"sessoes":[]}' }, 'corrupt', false);
+  check({ current: good.current, legacy: '{quebrado' }, 'v3', false);
+  check({ current: '{quebrado', legacy: good.legacy }, 'v2', false);
+  check({ legacy: JSON.stringify({ version: 4 }) }, 'unknown', false);
+  check({ current: JSON.stringify({ version: 4 }), legacy: good.legacy }, 'unknown', false);
+  check({ current: JSON.stringify({ version: 2, sessions: [] }) }, 'unknown', false);
+  check({ current: good.current, legacy: JSON.stringify({ version: 4 }) }, 'unknown', false);
+  check({ legacy: JSON.stringify({ version: 2, sessions: [{ id: 'a', cwd: '/a' }, { id: 'b' }] }) }, 'v2', false);
+  // Espelho na versao 1 nao diz quem fechou o que: a versao 3 fica.
+  const kept = check({ current: good.current, legacy: JSON.stringify({ version: 1, panels: [{ cwd: '/x' }] }) }, 'v3', false);
+  assert.deepEqual(kept.sessions.map((session) => session.id), ['a']);
+});
+
+test('espelho igual ao gravado nao reconcilia; espelho mexido reconcilia pela regra', async () => {
+  const { readStores, mirrorId } = await store();
+  const sessions = [tabs('a', ['t_a']), tabs('b'), { ...tabs('c', ['t_c']), terminals: [{ id: 't_c', title: '', customTitle: false, agent: null }], activeTerminalId: 't_c' }];
+  assert.deepEqual(sessions.map(mirrorId), ['a', 'b', 't_c'], 'sem a aba de tag igual ao id, vai a primeira da fileira');
+  const good = await pair(sessions, 'b', ['/r']);
+  const same = readStores(good);
+  assert.equal(same.reconciled, undefined);
+  assert.deepEqual(same.sessions.map((session) => session.id), ['a', 'b', 'c']);
+  const touched = JSON.parse(good.legacy);
+  touched.sessions = touched.sessions.filter((session) => session.id !== 'b');
+  touched.sessions[0].name = 'nova';
+  touched.sessions.unshift({ id: 's_novo', cwd: '/n', name: 'n' });
+  touched.selectedId = 't_c';
+  touched.recent = ['/n'];
+  const result = readStores({ current: good.current, legacy: JSON.stringify(touched) });
+  assert.equal(result.reconciled, true);
+  assert.equal(result.trusted, true);
+  assert.deepEqual(result.sessions.map((session) => [session.id, session.terminals.map((terminal) => terminal.id)]),
+    [['s_novo', ['s_novo']], ['a', ['a', 't_a']], ['c', ['t_c']]]);
+  assert.equal(result.sessions[1].name, 'nova');
+  assert.equal(result.selectedId, 'c', 'a selecao volta para o id da sessao');
+  assert.deepEqual(result.recent, ['/n']);
+});
+
+test('sessao nova da 0.7.x com a tag de uma aba que continua nao abre duas abas iguais', async () => {
+  const { readStores } = await store();
+  const good = await pair([tabs('a', ['t_a'])]);
+  const touched = JSON.parse(good.legacy);
+  touched.sessions.push({ id: 't_a', cwd: '/x' });
+  const result = readStores({ current: good.current, legacy: JSON.stringify(touched) });
+  assert.deepEqual(result.sessions.map((session) => session.id), ['a']);
+  assert.equal(result.trusted, false, 'a colisao conta como descarte');
+});

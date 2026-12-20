@@ -992,29 +992,32 @@ const savedTabs = (id, cwd, extra = [], active = id) => ({ id, cwd, name: id,
 const spawnOf = (s, tag) => s.fixture.calls.filter((call) => call.cmd === 'pty_spawn' && call.args.tag === tag).at(-1)?.args;
 const allTerminals = (s) => s.runtime.getState().sessions.flatMap((session) => session.terminals);
 
-test('a versao 2 vira 3 com um terminal por sessao e a copia de seguranca sai uma vez, antes da primeira gravacao', async () => {
+test('a versao 2 vira 3 na chave nova, com um terminal por sessao, e a chave de antes segue na versao 2', async () => {
   for (const desktop of [true, false]) {
     const key = desktop ? 'cialai_terminals' : 'cialai_terminals_phone';
     const s = scenario({ desktop, saved: [{ id: 'mac-session', cwd: '/fixture/mac', name: 'Mac' }], alive: [{ ...mac }] });
-    const original = s.storage.get(key);
     const writes = [];
     const set = s.storage.set.bind(s.storage);
     s.storage.set = (name, value) => { writes.push(name); return set(name, value); };
     await s.runtime.hydrate(); await s.advance(150);
-    assert.equal(writes[0], `${key}_v2`, 'a copia vem antes de qualquer gravacao na versao 3');
-    assert.equal(s.storage.get(`${key}_v2`), original);
-    const stored = JSON.parse(s.storage.get(key));
+    assert.equal(writes[0], key, 'o espelho vai antes da versao 3');
+    assert.ok(writes.includes(`${key}_v3`));
+    const stored = JSON.parse(s.storage.get(`${key}_v3`));
     assert.equal(stored.version, 3);
+    const mirror = JSON.parse(s.storage.get(key));
+    assert.equal(mirror.version, 2, 'a 0.7.x continua lendo a chave de sempre');
+    assert.equal('terminals' in mirror.sessions[0], false, 'o espelho e versao 2 de verdade');
     const session = s.runtime.getSession('mac-session');
     same(session.terminals.map((terminal) => terminal.id), ['mac-session'], 'toda sessao existente fica com um terminal so');
     assert.equal(session.activeTerminalId, 'mac-session');
     if (desktop) {
       same(stored.sessions[0].terminals, [{ id: 'mac-session', title: '', customTitle: false, agent: null }]);
       assert.equal(stored.sessions[0].activeTerminalId, 'mac-session');
+      assert.equal(mirror.sessions[0].id, 'mac-session');
+      assert.equal(mirror.sessions[0].name, stored.sessions[0].name);
+      assert.equal(mirror.sessions[0].cwd, '/fixture/mac');
     }
-    s.runtime.renameSession('mac-session', 'Outro'); await s.advance(150);
-    assert.equal(writes.filter((name) => name === `${key}_v2`).length, 1, 'a copia nao e regravada');
-    assert.equal(s.storage.get(`${key}_v2`), original);
+    assert.equal(s.storage.has(`${key}_v2`), false, 'sem copia de seguranca: o espelho a substitui');
   }
 });
 
@@ -1100,7 +1103,7 @@ test('aba nova passa session no pty_spawn e publica session, tabOrder e title; a
   assert.equal('session' in published().get(s.runtime.getTerminal(id).ptyId), false, 'a tag igual ao id da sessao nao repete o dono');
   assert.equal(s.runtime.renameTerminal(tag, ''), true);
   assert.equal(s.runtime.getTerminal(tag).customTitle, false);
-  const stored = JSON.parse(s.storage.get('cialai_terminals')).sessions.find((entry) => entry.id === id);
+  const stored = JSON.parse(s.storage.get('cialai_terminals_v3')).sessions.find((entry) => entry.id === id);
   same(stored.terminals.map((terminal) => terminal.id), [tag, id]);
   assert.equal(stored.activeTerminalId, tag);
 });
@@ -1475,4 +1478,234 @@ test('no celular a sessao escolhida so fica a vista com a tela do terminal abert
 
   s.runtime.hostTerminal(mac.tag, host()); await settle();
   assert.equal(terminal.attention, null, 'abrir a tela do terminal limpa a atencao');
+});
+
+/* ── armazenamento que nao se le por inteiro nao apaga historico ──── */
+
+const prunes = (s) => s.fixture.calls.filter((call) => call.cmd === 'pty_prune');
+const openAndPrune = async (storageEntries) => {
+  const s = scenario({ storageEntries });
+  const before = new Map(s.storage);
+  await s.runtime.hydrate(); await settle(); await s.advance(5000); await settle();
+  return { s, before };
+};
+
+test('armazenamento de versao desconhecida, em qualquer chave, nao manda pty_prune nem e regravado', async () => {
+  const future = JSON.stringify({ version: 4, sessions: [{ id: 's_a', cwd: '/fixture/a', tabs: [{ id: 's_a' }, { id: 't_b' }] }], selectedId: 's_a' });
+  const valid = storeV3([savedTabs('s_a', '/fixture/a', ['t_b'])]);
+  for (const storageEntries of [
+    [['cialai_terminals', future]],
+    [['cialai_terminals_v3', future]],
+    [['cialai_terminals_v3', valid], ['cialai_terminals', future]],
+    [['cialai_terminals_v3', JSON.stringify({ version: 2, sessions: [] })]],
+  ]) {
+    const { s, before } = await openAndPrune(storageEntries);
+    same(prunes(s), [], `sem prune: ${storageEntries.map(([key]) => key).join(' e ')}`);
+    s.runtime.openSession('/fixture/nova'); await s.advance(500);
+    for (const [key, value] of before) assert.equal(s.storage.get(key), value, `${key} mantido`);
+    assert.equal(s.storage.size, before.size, 'nenhuma chave nova');
+  }
+});
+
+test('texto ilegivel ou entrada descartada no armazenamento nao manda pty_prune', async () => {
+  const valid = storeV3([savedTabs('s_a', '/fixture/a', ['t_b'])]);
+  const v2 = JSON.stringify({ version: 2, sessions: [{ id: 's_a', cwd: '/fixture/a' }], selectedId: 's_a', recent: [] });
+  for (const storageEntries of [
+    [['cialai_terminals', '{"version":2,']],
+    [['cialai_terminals', '[1,2]']],
+    [['cialai_terminals', '{"sessoes":[]}']],
+    [['cialai_terminals_v3', '{quebrado'], ['cialai_terminals', v2]],
+    [['cialai_terminals_v3', valid], ['cialai_terminals', '{quebrado']],
+    [['cialai_terminals_v3', storeV3([savedTabs('s_a', '/fixture/a'), { id: 'sem-pasta' }])]],
+    [['cialai_terminals', JSON.stringify({ version: 2, sessions: [{ id: 's_a', cwd: '/fixture/a' }, { id: 'sem-pasta' }], recent: [] })]],
+  ]) {
+    const { s } = await openAndPrune(storageEntries);
+    same(prunes(s), [], `sem prune: ${JSON.stringify(storageEntries).slice(0, 120)}`);
+  }
+  // O texto quebrado da versao 3 cede ao espelho, e as sessoes dele abrem.
+  const { s } = await openAndPrune([['cialai_terminals_v3', '{quebrado'], ['cialai_terminals', v2]]);
+  assert.ok(s.runtime.getSession('s_a'));
+});
+
+test('armazenamento lido por inteiro continua mandando pty_prune com todas as tags', async () => {
+  for (const storageEntries of [
+    [['cialai_terminals', JSON.stringify({ version: 2, sessions: [{ id: 's_a', cwd: '/fixture/a' }], selectedId: 's_a', recent: [] })]],
+    [],
+  ]) {
+    const { s } = await openAndPrune(storageEntries);
+    assert.equal(prunes(s).length, 1);
+  }
+  // Depois da primeira gravacao, a abertura seguinte le as duas chaves.
+  const first = await openAndPrune([['cialai_terminals', storeV3([savedTabs('s_a', '/fixture/a', ['t_b'])])]]);
+  const tag = first.s.runtime.openTerminal('s_a'); await settle(); await first.s.advance(500);
+  const { s } = await openAndPrune([...first.s.storage]);
+  same([...prunes(s)[0].args.keep].sort(), ['s_a', 't_b', tag].sort());
+});
+
+/* ── a 0.7.x abre o espelho, e a volta para a 0.8 reconcilia ─────── */
+
+// A 0.7.x le a versao 2, grava so `version`, `sessions`, `selectedId` e
+// `recent`, e cada sessao com os campos dela, nesta ordem. A conta abaixo e a
+// mesma de `runtime.js` da 0.7.3; o roteiro com o runtime da 0.7.3 de verdade
+// roda fora do repositorio e esta no relatorio da correcao.
+const FIELDS_07 = ['id', 'cwd', 'name', 'customName', 'subtitle', 'color', 'icon', 'pinned', 'collapsed', 'createdAt', 'editor', 'explorer', 'browser', 'docgraph'];
+const as07 = (mirror, change = (store) => store) => {
+  const parsed = JSON.parse(mirror);
+  const store = change({ version: 2, sessions: parsed.sessions, selectedId: parsed.selectedId, recent: parsed.recent });
+  store.sessions = store.sessions.map((session) => Object.fromEntries(FIELDS_07.filter((field) => field in session).map((field) => [field, session[field]])));
+  return JSON.stringify(store);
+};
+
+test('o espelho e a versao 2 que a 0.7.x gravaria, com cada sessao e a primeira aba', async () => {
+  const s = scenario({ storageEntries: [] });
+  await s.runtime.hydrate();
+  const a = s.runtime.openSession('/fixture/a'); await settle();
+  const extra = s.runtime.openTerminal(a); await settle();
+  const b = s.runtime.openSession('/fixture/b'); await settle();
+  const onlyTab = s.runtime.openTerminal(b); await settle();
+  // A primeira aba da sessao b fecha: a sessao leva para a 0.7.x a que ficou.
+  await s.runtime.closeTerminal(b); await s.advance(500);
+  const mirror = s.storage.get('cialai_terminals');
+  assert.equal(as07(mirror), mirror, 'uma 0.7.x que abre e grava sem mudar nada deixa o espelho igual');
+  const parsed = JSON.parse(mirror);
+  same(parsed.sessions.map((session) => session.id), [a, onlyTab]);
+  assert.equal(parsed.version, 2);
+  const stored = JSON.parse(s.storage.get('cialai_terminals_v3'));
+  same(stored.sessions.map((session) => session.terminals.map((terminal) => terminal.id)), [[a, extra], [onlyTab]]);
+  assert.equal(typeof stored.mirror, 'string');
+});
+
+test('voltar da 0.7.x reconcilia: sessao fechada la sai, sessao nova entra com uma aba e a que ficou mantem as abas', async () => {
+  const first = scenario({ storageEntries: [] });
+  await first.runtime.hydrate();
+  const a = first.runtime.openSession('/fixture/a'); await settle();
+  const tabA = first.runtime.openTerminal(a); await settle();
+  const b = first.runtime.openSession('/fixture/b'); await settle();
+  const c = first.runtime.openSession('/fixture/c'); await settle();
+  const tabC = first.runtime.openTerminal(c); await settle();
+  first.runtime.renameTerminal(tabA, 'build');
+  await first.advance(500);
+  // Na 0.7.x a pessoa fecha b, renomeia a, abre d e seleciona d.
+  const storage = new Map(first.storage);
+  storage.set('cialai_terminals', as07(storage.get('cialai_terminals'), (store) => {
+    store.sessions = store.sessions.filter((session) => session.id !== b);
+    store.sessions.find((session) => session.id === a).name = 'renomeada';
+    store.sessions.push({ id: 's_da07', cwd: '/fixture/d', name: 'd' });
+    store.selectedId = 's_da07';
+    store.recent = ['/fixture/d'];
+    return store;
+  }));
+  const s = scenario({ storageEntries: [...storage] });
+  await s.runtime.hydrate(); await settle(); await s.advance(500);
+  same(s.runtime.getState().sessions.map((session) => [session.id, session.terminals.map((terminal) => terminal.id)]),
+    [[a, [a, tabA]], [c, [c, tabC]], ['s_da07', ['s_da07']]]);
+  assert.equal(s.runtime.getSession(a).name, 'renomeada', 'o que mudou na 0.7.x vale');
+  assert.equal(s.runtime.getTerminal(tabA).title, 'build', 'as abas que ficaram seguem iguais');
+  assert.equal(s.runtime.getState().selectedId, 's_da07');
+  same(s.runtime.getRecent(), ['/fixture/d']);
+  assert.equal(s.runtime.getSession(b), null, 'fechada na 0.7.x');
+  // A reconciliacao grava as duas chaves de novo, e a abertura seguinte nao
+  // reconcilia outra vez.
+  const again = scenario({ storageEntries: [...s.storage] });
+  await again.runtime.hydrate(); await settle();
+  same(again.runtime.getState().sessions.map((session) => session.terminals.length), [2, 2, 1]);
+  assert.equal(prunes(again).length, 1);
+});
+
+test('gravacao interrompida entre o espelho e a versao 3 nao perde sessao', async () => {
+  const s = scenario({ storageEntries: [] });
+  await s.runtime.hydrate();
+  const a = s.runtime.openSession('/fixture/a'); await settle(); await s.advance(500);
+  const old = s.storage.get('cialai_terminals_v3');
+  const b = s.runtime.openSession('/fixture/b'); await settle(); await s.advance(500);
+  // O espelho novo chegou; a versao 3 ficou na de antes.
+  const next = scenario({ storageEntries: [['cialai_terminals', s.storage.get('cialai_terminals')], ['cialai_terminals_v3', old]] });
+  await next.runtime.hydrate(); await settle();
+  same(next.runtime.getState().sessions.map((session) => session.id), [a, b]);
+});
+
+test('a versao 3 gravada na chave de antes, por uma compilacao de teste, migra para a chave nova', async () => {
+  const legacy = storeV3([savedTabs('s_a', '/fixture/a', ['t_b'], 't_b')]);
+  const s = scenario({ storageEntries: [['cialai_terminals', legacy]] });
+  await s.runtime.hydrate(); await settle(); await s.advance(500);
+  same(s.runtime.getSession('s_a').terminals.map((terminal) => terminal.id), ['s_a', 't_b']);
+  assert.equal(JSON.parse(s.storage.get('cialai_terminals')).version, 2);
+  assert.equal(JSON.parse(s.storage.get('cialai_terminals_v3')).sessions[0].activeTerminalId, 't_b');
+});
+
+/* ── fechar aba ou sessao em outro cliente nao e falha ────────────── */
+
+test('aba fechada em outro cliente sai da faixa sem som, sem erro e vai para a pilha com lapide', async () => {
+  const s = scenario();
+  await s.runtime.hydrate(); await settle();
+  const id = s.runtime.openSession('/fixture/a'); await settle();
+  const tag = s.runtime.openTerminal(id); await settle();
+  s.runtime.activateTerminal(id); await settle(); await s.advance(6000); await settle();
+  const session = s.runtime.getSession(id);
+  const ptyId = s.runtime.getTerminal(tag).ptyId;
+  // O celular fecha a aba: o Rust mata o PTY e avisa todos que a morte foi pedida.
+  const channel = spawnOf(s, tag).onOutput;
+  channel.onmessage({ type: 'exit', code: 1, signal: 'Hangup: 1', early: false, requested: true });
+  await settle();
+  // O Rust ainda lista o PTY por um instante.
+  await s.advance(3200);
+  s.fixture.alive = s.fixture.alive.filter((info) => info.id !== ptyId);
+  await s.advance(6000); await settle();
+  same(s.fixture.alerts, [], 'nada toca');
+  same(session.terminals.map((terminal) => terminal.id), [id], 'a aba saiu da faixa');
+  same(s.runtime.closedTerminals(id).map((entry) => entry.id), [tag], 'e pode voltar');
+  assert.equal(s.runtime.getTerminal(tag), null, 'a lista atrasada nao a ressuscita');
+  assert.equal(terminalState(s.runtime.getTerminal(id)), 'idle');
+  assert.equal(s.fixture.calls.some((call) => call.cmd === 'pty_forget' && call.args.tag === tag), false, 'historico mantido para reabrir');
+});
+
+test('aba estacionada no celular fechada no computador sai pelo evento global com requested', async () => {
+  const first = { ...mac, view: { id: 1, owner: 'local', leaseId: 1, revision: 1, cols: 120, rows: 32 } };
+  const tab = { id: 3, pid: 1003, tag: 't_aba', cwd: '/fixture/mac', cols: 80, rows: 24, session: 'mac-session',
+    presentation: { name: 'Mac', subtitle: '', color: null, icon: null, pinned: false, order: 0, tabOrder: 1, session: 'mac-session', revision: 1 } };
+  const s = scenario({ desktop: false, alive: [first, tab] });
+  await s.runtime.hydrate(); await settle();
+  const session = s.runtime.getSession('mac-session');
+  same(session.terminals.map((terminal) => terminal.id), ['mac-session', 't_aba']);
+  s.fixture.alive = s.fixture.alive.filter((info) => info.id !== 3);
+  s.fixture.listeners.get('pty://exit')({ id: 3, code: 1, signal: 'Hangup: 1', requested: true });
+  await s.advance(500); await settle();
+  same(session.terminals.map((terminal) => terminal.id), ['mac-session']);
+  same(s.runtime.closedTerminals('mac-session').map((entry) => entry.id), ['t_aba']);
+  same(s.fixture.alerts, []);
+  // O computador reabre a aba: ela volta para a posicao dela e sai da pilha.
+  s.fixture.alive.push({ ...tab, id: 4, pid: 1004 });
+  await s.advance(3200); await settle();
+  same(session.terminals.map((terminal) => terminal.id), ['mac-session', 't_aba']);
+  same(s.runtime.closedTerminals('mac-session'), []);
+});
+
+test('sessao fechada em outro cliente fica encerrada como na 0.7.3, sem cara de erro, sem som e fora do retrato', async () => {
+  for (const via of ['canal', 'evento']) {
+    const s = scenario({ alive: [{ ...mac }] });
+    await s.runtime.hydrate(); await settle(); await s.advance(3000);
+    const terminal = s.runtime.getTerminal(mac.tag);
+    s.fixture.alive = [];
+    if (via === 'canal') terminal.outputChannel.onmessage({ type: 'exit', code: 1, signal: 'Hangup: 1', requested: true });
+    else s.fixture.listeners.get('pty://exit')({ id: mac.id, code: 1, signal: 'Hangup: 1', requested: true });
+    await s.advance(6000); await settle();
+    const session = s.runtime.getSession(mac.tag);
+    assert.ok(session, `${via}: o card fica`);
+    assert.equal(terminal.status, 'exited');
+    assert.equal(terminal.exitCode, 0, 'morte pedida e fim normal');
+    assert.equal(terminal.exitRequested, true);
+    assert.equal(terminal.attention, null, 'sem atencao');
+    assert.equal(terminalState(terminal), 'idle', 'nem erro nem resposta nova');
+    assert.equal(s.runtime.describe(terminal).tone, 'muted');
+    same(s.fixture.alerts, [], `${via}: nada toca`);
+  }
+  // Sem a marca, codigo diferente de zero continua erro e toca.
+  const s = scenario({ alive: [{ ...mac }] });
+  await s.runtime.hydrate(); await settle(); await s.advance(3000);
+  const terminal = s.runtime.getTerminal(mac.tag);
+  s.fixture.alive = [];
+  terminal.outputChannel.onmessage({ type: 'exit', code: 1, signal: null });
+  await settle();
+  assert.equal(terminalState(terminal), 'error');
+  assert.equal(s.fixture.alerts.length, 1);
 });

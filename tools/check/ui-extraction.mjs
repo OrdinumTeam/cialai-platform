@@ -51,13 +51,18 @@ for (const [body, current, legacy] of [
   assert.ok(body.includes(current), `Missing current storage key: ${current}`);
   assert.ok(body.includes(legacy), `Missing one-time migration source: ${legacy}`);
 }
-// Versao 3 das sessoes, com terminais: o texto da versao 2 fica guardado uma
-// vez antes da primeira gravacao, no computador e no celular.
-for (const backup of ['cialai_terminals_v2', 'cialai_terminals_phone_v2']) {
-  assert.ok(runtime.includes(`'${backup}'`), `Missing version 2 backup key: ${backup}`);
+// Versao 3 das sessoes, com terminais, numa chave propria no computador e no
+// celular. A chave de antes guarda o espelho na versao 2, que a 0.7.x abre
+// quando a pessoa volta de versao.
+for (const [current, mirror] of [['cialai_terminals_v3', 'cialai_terminals'], ['cialai_terminals_phone_v3', 'cialai_terminals_phone']]) {
+  assert.ok(runtime.includes(`'${current}'`), `Missing version 3 storage key: ${current}`);
+  assert.ok(runtime.includes(`'${mirror}'`), `Missing version 2 mirror key: ${mirror}`);
 }
+assert.match(runtime, /localStorage\.setItem\(STORAGE_KEY, legacy\);[\s\S]*localStorage\.setItem\(CURRENT_STORAGE_KEY, current\);/, 'The mirror is written before version 3');
+assert.match(runtime, /if \(!state\.storeTrusted\) return;\n\s+invoke\('pty_prune'/, 'pty_prune only runs after a complete read');
 const store = read(`${source}/terminals/session-store.js`);
 assert.match(store, /export const STORE_VERSION = 3;/, 'Session storage is version 3');
+assert.match(store, /export const MIRROR_VERSION = 2;/, 'The mirror is version 2');
 assert.match(store, /parsed\.version === 2/, 'Version 2 sessions are converted');
 assert.match(read(`${source}/lib/shell.js`), /__CIALAI_SHELL__/);
 assert.match(read(`${source}/desktop/main.jsx`), /cialai_selftest/);

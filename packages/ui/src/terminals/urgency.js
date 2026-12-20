@@ -12,10 +12,11 @@ export const URGENCY_STATES = Object.freeze(['approval', 'error', 'working', 'ru
 
 // `turn` é o estado do turno do agente, `attention` o tipo do sinal de
 // atenção pendente, `foreground` o processo em primeiro plano e `seen` diz se
-// a resposta entregue pelo agente já foi vista.
-export function terminalUrgency({ turn = null, attention = null, status = null, exitCode = null, foreground = null, seen = false } = {}) {
+// a resposta entregue pelo agente já foi vista. `requested` diz que o fim foi
+// pedido por alguém, aqui ou em outro cliente: fechar não é falha.
+export function terminalUrgency({ turn = null, attention = null, status = null, exitCode = null, foreground = null, seen = false, requested = false } = {}) {
   if (turn === 'waiting') return 'approval';
-  if (attention === 'error' || status === 'error' || (status === 'exited' && exitCode != null && exitCode !== 0)) return 'error';
+  if (attention === 'error' || status === 'error' || (status === 'exited' && !requested && exitCode != null && exitCode !== 0)) return 'error';
   if (turn === 'busy') return 'working';
   if (foreground && !foreground.agent && !foreground.stopped) return 'running';
   if (attention) return 'fresh';

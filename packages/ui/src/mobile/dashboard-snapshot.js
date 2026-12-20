@@ -15,6 +15,10 @@
 // `notice-badges.js`: cada sessao aponta a chave da dela em `badge`, e cada
 // imagem vai uma vez so. Sem imagem pronta, `badge` fica nulo.
 //
+// Aba ou sessao encerrada a pedido, por `pty_kill` aqui ou em outro cliente,
+// sai do retrato: para a casca, o que some do retrato foi fechado por alguem e
+// nao vira aviso, nem de falha nem de fim.
+//
 // Sessao com mais de um terminal leva tambem `terminals`, um item por aba, e
 // `terminalId`, a tag do terminal cujo estado os campos da sessao levam: o
 // mais urgente, o mesmo do card. Sessao de um terminal sai igual a antes, sem
@@ -73,6 +77,8 @@ function turnOf(session) {
 }
 
 const agentLabel = (kind) => translate(`terminal.profiles.agent.${kind}`);
+// Encerrado a pedido de alguem, aqui ou em outro cliente.
+const closedOnRequest = (terminal) => terminal?.status === 'exited' && Boolean(terminal.exitRequested);
 const titleOf = (terminal, session) => clip(tabTitle(terminal, { cwd: session.cwd, agentLabel }));
 
 // O aviso de uma sessao com varias abas diz qual aba. O ponto final da
@@ -158,13 +164,15 @@ export function buildDashboardSnapshot({ accounts, repos, sessions, recent, now 
       .map((repo) => ({ name: clip(repo.name || repo.path.split(/[\\/]/).filter(Boolean).at(-1) || repo.path), path: clip(repo.path), root: clip(repo.root || '') })),
     sessions: (Array.isArray(sessions) ? sessions : [])
       .filter((session) => session && typeof session.id === 'string' && typeof session.cwd === 'string')
+      .filter((session) => { const list = sessionTerminals(session); return !(list.length && list.every(closedOnRequest)); })
       .slice(0, DASHBOARD_LIMITS.sessions)
       .map((session) => {
         // Os campos de estado levam o resumo da sessao: o terminal mais
         // urgente, o mesmo que o card mostra. Com varias abas, `viewed` e o
         // dele: quem olha uma aba nao esta vendo a outra pedir aprovacao.
-        const terminal = sessionSummary(session).terminal || session;
-        const terminals = sessionTerminals(session).filter((entry) => entry && typeof entry.id === 'string' && entry.id);
+        const open = sessionTerminals(session).filter((entry) => entry && !closedOnRequest(entry));
+        const terminal = (Array.isArray(session.terminals) ? sessionSummary({ terminals: open, activeTerminalId: session.activeTerminalId }) : sessionSummary(session)).terminal || session;
+        const terminals = open.filter((entry) => typeof entry.id === 'string' && entry.id);
         const multi = terminals.length > 1;
         const view = {
           id: clip(session.id),

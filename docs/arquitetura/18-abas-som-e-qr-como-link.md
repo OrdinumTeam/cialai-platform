@@ -71,16 +71,21 @@ O estado nunca vem do título. O título de um terminal é texto que qualquer pr
 
 ### Armazenamento e migração
 
-A chave `cialai_terminals`, e `cialai_terminals_phone` no celular, passa da versão 2 para a 3.
+A versão 3 mora numa chave nova, `cialai_terminals_v3`, e `cialai_terminals_phone_v3` no celular, e é a fonte da verdade. A chave de antes, `cialai_terminals` e `cialai_terminals_phone`, continua na versão 2 como espelho, para quem voltar para a 0.7.x.
 
 | Passo | Regra |
 | --- | --- |
-| Formato | Cada sessão ganha `terminals`, com `id`, `title`, `customTitle` e o agente pedido, na ordem das abas, e `activeTerminalId` |
-| Conversão | Cada sessão da versão 2 vira uma sessão com um terminal de id igual ao da sessão. O código segue o molde da conversão da versão 1 para a 2, em `runtime.js:246` |
-| Cópia de segurança | Antes da primeira gravação na versão 3, o texto da versão 2 é guardado uma vez em `cialai_terminals_v2`. Voltar para a 0.7.x não é automático, mas o dado não se perde |
+| Formato | Cada sessão ganha `terminals`, com `id`, `title`, `customTitle` e o agente pedido, na ordem das abas, e `activeTerminalId`. A versão 3 guarda em `mirror` o hash do espelho gravado junto |
+| Conversão | Cada sessão da versão 2 vira uma sessão com um terminal de id igual ao da sessão. A primeira abertura da 0.8 lê a chave de antes, na versão 2 da 0.7.x, e grava as duas chaves |
+| Espelho | A cada gravação, a chave de antes recebe a versão 2 com o mesmo texto que a 0.7.x gravaria: cada sessão leva a aba de tag igual ao id dela enquanto essa aba estiver aberta, e senão a primeira da fileira. O espelho é gravado antes da versão 3 |
+| Reconciliação | Espelho com hash diferente do guardado na versão 3 foi mexido depois, por uma 0.7.x ou por uma gravação interrompida. A 0.8 reconcilia: sessão que sumiu do espelho foi fechada e sai; sessão nova do espelho entra com uma aba; sessão que continua mantém as abas da versão 3 e recebe do espelho nome, cor, ícone, ordem e os demais campos. Seleção e pastas recentes vêm do espelho. Nenhuma sessão que está em um dos dois lados some sem a pessoa ter fechado |
+| Cópia de segurança | Não existe mais. Ela só servia porque a versão 3 ocupava a chave da 0.7.x, e o espelho resolve isso |
+| Voltar para a 0.7.x | A 0.7.x abre todas as sessões pelo espelho, cada uma com uma aba. O `pty_prune` da 0.7.x leva só os ids que ela conhece, então o histórico e a retomada das abas extras são apagados do disco por ela. É o limite aceito de quem volta de versão: ao voltar para a 0.8, essas abas reabrem sem histórico |
 | Leitura tolerante | Uma entrada inválida é descartada sozinha, com registro no log, e as outras sessões abrem |
-| Versão desconhecida | Nunca é sobrescrita. Hoje `readStore` devolve lista vazia para uma versão que não conhece, então a 0.7.x aberta sobre um armazenamento da versão 3 mostra zero sessões. A cópia de segurança existe por isso |
-| Verificador | `tools/check/ui-extraction.mjs:47` confere as chaves de armazenamento e precisa conhecer a nova |
+| Versão desconhecida | Nunca é sobrescrita, em nenhuma das duas chaves. Na chave da versão 3 só cabe a versão 3 |
+| Apagar histórico | `pty_prune` só roda depois de uma leitura inteira: sem versão desconhecida, sem texto ilegível e sem entrada descartada em nenhuma das duas chaves. Na dúvida, o histórico fica no disco |
+| Chave de teste | A versão 3 gravada na chave de antes, por uma compilação de teste da 0.8, migra para a chave nova na abertura, e o espelho é regravado |
+| Verificador | `tools/check/ui-extraction.mjs` confere as duas chaves, a ordem de gravação e a trava do `pty_prune` |
 
 O histórico no disco não muda: `journal.rs` continua gravando `<tag>.log` e `<tag>.json`, com o mesmo corte de 2 MB para 1 MB.
 
@@ -199,7 +204,7 @@ A medição usa a cópia isolada do app, com a conta real de agente parada, para
 | Título forjado por saída de programa | O título é texto limitado a 80 caracteres, sem controle nem marca de direção, e nunca decide estado, cor ou ícone |
 | Enxertar terminal na sessão de outro | Agrupamento só entre terminais do mesmo aparelho. Terminal de Broto não entra em sessão local |
 | Retomar o agente errado ao reabrir aba | `pty_resume_agent` já confere no Rust que a tag pertence àquele PTY, em `terminal.rs:1255`. A reabertura usa a mesma chamada |
-| Histórico apagado por engano | `pty_prune` recebe todas as tags, com teste |
+| Histórico apagado por engano | `pty_prune` recebe todas as tags e só roda depois de uma leitura inteira do armazenamento, com teste |
 | Biometria diluída por agrupar | Não se agrupa. A autorização continua por PTY |
 | Fechamento por engano | Confirmação com processo rodando, pilha de reabertura, lápides contra evento atrasado |
 

@@ -293,3 +293,28 @@ test('a aba mais urgente entra na lista mesmo além do limite, no lugar da últi
   assert.equal(inside.terminalId, 't_4');
   assert.deepEqual(inside.terminals.map((item) => item.id), ['multi', ...Array.from({ length: 15 }, (_, index) => `t_${index + 1}`)]);
 });
+
+// Fechar em outro cliente nao e falha: a aba ou a sessao encerrada a pedido
+// sai do retrato, e a casca entende o que sumiu como fechado por alguem, sem
+// aviso de fim nem de falha.
+test('aba ou sessão encerrada a pedido não aparece no retrato, nem como falha', () => {
+  const asked = { status: 'exited', exitCode: 0, exitRequested: true, activity: null };
+  const tabs = [
+    terminal('multi', { activity: { agent: 'Claude Code' } }),
+    terminal('t_fechada', asked),
+  ];
+  const single = { id: 'so', name: 'so', cwd: '/p/so', ...asked };
+  const failed = { id: 'falhou', name: 'falhou', cwd: '/p/falhou', status: 'exited', exitCode: 1, activity: null };
+  const result = JSON.parse(JSON.stringify(snapshot.buildDashboardSnapshot({
+    sessions: [{ id: 'multi', name: 'cialai', cwd: '/p/cialai', terminals: tabs, activeTerminalId: 't_fechada' }, single, failed],
+  })));
+  assert.deepEqual(result.sessions.map((session) => session.id), ['multi', 'falhou'], 'a sessão fechada a pedido some, a que falhou fica');
+  const [multi] = result.sessions;
+  assert.equal(multi.terminals, undefined, 'sobra uma aba: a sessão sai como sessão de um terminal');
+  assert.equal(multi.status, 'running');
+  const both = JSON.parse(JSON.stringify(snapshot.buildDashboardSnapshot({
+    sessions: [{ id: 'multi', name: 'cialai', cwd: '/p/cialai', terminals: [...tabs, terminal('t_viva')], activeTerminalId: 'multi' }],
+  })));
+  assert.deepEqual(both.sessions[0].terminals.map((item) => item.id), ['multi', 't_viva']);
+  assert.ok(both.sessions[0].terminals.every((item) => item.state !== 'error'));
+});

@@ -96,16 +96,17 @@ import { validIcon } from './session-icons.js';
 import { agentTitleText } from './terminal-tabs.js';
 import { resolveSessionAccent } from './session-accent.js';
 import { activeTerminal, sessionSummary, sessionTerminals, turnMark } from './session-terminals.js';
-import { cleanAgent, cleanTitle, emptyStore, parseStore, storeText, validTag } from './session-store.js';
+import { cleanAgent, cleanTitle, emptyStore, hashText, mirrorText, readStores, storeText, validTag } from './session-store.js';
 import { notifyTerminalEvent } from './alert-sound.js';
 export { SESSION_COLORS };
 export { activeTerminal, sessionSummary, sessionTerminals };
 
+// A versão 3 é a fonte da verdade e mora numa chave própria. A chave de antes
+// guarda o espelho na versão 2, que a 0.7.x abre se a pessoa voltar de versão.
+// Veja session-store.js.
+const CURRENT_STORAGE_KEY = isPhone() ? 'cialai_terminals_phone_v3' : 'cialai_terminals_v3';
 const STORAGE_KEY = isPhone() ? 'cialai_terminals_phone' : 'cialai_terminals';
 const LEGACY_STORAGE_KEY = isPhone() ? 'oc_terminals_phone' : 'oc_terminals';
-// O texto da versão 2 fica aqui uma vez, antes da primeira gravação na
-// versão 3. Voltar para a 0.7.x não é automático, mas o dado não se perde.
-const BACKUP_STORAGE_KEY = isPhone() ? 'cialai_terminals_phone_v2' : 'cialai_terminals_v2';
 const RECENT_LIMIT = 10;
 // Abas fechadas que ainda podem voltar, por sessão, só na memória.
 export const CLOSED_TERMINALS_LIMIT = 10;
@@ -145,6 +146,9 @@ const state = {
   order: [],
   selectedId: null,
   hydrated: false,
+  // A lista lida na abertura e inteira. So assim `pty_prune` pode apagar do
+  // disco o historico de quem nao esta nela.
+  storeTrusted: false,
   connectionEpoch: 0,
   // Epoca da ultima medicao disparada; serve para medir na hora depois de
   // reconectar em vez de esperar o proximo ciclo do laco.
@@ -285,39 +289,49 @@ export function isDemo() {
 
 /* ── persistencia ─────────────────────────────────────────────────── */
 
-// A versao 2 e a 1 chegam convertidas para a 3 por session-store.js. O texto
-// lido viaja junto, para a copia de seguranca da versao 2 e para a regra da
-// versao desconhecida.
+// Le as duas chaves e devolve a versao 3, ja reconciliada com o espelho
+// quando uma 0.7.x mexeu nele. A varredura de 3 s le a cada `persist`: com o
+// texto das duas chaves igual ao da leitura anterior, a conta nao se repete.
+// Os dados do Control so entram quando nao ha nada do Cialai.
+let lastRead = null;
 function readStore() {
   try {
-    let raw = localStorage.getItem(STORAGE_KEY);
-    if (raw == null) {
-      raw = localStorage.getItem(LEGACY_STORAGE_KEY);
-      if (raw != null) localStorage.setItem(STORAGE_KEY, raw);
+    const current = localStorage.getItem(CURRENT_STORAGE_KEY);
+    let legacy = localStorage.getItem(STORAGE_KEY);
+    if (legacy == null && current == null) {
+      legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (legacy != null) localStorage.setItem(STORAGE_KEY, legacy);
     }
-    return parseStore(raw);
+    if (lastRead && lastRead.current === current && lastRead.legacy === legacy) return { ...lastRead.store };
+    const store = readStores({ current, legacy });
+    lastRead = { current, legacy, store };
+    return { ...store };
   } catch (_error) { /* sem storage */ }
   return emptyStore();
 }
 
-// Ultimo conteudo gravado. A varredura de 3 s pede `persist` sempre, como rede
-// de seguranca para qualquer mudanca que nao gravou sozinha, e so o que mudou
-// de fato chega ao armazenamento.
-let storedJson = null;
+// Ultimo conteudo gravado em cada chave. A varredura de 3 s pede `persist`
+// sempre, como rede de seguranca para qualquer mudanca que nao gravou sozinha,
+// e so o que mudou de fato chega ao armazenamento.
+const written = { current: null, legacy: null };
 
 // Uma versao que este codigo nao conhece e de um Cialai mais novo: nunca e
-// sobrescrita. Antes da primeira gravacao por cima da versao 2, o texto dela
-// fica guardado uma vez.
+// sobrescrita, em nenhuma das duas chaves. O espelho vai antes: se a gravacao
+// parar no meio, a versao 3 antiga com um espelho mais novo reconcilia na
+// proxima leitura sem perder sessao.
 function writeStore(store) {
   if (store.format === 'unknown') return;
   try {
-    const json = storeText(store);
-    if (json === storedJson) return;
-    if (store.format === 'v2' && store.raw != null && localStorage.getItem(BACKUP_STORAGE_KEY) == null) {
-      localStorage.setItem(BACKUP_STORAGE_KEY, store.raw);
+    const legacy = mirrorText(store);
+    const current = storeText({ ...store, mirror: hashText(legacy) });
+    if (legacy !== written.legacy) {
+      localStorage.setItem(STORAGE_KEY, legacy);
+      written.legacy = legacy;
     }
-    localStorage.setItem(STORAGE_KEY, json);
-    storedJson = json;
+    if (current !== written.current) {
+      localStorage.setItem(CURRENT_STORAGE_KEY, current);
+      written.current = current;
+    }
   } catch (_error) { /* sem storage */ }
 }
 
@@ -680,7 +694,7 @@ function applySessionTheme(session) {
 // novo le pelo terminal: `activeTerminal(session)` ou `sessionSummary(session)`.
 const TERMINAL_FIELDS = [
   'term', 'fit', 'search', 'webgl', 'host', 'ptyId', 'pid', 'shellFlavor', 'identityEpoch', 'status', 'exitCode',
-  'signal', 'early', 'error', 'spawning', 'reattachId', 'reattachAttempt', 'reattachTimer', 'spawnToken',
+  'exitRequested', 'signal', 'early', 'error', 'spawning', 'reattachId', 'reattachAttempt', 'reattachTimer', 'spawnToken',
   'pendingAck', 'outputOffset', 'receivedOffset', 'channelId', 'ackTimer', 'fitTimer', 'lastOutputAt', 'lastWrite',
   'activityTimer', 'idleTimer', 'activity', 'metricsAt', 'presentationRevision', 'agentTurn', 'outputAgeMs',
   'evidenceSince', 'ptyAliveEpoch', 'jobStartedAt', 'jobLabel', 'attention', 'saved', 'restoring', 'replaying',
@@ -819,6 +833,9 @@ function createTerminalRecord(session, { id, title = '', customTitle = false, ag
     identityEpoch: 0,
     status: 'starting',
     exitCode: null,
+    // O fim foi pedido por `pty_kill`, aqui ou em outro cliente: fim normal,
+    // sem erro, sem atencao, sem som e fora do retrato do celular.
+    exitRequested: false,
     signal: null,
     early: false,
     error: null,
@@ -1064,6 +1081,7 @@ function handleMessage(terminal, token, message) {
 // fora da vista chega ao card pelo resumo.
 function setStatus(terminal, status) {
   terminal.status = status;
+  if (status !== 'exited') terminal.exitRequested = false;
   if (isPhone() && ['exited', 'error'].includes(status)) fitNow(terminal);
   emitTerminalActivity(terminal);
   // Sessao de um terminal avisa a lista como sempre. Com varias abas, so a
@@ -1074,17 +1092,31 @@ function setStatus(terminal, status) {
   else if (session.activeTerminalId === terminal.id) emitTerminals(session);
 }
 
-function markExited(terminal, { code, signal, early }) {
+function markExited(terminal, { code, signal, early, requested }) {
   if (terminal.status !== 'running' && terminal.status !== 'starting' && terminal.status !== 'disconnected') return;
-  // O fim de um PTY que o proprio app matou nao e erro do programa.
-  // A marca vale so para a conexao em que foi feita: um PTY novo, mesmo com
-  // o mesmo numero, tem outro token.
+  // O fim de um PTY que alguem matou de proposito nao e erro do programa. Aqui
+  // a marca vale so para a conexao em que foi feita: um PTY novo, mesmo com o
+  // mesmo numero, tem outro token. De outro cliente, o Rust manda
+  // `requested`.
   const asked = terminal.spawnToken != null && terminal.killedToken === terminal.spawnToken;
+  const quiet = asked || requested === true;
+  // Aba fechada em outro cliente numa sessao com outras abas: sai da faixa
+  // como se tivesse sido fechada aqui, para a pilha de reabrir e com lapide.
+  // A ultima aba fica, encerrada, como a sessao fechada em outro cliente
+  // sempre ficou.
+  const session = sessionOf(terminal);
+  if (quiet && !asked && session && session.terminals.length > 1 && state.sessions.get(session.id) === session) {
+    tombstone(terminal);
+    retireTerminal(session, terminal);
+    return;
+  }
   if (terminal.ackTimer) { clearTimeout(terminal.ackTimer); terminal.ackTimer = null; }
   terminal.pendingAck = 0;
-  terminal.exitCode = Number.isFinite(code) ? code : -1;
-  terminal.signal = signal || null;
-  terminal.early = Boolean(early);
+  // Morte pedida conta como fim normal: o codigo do sinal que a encerrou nao
+  // diz nada sobre o programa.
+  terminal.exitCode = quiet ? 0 : Number.isFinite(code) ? code : -1;
+  terminal.signal = quiet ? null : signal || null;
+  terminal.early = quiet ? false : Boolean(early);
   invalidateTerminalIdentity(terminal);
   terminal.ptyId = null;
   terminal.pid = null;
@@ -1093,7 +1125,7 @@ function markExited(terminal, { code, signal, early }) {
   terminal.activity = null;
   terminal.jobStartedAt = null;
   const failed = terminal.exitCode !== 0;
-  terminal.attention = {
+  terminal.attention = quiet ? null : {
     kind: failed ? 'error' : 'exited',
     message: failed
       ? translate('terminal.session.endedCode', { code: terminal.exitCode })
@@ -1101,7 +1133,8 @@ function markExited(terminal, { code, signal, early }) {
     at: Date.now(),
   };
   setStatus(terminal, 'exited');
-  if (failed && !asked) soundAlert(terminal, 'error');
+  terminal.exitRequested = quiet;
+  if (failed && !quiet) soundAlert(terminal, 'error');
 }
 
 // Morte pedida pela pessoa: fechar, reiniciar ou trocar de pasta. O fim dela
@@ -1302,10 +1335,14 @@ function keptTags() {
 // Depois da hidratacao, um terminal por vez, na ordem de vista, para a
 // abertura nao esperar o historico de todos. No fim, o disco perde o que
 // sobrou de terminais que nao existem mais.
+// Na duvida, nao apaga: armazenamento de versao desconhecida, texto ilegivel
+// ou entrada descartada deixam o disco como esta, porque a lista lida nao diz
+// tudo o que a pessoa tem.
 async function restoreDisconnected() {
   for (const terminal of terminalsInViewOrder()) {
     if (isLive(terminal) && terminal.status === 'disconnected') await restoreSaved(terminal);
   }
+  if (!state.storeTrusted) return;
   invoke('pty_prune', { keep: keptTags() }).catch(() => {});
 }
 
@@ -2155,12 +2192,17 @@ function ensureWatchers() {
     }).catch(() => {});
     // Rede de seguranca: o fim normalmente chega pelo canal, depois do ultimo
     // lote; o evento global cobre um canal perdido.
+    // A morte pedida por outro cliente, com `requested`, tambem alcanca a aba
+    // estacionada, que nao tem canal: no celular so a aba a vista fica
+    // anexada.
     listen('pty://exit', (payload) => {
       if (!payload) return;
+      const waiting = (terminal) => terminal.status === 'running'
+        || (payload.requested === true && (terminal.status === 'disconnected' || terminal.status === 'starting'));
       state.terminals.forEach((terminal) => {
-        if (terminal.ptyId === payload.id && terminal.status === 'running') {
+        if (terminal.ptyId === payload.id && waiting(terminal)) {
           setTimeout(() => {
-            if (isLive(terminal) && terminal.ptyId === payload.id && terminal.status === 'running') markExited(terminal, payload);
+            if (isLive(terminal) && terminal.ptyId === payload.id && waiting(terminal)) markExited(terminal, payload);
           }, 300);
         }
       });
@@ -2265,8 +2307,12 @@ function adoptTerminal(info) {
   const ownerId = declaredOwner(info);
   const owner = ownerId ? state.sessions.get(ownerId) : null;
   if (owner && !owner.deviceId && info.tag) {
-    const terminal = createTerminalRecord(owner, { id: info.tag });
-    owner.terminals.push(terminal);
+    // A aba que outro cliente fechou e depois reabriu ou reiniciou volta para
+    // a posicao dela, e sai da pilha daqui.
+    const closed = owner.closedTerminals.findIndex((entry) => entry.id === info.tag);
+    const entry = closed >= 0 ? owner.closedTerminals.splice(closed, 1)[0] : null;
+    const terminal = createTerminalRecord(owner, entry || { id: info.tag });
+    owner.terminals.splice(entry ? Math.min(entry.index, owner.terminals.length) : owner.terminals.length, 0, terminal);
     emitTerminals(owner);
     emitActivity(owner);
     return terminal;
@@ -2436,10 +2482,13 @@ export function hydrate() {
     // desconhecida e de um Cialai mais novo e nunca e sobrescrita.
     if (store.dropped) console.warn('[terminais] entradas inválidas descartadas do armazenamento', store.dropped);
     if (store.format === 'unknown') console.warn('[terminais] armazenamento de versão desconhecida, mantido sem gravação');
+    if (store.format === 'corrupt') console.warn('[terminais] armazenamento ilegível, histórico mantido no disco');
+    if (store.reconciled) console.warn('[terminais] sessões reconciliadas com o espelho gravado por outra versão');
+    state.storeTrusted = Boolean(store.trusted);
     if (isTauri()) {
       for (const saved of store.sessions) {
-        if (!saved || typeof saved.cwd !== 'string' || !saved.cwd) continue;
-        if (saved.id && state.sessions.has(saved.id)) continue;
+        if (!saved || typeof saved.cwd !== 'string' || !saved.cwd) { state.storeTrusted = false; continue; }
+        if (saved.id && state.sessions.has(saved.id)) { state.storeTrusted = false; continue; }
         const session = createSession(saved);
         session.terminals.forEach((terminal) => { terminal.status = 'disconnected'; });
         state.order.push(session.id);
@@ -2727,11 +2776,19 @@ export async function closeTerminal(tag) {
     terminal.ptyId = null;
     return closeSession(session.id);
   }
+  retireTerminal(session, terminal);
+  return true;
+}
+
+// Tira a aba da fileira e a guarda na pilha de reabrir. O PTY ja morreu ou
+// esta morrendo, e a lapide e de quem chamou. A aba que sai da pilha nao
+// volta mais: o historico dela sai do disco.
+function retireTerminal(session, terminal) {
   const index = session.terminals.indexOf(terminal);
+  if (index < 0 || session.terminals.length <= 1) return;
   const host = state.hostedId === terminal.id ? state.hostElement : null;
   session.terminals.splice(index, 1);
   session.closedTerminals.push({ id: terminal.id, title: terminal.title, customTitle: terminal.customTitle, agent: terminal.agent, index, closedAt: Date.now() });
-  // A aba que sai da pilha nao volta mais: o historico dela sai do disco.
   while (session.closedTerminals.length > CLOSED_TERMINALS_LIMIT) {
     const dropped = session.closedTerminals.shift();
     if (isTauri() && !state.demo) invoke('pty_forget', { tag: dropped.id }).catch(() => {});
@@ -2747,7 +2804,6 @@ export async function closeTerminal(tag) {
   persist();
   emitTerminals(session);
   emitActivity(session);
-  return true;
 }
 
 // Reabre a ultima aba fechada da sessao, com a mesma tag: o historico volta

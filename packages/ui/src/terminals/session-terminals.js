@@ -41,6 +41,7 @@ export function terminalState(terminal) {
     attention: terminal.attention?.kind || null,
     status: terminal.status || null,
     exitCode: terminal.exitCode ?? null,
+    requested: Boolean(terminal.exitRequested),
     foreground: terminal.activity?.foreground || null,
     seen: turn?.state === 'done' && terminal.turnSeen != null && terminal.turnSeen === turnMark(turn),
   });
