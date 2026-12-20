@@ -9,6 +9,7 @@ import { applicationCursorKeys, blurTerminal, bracketedPaste, changeDirectory, c
 import { phoneRoute, phoneRouteStorage, readPhoneRoute, writePhoneRoute } from '../phone-navigation.js';
 import { useRuntimeEvents } from '../hooks.js';
 import { sessionAccentStyle } from '../session-accent.js';
+import { activeTerminal, sessionSummary } from '../session-terminals.js';
 import ActivityIndicator from './ActivityIndicator.jsx';
 import SessionIcon from './SessionIcon.jsx';
 import PhoneComposer from './PhoneComposer.jsx';
@@ -35,39 +36,40 @@ const canVibrate = () => typeof navigator !== 'undefined' && typeof navigator.vi
 const modifierLabels = { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', meta: 'Meta' };
 const ATTACH_WAIT_MS = 10000;
 
-function PhoneTerminal({ session, visible, onTakeControl, onPress }) {
+// O terminal ativo da sessao aberta, pela tag.
+function PhoneTerminal({ terminal, visible, onTakeControl, onPress }) {
   const host = useRef(null);
   const [tail, setTail] = useState({ detached: false, fresh: false });
-  useEffect(() => watchTail(session.id, setTail), [session.id]);
+  useEffect(() => watchTail(terminal.id, setTail), [terminal.id]);
   useEffect(() => {
-    hostTerminal(session.id, host.current);
-    const observer = new ResizeObserver(() => fitAndResize(session.id));
+    hostTerminal(terminal.id, host.current);
+    const observer = new ResizeObserver(() => fitAndResize(terminal.id));
     observer.observe(host.current);
-    const resize = () => fitAndResize(session.id);
+    const resize = () => fitAndResize(terminal.id);
     window.visualViewport?.addEventListener('resize', resize);
-    return () => { observer.disconnect(); window.visualViewport?.removeEventListener('resize', resize); releaseTerminal(session.id); };
-  }, [session.id]);
-  useEffect(() => { if (visible) fitAndResize(session.id); }, [session.id, session.status, visible]);
+    return () => { observer.disconnect(); window.visualViewport?.removeEventListener('resize', resize); releaseTerminal(terminal.id); };
+  }, [terminal.id]);
+  useEffect(() => { if (visible) fitAndResize(terminal.id); }, [terminal.id, terminal.status, visible]);
   // Carregamento por cima do terminal até ele ficar acessível. Um computador
   // que não responde a medida não prende a tela: o aviso de outro aparelho
   // volta depois do prazo.
-  const attaching = terminalAttaching(session.id);
+  const attaching = terminalAttaching(terminal.id);
   const [waited, setWaited] = useState(false);
   useEffect(() => {
     setWaited(false);
     if (!attaching) return undefined;
     const timer = setTimeout(() => setWaited(true), ATTACH_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [session.id, attaching]);
+  }, [terminal.id, attaching]);
   const loading = attaching && !waited;
   return <div className="phone-terminal__scroll">
     <div className="phone-terminal__host" aria-hidden={!visible} inert={visible ? undefined : ''} ref={host} />
-    {visible && tail.detached && <button type="button" className={`phone-terminal__tail${tail.fresh ? ' is-fresh' : ''}`} onPointerDown={onPress} onClick={() => { scrollToBottom(session.id); onPress(null, true); }}><ArrowDown size={15} aria-hidden="true" />{translate(tail.fresh ? 'terminal.phone.newOutput' : 'terminal.phone.backToEnd')}</button>}
+    {visible && tail.detached && <button type="button" className={`phone-terminal__tail${tail.fresh ? ' is-fresh' : ''}`} onPointerDown={onPress} onClick={() => { scrollToBottom(terminal.id); onPress(null, true); }}><ArrowDown size={15} aria-hidden="true" />{translate(tail.fresh ? 'terminal.phone.newOutput' : 'terminal.phone.backToEnd')}</button>}
     {loading && <div className="phone-terminal__loading" role="status">
       <span className="phone-terminal__spinner" aria-hidden="true" />
       <p>{translate('terminal.phone.opening')}</p>
     </div>}
-    {!loading && !visible && session.status === 'running' && <div className="phone-terminal__ownership" role="status">
+    {!loading && !visible && terminal.status === 'running' && <div className="phone-terminal__ownership" role="status">
       <h2>{translate('terminal.phone.otherDeviceTitle')}</h2>
       <p>{translate('terminal.phone.otherDeviceDescription')}</p>
       <button type="button" className="phone-terminal__take-control" onClick={onTakeControl}>{translate('terminal.phone.takeControl')}</button>
@@ -111,10 +113,13 @@ export default function PhoneWorkbench() {
   // busca trocam os cards sem animação.
   const [settled, setSettled] = useState(false);
   const [route, navigate] = useReducer(phoneRoute, undefined, () => readPhoneRoute(phoneRouteStorage()));
-  useRuntimeEvents(['sessions', 'viewport', 'theme']);
+  useRuntimeEvents(['sessions', 'viewport', 'theme', 'terminals']);
   const { hydrated } = getState();
   const sessions = orderedSessions();
   const selected = getSession(route.sessionId);
+  // A tela da sessao mostra o terminal ativo dela; teclas, colagem e
+  // controle vao para ele, pela tag.
+  const selectedTerminal = selected ? activeTerminal(selected) : null;
   const pane = selected ? route.pane : 'list';
   const heading = useRef(null);
   // O teclado do iPhone so abre pelo toque no terminal. Um botao da fileira
@@ -122,8 +127,8 @@ export default function PhoneWorkbench() {
   // entao o teclado aberto continua aberto e o fechado continua fechado.
   const focused = useRef(false);
   const press = (event, restore = false) => {
-    if (event) { focused.current = terminalHasFocus(selected?.id); return; }
-    if (restore && focused.current && selected) focusTerminal(selected.id);
+    if (event) { focused.current = terminalHasFocus(selectedTerminal?.id); return; }
+    if (restore && focused.current && selected) focusTerminal(selectedTerminal.id);
   };
   useEffect(() => { heading.current?.focus(); }, [pane]);
   useEffect(() => { writePhoneRoute(phoneRouteStorage(), route); }, [route]);
@@ -169,13 +174,13 @@ export default function PhoneWorkbench() {
   }, [notify]);
   const available = hasBridge() || isDemo();
   const supported = supportsPhoneTerminal();
-  const terminalVisible = isDemo() || Boolean(selected?.viewport?.owned) || ['exited', 'error'].includes(selected?.status);
+  const terminalVisible = isDemo() || Boolean(selectedTerminal?.viewport?.owned) || ['exited', 'error'].includes(selectedTerminal?.status);
   const open = (id) => { selectSession(id); navigate({ type: 'select', id }); };
-  const interactive = Boolean(selected) && selected.status === 'running' && terminalVisible;
+  const interactive = Boolean(selected) && selectedTerminal.status === 'running' && terminalVisible;
   // Um controlador por sessao aberta: modificadores armados, sequencias e
   // repeticao num lugar so. O que o teclado nativo digita passa por ele no
   // caminho para o PTY.
-  const keySessionId = pane === 'terminal' ? selected?.id : null;
+  const keySessionId = pane === 'terminal' ? selectedTerminal?.id : null;
   const controller = useMemo(() => (keySessionId ? sessionKeyController(keySessionId, {
     sendKey, applicationCursorKeys, vibrate: canVibrate() ? (ms) => navigator.vibrate(ms) : null,
   }) : null), [keySessionId]);
@@ -194,7 +199,7 @@ export default function PhoneWorkbench() {
   }, [keySessionId]);
   // O teclado do aparelho subiu pelo toque no terminal: o especial fecha. Os
   // modificadores armados continuam e valem para o proximo caractere.
-  useEffect(() => (keySessionId ? onTerminalFocus(keySessionId, () => setKeysOpen(false)) : undefined), [keySessionId, selected?.status]);
+  useEffect(() => (keySessionId ? onTerminalFocus(keySessionId, () => setKeysOpen(false)) : undefined), [keySessionId, selectedTerminal?.status]);
   // Exibicao automatica, uma vez por entrada na sessao, e so com o teclado do
   // aparelho fechado.
   const autoOpened = useRef(null);
@@ -210,23 +215,23 @@ export default function PhoneWorkbench() {
     // Com o painel aberto o teclado do aparelho fica fechado: nenhuma tecla
     // do painel devolve o foco ao terminal.
     focused.current = false;
-    blurTerminal(selected.id);
+    blurTerminal(selectedTerminal.id);
     setQuickOpen(false);
     setKeysOpen(true);
   };
   const openQuick = () => {
-    blurTerminal(selected.id);
+    blurTerminal(selectedTerminal.id);
     setKeysOpen(false);
     setQuickOpen(true);
   };
   const nativeKeyboard = () => {
     setKeysOpen(false);
-    focusTerminal(selected.id);
+    focusTerminal(selectedTerminal.id);
   };
   const updateKeyboardPrefs = (next) => setKeyboardPrefs(writeKeyboardPrefs(keyboardPrefsStorage(), next));
   const armedLabel = MODIFIERS.filter((name) => keyState.armed?.[name]).map((name) => modifierLabels[name]).join(' ');
   async function deliverQuick(command, enter) {
-    const sent = await submitText(selected.id, command, { enter });
+    const sent = await submitText(selectedTerminal.id, command, { enter });
     if (!sent) notify(translate('terminal.phone.composer.notSent'), 'warning');
     return sent;
   }
@@ -234,18 +239,18 @@ export default function PhoneWorkbench() {
     try {
       const text = await navigator.clipboard.readText();
       if (!text) { notify(translate('terminal.phone.clipboardEmpty'), 'warning'); return; }
-      pasteText(selected.id, text);
+      pasteText(selectedTerminal.id, text);
       press(null, true);
     } catch (_error) {
       notify(translate('terminal.phone.clipboardDenied'), 'warning');
     }
   }
-  const phaseOf = (session) => sessionPhase(describe(session));
+  const phaseOf = (session) => sessionPhase(describe(sessionSummary(session).terminal));
   const filtered = filterSessions(sessions, { query, filter, phaseOf });
   const activeCount = countSessions(sessions, 'active', phaseOf);
   const countLabel = translate(sessions.length === 1 ? 'terminal.phone.sessionCountOne' : 'terminal.phone.sessionCountMany', { count: sessions.length.toLocaleString(getLocale()) });
   const title = pane === 'list' ? translate('terminal.phone.terminals') : pane === 'files' ? translate('terminal.phone.files') : pane === 'preview' ? route.path.split('/').at(-1) : selected.name;
-  const status = pane === 'terminal' ? describe(selected) : null;
+  const status = pane === 'terminal' ? describe(selectedTerminal) : null;
   const subtitle = pane === 'list' ? null : pane === 'terminal' ? status.label : selected.name;
   const subtitleTone = status?.tone === 'busy' ? ' is-busy' : status?.tone === 'bad' ? ' is-bad' : '';
   // Com uma sessão aberta, o cabeçalho e o painel dela ficam no tom da sessão,
@@ -321,7 +326,7 @@ export default function PhoneWorkbench() {
         <button type="button" className="mac-tool phone-terminal__new-icon" disabled={!available} aria-label={translate('terminal.session.new')} onClick={() => setPicker({ path: '' })}><Plus size={24} /></button>
       </div>}
       {pane === 'terminal' && <div className="phone-terminal__actions">
-        <button type="button" className="mac-tool" disabled={!supported || Boolean(selected.deviceId) || selected.status !== 'running'} aria-label={translate('terminal.phone.sessionFiles')} onClick={() => navigate({ type: 'files' })}><FolderOpen size={22} /></button>
+        <button type="button" className="mac-tool" disabled={!supported || Boolean(selected.deviceId) || selectedTerminal.status !== 'running'} aria-label={translate('terminal.phone.sessionFiles')} onClick={() => navigate({ type: 'files' })}><FolderOpen size={22} /></button>
         <button type="button" className="mac-tool" aria-label={translate('terminal.session.actionsFor', { name: selected.name })} title={translate('terminal.session.actionsFor', { name: selected.name })} onClick={() => setMenuFor(selected)}><MoreHorizontal size={22} /></button>
       </div>}
     </div>
@@ -354,21 +359,21 @@ export default function PhoneWorkbench() {
       </div>}
     </> : pane === 'terminal' ? <>
       {!supported && <p className="phone-terminal__notice" role="status">{translate('terminal.phone.updateDesktop')}</p>}
-      {supported && <PhoneTerminal key={selected.id} session={selected} visible={terminalVisible} onPress={press} onTakeControl={() => requestTerminalControl(selected.id).catch(error => notify(error.message, 'warning'))} />}
+      {supported && <PhoneTerminal key={selectedTerminal.id} terminal={selectedTerminal} visible={terminalVisible} onPress={press} onTakeControl={() => requestTerminalControl(selectedTerminal.id).catch(error => notify(error.message, 'warning'))} />}
       {supported && <PhoneComposer
         open={composing}
         sessionId={selected.id}
         interactive={interactive}
-        bracketed={bracketedPaste(selected.id)}
+        bracketed={bracketedPaste(selectedTerminal.id)}
         onClose={() => setComposing(false)}
         onSubmit={async (text, options) => {
-          const sent = await submitText(selected.id, text, options);
+          const sent = await submitText(selectedTerminal.id, text, options);
           if (!sent) notify(translate('terminal.phone.composer.notSent'), 'warning');
           return sent;
         }}
       />}
-      {['exited', 'error', 'disconnected'].includes(selected.status) && <p className={`phone-terminal__notice${selected.status === 'error' || (selected.status === 'exited' && selected.exitCode !== 0) ? ' is-bad' : ''}`} role="status">{selected.error || describe(selected).label}</p>}
-      {['exited', 'error'].includes(selected.status) && <button type="button" className="btn btn-ghost" onClick={() => reopen(selected.id)}><RotateCcw size={16} />{translate('terminal.phone.reopenTerminal')}</button>}
+      {['exited', 'error', 'disconnected'].includes(selectedTerminal.status) && <p className={`phone-terminal__notice${selectedTerminal.status === 'error' || (selectedTerminal.status === 'exited' && selectedTerminal.exitCode !== 0) ? ' is-bad' : ''}`} role="status">{selectedTerminal.error || describe(selectedTerminal).label}</p>}
+      {['exited', 'error'].includes(selectedTerminal.status) && <button type="button" className="btn btn-ghost" onClick={() => reopen(selectedTerminal.id)}><RotateCcw size={16} />{translate('terminal.phone.reopenTerminal')}</button>}
       {supported && controller && <PhoneKeyboardSheet
         open={keysOpen}
         controller={controller}
@@ -444,8 +449,9 @@ export default function PhoneWorkbench() {
       <AgentProfiles onSelected={(profile) => {
         const session = launchFor;
         setLaunchFor(null);
-        if (!session || session.ptyId == null) return;
-        invoke('pty_launch_agent', { id: session.ptyId, agent: profile.agent, profile: profile.id })
+        const terminal = session ? activeTerminal(session) : null;
+        if (!terminal || terminal.ptyId == null) return;
+        invoke('pty_launch_agent', { id: terminal.ptyId, agent: profile.agent, profile: profile.id })
           .catch(error => notify(error.message, 'warning'));
       }} />
     </Sheet>

@@ -17,6 +17,7 @@ import React, { memo, useEffect, useReducer, useRef, useState } from 'react';
 import { Bell, CheckCircle2, ChevronDown, ChevronUp, MoreHorizontal, Pin, Power, Sparkles, XCircle } from 'lucide-react';
 import { fmtCost, fmtCpu, fmtElapsed, fmtMemory, fmtPlan, fmtResetAt, shortPath } from '../files.js';
 import { describe, runningLabel, sessionPlan, sessionProfileLabel, sessionUsage, toggleCollapsed } from '../runtime.js';
+import { sessionSummary } from '../session-terminals.js';
 import { sessionAccentStyle } from '../session-accent.js';
 import { wasDragged } from '../drag.js';
 import { useRuntimeEvents } from '../hooks.js';
@@ -173,12 +174,16 @@ function SessionCard({
     return () => clearTimeout(timer);
   }, [renaming, session.name]);
 
-  const status = describe(session);
-  const running = runningLabel(session);
-  const activity = session.activity;
-  const cpu = activity?.available && activity.cpu != null ? fmtCpu(activity.cpu) : null;
-  const memory = activity?.available && activity.memory > 0 ? fmtMemory(activity.memory) : null;
-  const metricsUnavailable = session.status === 'running' && activity && !activity.available;
+  // O card mostra o terminal mais urgente da sessao, e CPU e memoria somam os
+  // terminais. Com um terminal so, e ele, e o card sai igual ao de antes.
+  const summary = sessionSummary(session);
+  const terminal = summary.terminal;
+  const status = describe(terminal);
+  const running = runningLabel(terminal);
+  const activity = terminal.activity;
+  const cpu = summary.metrics.available && summary.metrics.cpu != null ? fmtCpu(summary.metrics.cpu) : null;
+  const memory = summary.metrics.available && summary.metrics.memory > 0 ? fmtMemory(summary.metrics.memory) : null;
+  const metricsUnavailable = terminal.status === 'running' && activity && !activity.available;
   // O uso e do agente, entao acompanha o nome dele na linha do que esta
   // rodando. A janela mais curta e a mostrada; as outras ficam na dica.
   // O plano da conta vem da mesma leitura da tela de contas, entao Claude
@@ -194,10 +199,10 @@ function SessionCard({
   const context = detail?.contextUsedPercent != null ? fmtPlan(detail.contextUsedPercent) : null;
   const cost = detail?.costUsd != null ? fmtCost(detail.costUsd) : null;
   const missing = Boolean(activity?.agent && activity.profile && !planWindow);
-  const showInstall = missing && activity.agent === 'Claude Code' && !touch && session.status === 'running';
+  const showInstall = missing && activity.agent === 'Claude Code' && !touch && terminal.status === 'running';
   const profileLabel = sessionProfileLabel(activity);
-  const elapsed = session.jobStartedAt && session.status === 'running' ? fmtElapsed(Date.now() - session.jobStartedAt) : null;
-  const attention = session.attention;
+  const elapsed = terminal.jobStartedAt && terminal.status === 'running' ? fmtElapsed(Date.now() - terminal.jobStartedAt) : null;
+  const attention = terminal.attention;
   // Recolhido, o card fica com icone, nome e o botao de expandir. O ponto de
   // atividade continua na linha, para um agente que espera resposta nao
   // sumir da vista. O celular nao recolhe: o card dele ja e o resumo.
@@ -322,12 +327,12 @@ function SessionCard({
           {profileLabel ? <span className="terminais-card__profile" title={translate(usage?.configDir ? 'terminal.session.profileWithPath' : 'terminal.session.profile', { profile: profileLabel, path: shortPath(usage?.configDir) })}>{profileLabel}</span> : null}
         </div>
       ) : null}
-      {session.status === 'error' && onClose ? <button type="button" className="terminais-card__close btn btn-quiet btn-sm" onClick={(event) => { event.stopPropagation(); onClose(session); }}>
+      {terminal.status === 'error' && onClose ? <button type="button" className="terminais-card__close btn btn-quiet btn-sm" onClick={(event) => { event.stopPropagation(); onClose(session); }}>
         <Power size={12} strokeWidth={2} aria-hidden="true" />{translate('terminal.menu.closeSession')}
       </button> : null}
       <div className="terminais-card__state">
         <ActivityIndicator tone={status.tone} animated={status.animated} />
-        <span className={`terminais-card__status terminais-card__status--${status.tone}`} title={session.status === 'error' ? session.error : undefined}>{status.label}</span>
+        <span className={`terminais-card__status terminais-card__status--${status.tone}`} title={terminal.status === 'error' ? terminal.error : undefined}>{status.label}</span>
       </div>
       {attention && attention.kind !== 'exited' && attention.kind !== 'error' ? (
         <div className={`terminais-card__attention terminais-card__attention--${attention.kind}`}>
@@ -335,7 +340,7 @@ function SessionCard({
           <span>{attention.message}</span>
         </div>
       ) : null}
-      {session.status === 'running' ? (
+      {terminal.status === 'running' ? (
         <div className="terminais-card__metrics">
           {cpu != null ? <span><em>{translate('terminal.common.cpu')}</em> {cpu}</span> : null}
           {memory != null ? <span><em>{translate('terminal.common.memory')}</em> {memory}</span> : null}

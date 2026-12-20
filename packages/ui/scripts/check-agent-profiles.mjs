@@ -249,11 +249,11 @@ test('a lista relê o uso antes de buscar as contas de novo', () => {
 test('o item de menu que abre o agente numa conta existe nos dois lados e respeita o primeiro plano', () => {
   const bench = source('../src/terminals/ui/Workbench.jsx');
   assert.match(bench, /id: 'launch'/);
-  assert.match(bench, /disabled: session\.status !== 'running' \|\| Boolean\(session\.activity\?\.foreground\)/);
+  assert.match(bench, /disabled: terminal\.status !== 'running' \|\| Boolean\(terminal\.activity\?\.foreground\)/);
   assert.match(bench, /terminal\.profiles\.launchBusy/);
   const menu = source('../src/terminals/ui/PhoneSessionMenu.jsx');
   assert.match(menu, /kind: 'launch'/);
-  assert.match(menu, /disabled: !running \|\| Boolean\(session\.activity\?\.foreground\)/);
+  assert.match(menu, /disabled: !running \|\| Boolean\(terminal\.activity\?\.foreground\)/);
 });
 
 test('cada conta vira um cartão com plano, selo de padrão e uma barra por janela', () => {

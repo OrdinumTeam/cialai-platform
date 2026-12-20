@@ -19,6 +19,7 @@ import Splitter from './Splitter.jsx';
 import { accentStyle } from './SessionCard.jsx';
 import SessionIcon from './SessionIcon.jsx';
 import { describe, fitAndResize, hostTerminal, insertPaths, releaseTerminal, reopen, runningLabel, setEditorRatio, setMaximized } from '../runtime.js';
+import { activeTerminal } from '../session-terminals.js';
 import { swapIn } from '../motion.js';
 import { searchDecorations } from '../theme.js';
 import { LAYOUT_LIMITS, getLayout, setLayout } from '../layout.js';
@@ -31,24 +32,25 @@ import { openBrowserTab } from '../browser/runtime.js';
 import { shortcutLabel } from '../../lib/keys.js';
 import { getLocale, translate, useI18n } from '../../shared/i18n.js';
 
-function exitLabel(session) {
-  const base = session.signal
-    ? translate('terminal.work.exitSignal', { signal: session.signal })
-    : translate('terminal.work.exitCode', { code: session.exitCode });
-  return session.early ? translate('terminal.work.earlyExit', { message: base }) : base;
+function exitLabel(terminal) {
+  const base = terminal.signal
+    ? translate('terminal.work.exitSignal', { signal: terminal.signal })
+    : translate('terminal.work.exitCode', { code: terminal.exitCode });
+  return terminal.early ? translate('terminal.work.earlyExit', { message: base }) : base;
 }
 
-function FindBar({ session, onClose }) {
+// A busca e na saida do terminal ativo.
+function FindBar({ terminal, onClose }) {
   const [query, setQuery] = useState('');
   const inputRef = useRef(null);
   useEffect(() => {
     const timer = setTimeout(() => inputRef.current?.focus(), 20);
-    return () => { clearTimeout(timer); session.search.clearDecorations(); };
-  }, [session]);
+    return () => { clearTimeout(timer); terminal.search.clearDecorations(); };
+  }, [terminal]);
   const options = { incremental: true, decorations: searchDecorations() };
-  const next = () => { if (query) session.search.findNext(query, options); };
-  const previous = () => { if (query) session.search.findPrevious(query, options); };
-  useEffect(() => { if (query) session.search.findNext(query, options); else session.search.clearDecorations(); }, [query]);
+  const next = () => { if (query) terminal.search.findNext(query, options); };
+  const previous = () => { if (query) terminal.search.findPrevious(query, options); };
+  useEffect(() => { if (query) terminal.search.findNext(query, options); else terminal.search.clearDecorations(); }, [query]);
   return (
     <div className="terminais-find" role="search">
       <Search size={13} strokeWidth={2} aria-hidden="true" />
@@ -73,18 +75,18 @@ function FindBar({ session, onClose }) {
   );
 }
 
-// Sessao que o app perdeu ao fechar. Com o historico restaurado, o aviso vai
-// para a barra do pe do terminal, para o historico continuar legivel; sem
+// Terminal que o app perdeu ao fechar. Com o historico restaurado, o aviso
+// vai para a barra do pe do terminal, para o historico continuar legivel; sem
 // historico, ocupa o centro. Quando um agente rodava, Reabrir o retoma.
-function DisconnectedNotice({ session }) {
-  const resume = session.saved?.resume || null;
+function DisconnectedNotice({ session, terminal }) {
+  const resume = terminal.saved?.resume || null;
   const action = translate(resume ? 'terminal.work.reopenResume' : 'terminal.work.openShellAt', { agent: resume?.agent, path: shortPath(session.cwd) });
-  if (session.saved?.historyBytes > 0) {
+  if (terminal.saved?.historyBytes > 0) {
     return (
       <div className="terminais-terminal__end" role="status">
         <span>{translate(resume ? 'terminal.work.historyRestoredResume' : 'terminal.work.historyRestoredClosed', { agent: resume?.agent })}</span>
         <span className="terminais-terminal__end-actions">
-          <button type="button" className="btn btn-primary btn-sm" disabled={Boolean(session.deviceId)} onClick={() => reopen(session.id)}><RotateCcw size={12} />{action}</button>
+          <button type="button" className="btn btn-primary btn-sm" disabled={Boolean(terminal.deviceId)} onClick={() => reopen(terminal.id)}><RotateCcw size={12} />{action}</button>
         </span>
       </div>
     );
@@ -93,12 +95,15 @@ function DisconnectedNotice({ session }) {
     <div className="terminais-terminal__disconnected">
       <strong>{translate('terminal.session.disconnected')}</strong>
       <span>{translate(resume ? 'terminal.work.disconnectedResume' : 'terminal.work.disconnectedDescription', { agent: resume?.agent })}</span>
-      <button type="button" className="btn btn-primary btn-sm" disabled={Boolean(session.deviceId)} onClick={() => reopen(session.id)}>{action}</button>
+      <button type="button" className="btn btn-primary btn-sm" disabled={Boolean(terminal.deviceId)} onClick={() => reopen(terminal.id)}>{action}</button>
     </div>
   );
 }
 
+// O quadro mostra o terminal ativo da sessao. Trocar de aba troca o terminal
+// pelo mesmo caminho de trocar de sessao.
 function TerminalPane({ session, onCloseSession, onChangeDir, findOpen, onFindClose }) {
+  const terminal = activeTerminal(session);
   const paneRef = useRef(null);
   const hostRef = useRef(null);
   const [atBottom, setAtBottom] = useState(true);
@@ -110,13 +115,13 @@ function TerminalPane({ session, onCloseSession, onChangeDir, findOpen, onFindCl
   useEffect(() => subscribeDrag((event) => {
     if (event.kind && event.kind !== 'path') return;
     if (event.type === 'end' || event.type === 'cancel') { setDropping(false); return; }
-    const over = session.status === 'running' && inside(paneRef.current, event.x, event.y);
+    const over = terminal.status === 'running' && inside(paneRef.current, event.x, event.y);
     if (event.type === 'move') { setDropping(over); return; }
     if (event.type === 'drop') {
       setDropping(false);
-      if (over) insertPaths(session.id, [event.path]);
+      if (over) insertPaths(terminal.id, [event.path]);
     }
-  }), [session]);
+  }), [terminal]);
 
   useEffect(() => {
     let disposed = false;
@@ -128,23 +133,23 @@ function TerminalPane({ session, onCloseSession, onChangeDir, findOpen, onFindCl
       // elementFromPoint tambem exclui paineis ocultos e modais sobrepostos.
       // A posicao ja chega em pontos CSS, normalizada em native.js.
       const target = event.position && document.elementFromPoint(event.position.x, event.position.y);
-      const inside = session.status === 'running' && target && pane?.contains(target);
+      const inside = terminal.status === 'running' && target && pane?.contains(target);
       setDropping(Boolean(inside && (event.type === 'enter' || event.type === 'over')));
-      if (event.type === 'drop' && inside) insertPaths(session.id, event.paths || []);
+      if (event.type === 'drop' && inside) insertPaths(terminal.id, event.paths || []);
     }).then((off) => {
       if (disposed) off();
       else unlisten = off;
     }).catch((error) => console.error('[terminais] Arraste nativo indisponível:', error));
     return () => { disposed = true; unlisten?.(); };
-  }, [session]);
+  }, [terminal]);
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return undefined;
-    hostTerminal(session.id, host);
-    const observer = new ResizeObserver(() => fitAndResize(session.id));
+    hostTerminal(terminal.id, host);
+    const observer = new ResizeObserver(() => fitAndResize(terminal.id));
     observer.observe(host);
-    const term = session.term;
+    const term = terminal.term;
     const update = () => {
       const buffer = term.buffer.active;
       const bottom = buffer.viewportY >= buffer.baseY;
@@ -157,13 +162,13 @@ function TerminalPane({ session, onCloseSession, onChangeDir, findOpen, onFindCl
       observer.disconnect();
       scroll.dispose();
       parsed.dispose();
-      releaseTerminal(session.id);
+      releaseTerminal(terminal.id);
     };
-  }, [session]);
+  }, [terminal]);
 
-  const ended = session.status === 'exited';
-  const failed = session.status === 'error';
-  const disconnected = session.status === 'disconnected';
+  const ended = terminal.status === 'exited';
+  const failed = terminal.status === 'error';
+  const disconnected = terminal.status === 'disconnected';
 
   return (
     <div
@@ -172,9 +177,9 @@ function TerminalPane({ session, onCloseSession, onChangeDir, findOpen, onFindCl
       data-terminal-scope=""
     >
       <div className="terminais-terminal__host" ref={hostRef} />
-      {findOpen ? <FindBar session={session} onClose={onFindClose} /> : null}
+      {findOpen ? <FindBar terminal={terminal} onClose={onFindClose} /> : null}
       {!atBottom && !disconnected ? (
-        <button type="button" className="terminais-terminal__tobottom" onClick={() => { session.term.scrollToBottom(); session.term.focus(); }}>
+        <button type="button" className="terminais-terminal__tobottom" onClick={() => { terminal.term.scrollToBottom(); terminal.term.focus(); }}>
           <ArrowDown size={12} strokeWidth={2} aria-hidden="true" />
           {translate('terminal.work.goToEnd')}
         </button>
@@ -182,23 +187,23 @@ function TerminalPane({ session, onCloseSession, onChangeDir, findOpen, onFindCl
       {dropping ? <div className="terminais-terminal__drop">{translate('terminal.work.dropPath')}</div> : null}
       {ended ? (
         <div className="terminais-terminal__end" role="status">
-          <span>{exitLabel(session)}</span>
+          <span>{exitLabel(terminal)}</span>
           <span className="terminais-terminal__end-actions">
-            <button type="button" className="btn btn-ghost btn-sm" disabled={Boolean(session.deviceId)} onClick={() => reopen(session.id)}><RotateCcw size={12} />{translate('terminal.common.reopen')}</button>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={Boolean(terminal.deviceId)} onClick={() => reopen(terminal.id)}><RotateCcw size={12} />{translate('terminal.common.reopen')}</button>
             <button type="button" className="btn btn-quiet btn-sm" onClick={() => onCloseSession(session)}>{translate('terminal.work.closeSession')}</button>
           </span>
         </div>
       ) : null}
       {failed ? (
         <div className="terminais-terminal__end" role="alert">
-          <span>{session.error}</span>
+          <span>{terminal.error}</span>
           <span className="terminais-terminal__end-actions">
             <button type="button" className="btn btn-ghost btn-sm" disabled={Boolean(session.deviceId)} onClick={() => onChangeDir(session)}>{translate('terminal.work.changeFolder')}</button>
             <button type="button" className="btn btn-quiet btn-sm" onClick={() => onCloseSession(session)}>{translate('terminal.work.closeSession')}</button>
           </span>
         </div>
       ) : null}
-      {disconnected ? <DisconnectedNotice session={session} /> : null}
+      {disconnected ? <DisconnectedNotice session={session} terminal={terminal} /> : null}
     </div>
   );
 }
@@ -207,7 +212,9 @@ export default function WorkArea({
   session, layout, tabs, activeTab, editorActions, onCloseSession, onChangeDir, onToggleFocus, findOpen, onFindClose, editorFocusKey, panels = null,
 }) {
   useI18n();
-  useRuntimeEvents(['activity', 'explorer', 'browser'], session.id);
+  // `terminals` traz a troca de aba: o cabecalho e o quadro passam a mostrar o
+  // terminal ativo novo.
+  useRuntimeEvents(['activity', 'explorer', 'browser', 'terminals'], session.id);
   const bodyRef = useRef(null);
   const sectionRef = useRef(null);
   // Outra sessao no centro: o conteudo surge de novo, sem remontar nada.
@@ -215,8 +222,9 @@ export default function WorkArea({
   const ratio = session.editor.ratio ?? layout.editorRatio;
   const maximized = session.editor.maximized;
   const hasTabs = tabs.length > 0;
-  const status = describe(session);
-  const running = runningLabel(session);
+  const terminal = activeTerminal(session);
+  const status = describe(terminal);
+  const running = runningLabel(terminal);
   const gitStatus = session.explorer.git;
   const previewable = activeTab && isPreviewable(activeTab.kind);
   const previewing = previewable && activeTab.mode === 'preview';
@@ -306,7 +314,7 @@ export default function WorkArea({
         <SessionIcon session={session} size={15} className="terminais-work__icon" />
         <span className="terminais-work__name">{session.name}</span>
         {session.subtitle ? <span className="terminais-work__subtitle">{session.subtitle}</span> : null}
-        <span className="terminais-work__path" title={session.cwd}>{shortPath(session.activity?.shellCwd || session.cwd)}</span>
+        <span className="terminais-work__path" title={session.cwd}>{shortPath(terminal.activity?.shellCwd || session.cwd)}</span>
         {gitStatus?.isRepo ? (
           <span className="terminais-work__branch" title={gitStatus.changes?.length ? translate(gitStatus.changes.length === 1 ? 'terminal.work.changedFile' : 'terminal.work.changedFiles', { count: gitStatus.changes.length.toLocaleString(getLocale()) }) : translate('terminal.work.noChanges')}>
             <GitBranch size={12} strokeWidth={2} aria-hidden="true" />

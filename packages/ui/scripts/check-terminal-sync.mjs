@@ -59,7 +59,7 @@ function scenario({ saved = [], alive = [], desktop = true, storageEntries } = {
       if (info) info.presentation = {...args.presentation, revision};
       return revision;
     }
-    if (cmd === 'pty_spawn') { const id = Math.max(0,...this.alive.map(item=>item.id))+1; const info={id,pid:1000+id,tag:args.tag,cwd:args.cwd,cols:120,rows:32,view:{id,cols:120,rows:32,owner:'local',leaseId:1,revision:1}}; this.alive.push(info); return {...info}; }
+    if (cmd === 'pty_spawn') { const id = Math.max(0,...this.alive.map(item=>item.id))+1; const info={id,pid:1000+id,tag:args.tag,cwd:args.cwd,cols:120,rows:32,...(args.session?{session:args.session}:{}),view:{id,cols:120,rows:32,owner:'local',leaseId:1,revision:1}}; this.alive.push(info); return {...info}; }
     if (cmd === 'pty_view_claim' || cmd === 'pty_view_renew') { const info=this.alive.find(item=>item.id===args.id); if (!info) throw new Error('exited'); info.view={id:args.id,cols:args.cols,rows:args.rows,owner:'remote',leaseId:cmd==='pty_view_claim' ? (info.view?.leaseId||0)+1 : args.leaseId,revision:(info.view?.revision||0)+1}; return {...info.view}; }
     if (cmd === 'pty_view_release') return;
     if (cmd === 'pty_metrics') return this.metrics || [];
@@ -975,5 +975,337 @@ test('o xterm sabe que o PTY do Windows e ConPTY, com o build do sistema', () =>
   assert.deepEqual(windowsPty({ os: 'linux', osBuild: null }), {});
   const runtime = readFileSync(new URL('../src/terminals/runtime.js', import.meta.url), 'utf8');
   assert.match(runtime, /windowsPty: windowsPty\(platform\(\), \{ phone: isPhone\(\) \}\)/, 'todo terminal nasce com a informacao');
-  assert.match(runtime, /session\.deviceId = info\.deviceId \|\| null;\n(?:\s+\/\/.*\n)*\s+const pty = windowsPty\(platform\(\), \{ phone: isPhone\(\), remote: Boolean\(session\.deviceId\) \}\);\n\s+if \(JSON\.stringify\(session\.term\.options\.windowsPty \|\| \{\}\) !== JSON\.stringify\(pty\)\) session\.term\.options\.windowsPty = pty;/, 'a sessao de Broto perde a informacao');
+  assert.match(runtime, /terminal\.deviceId = info\.deviceId \|\| null;\n(?:\s+\/\/.*\n)*\s+const pty = windowsPty\(platform\(\), \{ phone: isPhone\(\), remote: Boolean\(terminal\.deviceId\) \}\);\n\s+if \(JSON\.stringify\(terminal\.term\.options\.windowsPty \|\| \{\}\) !== JSON\.stringify\(pty\)\) terminal\.term\.options\.windowsPty = pty;/, 'a sessao de Broto perde a informacao');
+});
+
+/* ── sessao com varios terminais, ABA-2 ───────────────────────────── */
+
+// Os valores saem de outro contexto do vm: compara pelo conteudo.
+const same = (actual, expected, message) => assert.deepEqual(JSON.parse(JSON.stringify(actual)), JSON.parse(JSON.stringify(expected)), message);
+
+const storeV3 = (sessions, selectedId = sessions[0]?.id) => JSON.stringify({ version: 3, sessions, selectedId, recent: [] });
+const savedTabs = (id, cwd, extra = [], active = id) => ({ id, cwd, name: id,
+  terminals: [id, ...extra].map((tag) => ({ id: tag, title: '', customTitle: false, agent: null })), activeTerminalId: active });
+const spawnOf = (s, tag) => s.fixture.calls.filter((call) => call.cmd === 'pty_spawn' && call.args.tag === tag).at(-1)?.args;
+const allTerminals = (s) => s.runtime.getState().sessions.flatMap((session) => session.terminals);
+
+test('a versao 2 vira 3 com um terminal por sessao e a copia de seguranca sai uma vez, antes da primeira gravacao', async () => {
+  for (const desktop of [true, false]) {
+    const key = desktop ? 'cialai_terminals' : 'cialai_terminals_phone';
+    const s = scenario({ desktop, saved: [{ id: 'mac-session', cwd: '/fixture/mac', name: 'Mac' }], alive: [{ ...mac }] });
+    const original = s.storage.get(key);
+    const writes = [];
+    const set = s.storage.set.bind(s.storage);
+    s.storage.set = (name, value) => { writes.push(name); return set(name, value); };
+    await s.runtime.hydrate(); await s.advance(150);
+    assert.equal(writes[0], `${key}_v2`, 'a copia vem antes de qualquer gravacao na versao 3');
+    assert.equal(s.storage.get(`${key}_v2`), original);
+    const stored = JSON.parse(s.storage.get(key));
+    assert.equal(stored.version, 3);
+    const session = s.runtime.getSession('mac-session');
+    same(session.terminals.map((terminal) => terminal.id), ['mac-session'], 'toda sessao existente fica com um terminal so');
+    assert.equal(session.activeTerminalId, 'mac-session');
+    if (desktop) {
+      same(stored.sessions[0].terminals, [{ id: 'mac-session', title: '', customTitle: false, agent: null }]);
+      assert.equal(stored.sessions[0].activeTerminalId, 'mac-session');
+    }
+    s.runtime.renameSession('mac-session', 'Outro'); await s.advance(150);
+    assert.equal(writes.filter((name) => name === `${key}_v2`).length, 1, 'a copia nao e regravada');
+    assert.equal(s.storage.get(`${key}_v2`), original);
+  }
+});
+
+test('versao desconhecida do armazenamento nunca e sobrescrita', async () => {
+  const future = JSON.stringify({ version: 9, sessions: [{ id: 'futura', cwd: '/fixture/futura', abas: [] }], selectedId: 'futura', recent: [] });
+  const s = scenario({ alive: [{ ...mac }], storageEntries: [['cialai_terminals', future]] });
+  await s.runtime.hydrate(); await s.advance(500);
+  s.runtime.openSession('/fixture/nova'); await s.advance(500);
+  assert.equal(s.storage.get('cialai_terminals'), future);
+  assert.equal(s.storage.has('cialai_terminals_v2'), false);
+  assert.equal(s.runtime.getSession('futura'), null, 'o formato desconhecido nao vira sessao');
+});
+
+test('entrada invalida do armazenamento sai sozinha e as outras sessoes abrem', async () => {
+  const raw = JSON.stringify({ version: 3, selectedId: 'boa', recent: [], sessions: [
+    { id: 'sem-pasta' },
+    savedTabs('boa', '/fixture/boa', ['t_boa'], 't_boa'),
+    { id: 'boa', cwd: '/fixture/repetida' },
+    7,
+    savedTabs('outra', '/fixture/outra'),
+  ] });
+  const s = scenario({ storageEntries: [['cialai_terminals', raw]] });
+  await s.runtime.hydrate(); await settle();
+  same(s.runtime.getState().sessions.map((session) => session.id), ['boa', 'outra']);
+  const boa = s.runtime.getSession('boa');
+  same(boa.terminals.map((terminal) => terminal.id), ['boa', 't_boa']);
+  assert.equal(boa.activeTerminalId, 't_boa');
+  assert.equal(s.runtime.getSession('boa').cwd, '/fixture/boa');
+});
+
+test('pty_prune leva todas as tags, inclusive as da pilha de abas fechadas, e a restauracao segue a ordem de vista', async () => {
+  const store = storeV3([
+    savedTabs('mac-session', '/fixture/mac', ['t_um', 't_dois'], 't_dois'),
+    savedTabs('outra', '/fixture/outra', ['t_tres']),
+  ], 'mac-session');
+  const s = scenario({ storageEntries: [['cialai_terminals', store]] });
+  // A restauracao da primeira aba fica presa enquanto a pessoa fecha outra.
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const original = s.fixture.invoke.bind(s.fixture);
+  s.fixture.invoke = (cmd, args) => {
+    if (cmd === 'pty_saved' && args.tag === 't_dois') { s.fixture.calls.push({ cmd, args }); return gate.then(() => null); }
+    return original(cmd, args);
+  };
+  await s.runtime.hydrate(); await settle();
+  assert.equal(await s.runtime.closeTerminal('t_um'), true);
+  same(s.runtime.closedTerminals('mac-session').map((entry) => entry.id), ['t_um']);
+  release(); await s.advance(100); await settle();
+  const prunes = s.fixture.calls.filter((call) => call.cmd === 'pty_prune');
+  assert.equal(prunes.length, 1);
+  same([...prunes[0].args.keep].sort(), ['mac-session', 'outra', 't_dois', 't_tres', 't_um'].sort(), 'apagar o historico da aba fechada impediria reabrir');
+  const order = s.fixture.calls.filter((call) => call.cmd === 'pty_saved').map((call) => call.args.tag);
+  same(order, ['t_dois', 'outra', 'mac-session', 't_tres'], 'aba ativa da sessao aberta, ativas das outras, depois o resto');
+});
+
+test('aba nova passa session no pty_spawn e publica session, tabOrder e title; a primeira aba publica como antes', async () => {
+  const s = scenario();
+  await s.runtime.hydrate();
+  const id = s.runtime.openSession('/fixture/mac'); await settle();
+  assert.equal('session' in spawnOf(s, id), false, 'a primeira aba nunca manda session');
+  const tag = s.runtime.openTerminal(id); await settle();
+  assert.match(tag, /^t_[a-z0-9]+$/);
+  assert.equal(spawnOf(s, tag).session, id);
+  assert.equal(spawnOf(s, tag).cwd, '/fixture/mac');
+  const session = s.runtime.getSession(id);
+  same(session.terminals.map((terminal) => terminal.id), [id, tag]);
+  assert.equal(session.activeTerminalId, tag);
+  assert.equal(s.runtime.renameTerminal(tag, '  build\u0007\u202e '), true);
+  await s.advance(150);
+  const published = () => new Map(s.fixture.calls.filter((call) => call.cmd === 'pty_presentation').map((call) => [call.args.id, call.args.presentation]));
+  const first = published().get(session.terminals[0].ptyId);
+  same(Object.keys(first).sort(), ['color', 'icon', 'name', 'order', 'pinned', 'subtitle'], 'sessao de um terminal publica o mesmo de hoje');
+  const tab = published().get(s.runtime.getTerminal(tag).ptyId);
+  assert.equal(tab.session, id);
+  assert.equal(tab.tabOrder, 1);
+  assert.equal(tab.title, 'build');
+  assert.equal(s.runtime.getTerminal(tag).customTitle, true);
+  assert.equal(s.runtime.moveTerminal(tag, 0), true);
+  same(session.terminals.map((terminal) => terminal.id), [tag, id]);
+  await s.advance(150);
+  assert.equal('tabOrder' in published().get(s.runtime.getTerminal(tag).ptyId), false);
+  assert.equal(published().get(s.runtime.getTerminal(id).ptyId).tabOrder, 1);
+  assert.equal('session' in published().get(s.runtime.getTerminal(id).ptyId), false, 'a tag igual ao id da sessao nao repete o dono');
+  assert.equal(s.runtime.renameTerminal(tag, ''), true);
+  assert.equal(s.runtime.getTerminal(tag).customTitle, false);
+  const stored = JSON.parse(s.storage.get('cialai_terminals')).sessions.find((entry) => entry.id === id);
+  same(stored.terminals.map((terminal) => terminal.id), [tag, id]);
+  assert.equal(stored.activeTerminalId, tag);
+});
+
+test('abrir, trocar, renomear, reordenar e fechar aba so emitem eventos com id', async () => {
+  const s = scenario();
+  await s.runtime.hydrate();
+  const id = s.runtime.openSession('/fixture/mac'); await settle(); await s.advance(500);
+  const events = [];
+  s.runtime.subscribe((event) => events.push(event));
+  const tag = s.runtime.openTerminal(id); await settle();
+  s.runtime.activateTerminal(id);
+  s.runtime.activateTerminal(tag);
+  s.runtime.renameTerminal(tag, 'testes');
+  s.runtime.moveTerminal(tag, 0);
+  await s.runtime.closeTerminal(tag);
+  await s.advance(500);
+  const structural = events.filter((event) => event.type !== 'error' && event.type !== 'notify');
+  assert.ok(structural.length > 0);
+  same(structural.filter((event) => event.id == null).map((event) => event.type), [], 'nenhum evento sem id');
+  assert.ok(structural.some((event) => event.type === 'terminals' && event.id === id));
+  assert.equal(structural.some((event) => event.type === 'sessions'), false, 'a lista inteira nao redesenha');
+});
+
+test('fechar aba mata o PTY, guarda na pilha e a lapide segura o evento atrasado; reabrir retoma o agente', async () => {
+  const conversation = 'ef374958-11c4-4e44-8fce-000000000abc';
+  const s = scenario({ alive: [{ ...mac }] });
+  await s.runtime.hydrate(); await settle();
+  const session = s.runtime.getSession('mac-session');
+  const tag = s.runtime.openTerminal('mac-session'); await settle();
+  const ptyId = s.runtime.getTerminal(tag).ptyId;
+  assert.equal(s.runtime.getTerminal(tag).status, 'running');
+  // O Rust ainda lista o PTY por um tempo depois do kill.
+  const original = s.fixture.invoke.bind(s.fixture);
+  s.fixture.invoke = (cmd, args) => (cmd === 'pty_kill' ? (s.fixture.calls.push({ cmd, args }), Promise.resolve()) : original(cmd, args));
+  assert.equal(await s.runtime.closeTerminal(tag), true);
+  assert.ok(s.fixture.calls.some((call) => call.cmd === 'pty_kill' && call.args.id === ptyId));
+  assert.equal(s.fixture.calls.some((call) => call.cmd === 'pty_forget' && call.args.tag === tag), false, 'historico e retomada ficam para reabrir');
+  assert.equal(s.runtime.getTerminal(tag), null);
+  same(session.terminals.map((terminal) => terminal.id), ['mac-session']);
+  assert.equal(session.activeTerminalId, 'mac-session');
+  same(s.runtime.closedTerminals('mac-session').map((entry) => entry.id), [tag]);
+  await s.advance(3200);
+  s.fixture.listeners.get('pty://exit')?.({ id: ptyId, code: 0 });
+  await s.advance(3200);
+  assert.equal(s.runtime.getTerminal(tag), null, 'a lista atrasada nao ressuscita a aba');
+  assert.equal(session.terminals.length, 1);
+  assert.equal(s.runtime.getState().sessions.length, 1, 'nem vira sessao propria');
+  // O PTY some da lista; a aba volta pela pilha, com a mesma tag.
+  s.fixture.alive = s.fixture.alive.filter((info) => info.id !== ptyId);
+  s.fixture.invoke = original;
+  await s.advance(3200);
+  s.fixture.saved = { [tag]: { tag, cwd: '/fixture/mac', historyBytes: 0, resume: { agent: 'Claude Code', sessionId: conversation, command: 'fixture-only', profileKey: 'claude' } } };
+  assert.equal(s.runtime.reopenClosedTerminal('mac-session'), tag);
+  same(s.runtime.closedTerminals('mac-session'), []);
+  assert.equal(session.activeTerminalId, tag);
+  await settle();
+  const back = s.runtime.getTerminal(tag);
+  assert.equal(back.status, 'running');
+  assert.equal(spawnOf(s, tag).session, 'mac-session');
+  spawnOf(s, tag).onOutput.onmessage(new Uint8Array([36, 32]));
+  await s.advance(10000);
+  const resume = s.fixture.calls.filter((call) => call.cmd === 'pty_resume_agent' && !call.args.retry).map((call) => call.args);
+  same(resume, [{ id: back.ptyId, tag, sessionId: conversation }], 'mesma chamada de retomada do Reabrir, com a tag da aba');
+  assert.equal(s.runtime.reopenClosedTerminal('mac-session'), null, 'a pilha esvaziou');
+});
+
+test('a pilha de abas fechadas guarda ate 10 e esquece o historico da que sai', async () => {
+  const s = scenario();
+  await s.runtime.hydrate();
+  const id = s.runtime.openSession('/fixture/mac'); await settle();
+  const tags = [];
+  for (let i = 0; i < 12; i++) { tags.push(s.runtime.openTerminal(id)); await settle(); }
+  for (const tag of tags) assert.equal(await s.runtime.closeTerminal(tag), true);
+  assert.equal(s.runtime.CLOSED_TERMINALS_LIMIT, 10);
+  same(s.runtime.closedTerminals(id).map((entry) => entry.id), tags.slice(2));
+  same(s.fixture.calls.filter((call) => call.cmd === 'pty_forget').map((call) => call.args.tag), tags.slice(0, 2));
+  // Fechar a ultima aba fecha a sessao pelo caminho de sempre, e o disco
+  // esquece todas as tags dela, as da pilha inclusive.
+  assert.equal(await s.runtime.closeTerminal(id), true);
+  assert.equal(s.runtime.getSession(id), null);
+  const forgotten = s.fixture.calls.filter((call) => call.cmd === 'pty_forget').map((call) => call.args.tag);
+  for (const tag of [id, ...tags]) assert.ok(forgotten.includes(tag), tag);
+});
+
+test('adocao: com session conhecida vira aba, sem session vira sessao propria, e terminal de Broto nunca entra', async () => {
+  const first = { ...mac, presentation: { name: 'Mac', subtitle: '', color: null, icon: null, pinned: false, order: 0, revision: 1 } };
+  const tab = { id: 3, pid: 1003, tag: 't_aba', cwd: '/fixture/mac', cols: 80, rows: 24, session: 'mac-session',
+    presentation: { name: 'Mac', subtitle: '', color: null, icon: null, pinned: false, order: 0, tabOrder: 1, title: 'build', session: 'mac-session', revision: 1 } };
+  const broto = { id: 4, pid: 1004, tag: 'broto:abc', cwd: '/home/pessoa', cols: 80, rows: 24, deviceId: 'abc', brotoName: 'Servidor', session: 'mac-session' };
+  const brotoTab = { id: 5, pid: 1005, tag: 't_broto', cwd: '/home/pessoa', cols: 80, rows: 24, deviceId: 'abc', session: 'broto:abc' };
+  for (const alive of [[first, tab, { ...phone }, broto, brotoTab], [brotoTab, tab, broto, { ...phone }, first]]) {
+    const s = scenario({ desktop: false, alive });
+    await s.runtime.hydrate(); await settle();
+    const sessions = s.runtime.getState().sessions;
+    const owner = s.runtime.getSession('mac-session');
+    assert.ok(owner, 'a sessao dona existe');
+    same(owner.terminals.map((terminal) => terminal.id), ['mac-session', 't_aba'], 'abas na ordem publicada');
+    assert.equal(s.runtime.getTerminal('t_aba').title, 'build');
+    assert.ok(s.runtime.getSession('phone-session'), 'PTY sem session vira sessao propria');
+    for (const tag of ['broto:abc', 't_broto']) {
+      const found = s.runtime.findTerminal(tag);
+      assert.ok(found, tag);
+      assert.equal(found.session.terminals.length, 1, `${tag} fica numa sessao de um terminal`);
+      assert.notEqual(found.session.id, 'mac-session');
+    }
+    assert.equal(sessions.length, 4);
+  }
+  // No computador, o PTY de uma aba que o armazenamento ainda nao conhecia
+  // tambem volta para a sessao dele.
+  const s = scenario({ alive: [{ ...mac }, { ...tab, presentation: undefined }], saved: [{ id: 'mac-session', cwd: '/fixture/mac' }] });
+  await s.runtime.hydrate(); await settle();
+  same(s.runtime.getSession('mac-session').terminals.map((terminal) => terminal.id), ['mac-session', 't_aba']);
+  assert.equal(s.runtime.getState().sessions.length, 1);
+});
+
+test('revealTerminal seleciona a sessao dona e ativa a aba pela tag', async () => {
+  const s = scenario({ alive: [{ ...mac }, { ...phone }] });
+  await s.runtime.hydrate(); await settle();
+  const tag = s.runtime.openTerminal('phone-session', { activate: false }); await settle();
+  s.runtime.selectSession('mac-session');
+  assert.equal(s.runtime.getSession('phone-session').activeTerminalId, 'phone-session');
+  assert.equal(s.runtime.revealTerminal(tag), true);
+  assert.equal(s.runtime.getState().selectedId, 'phone-session');
+  assert.equal(s.runtime.getSession('phone-session').activeTerminalId, tag);
+  assert.equal(s.runtime.revealTerminal('mac-session'), true);
+  assert.equal(s.runtime.getState().selectedId, 'mac-session');
+  assert.equal(s.runtime.revealTerminal('nao-existe'), false);
+  const desktopApp = readFileSync(new URL('../src/desktop/DesktopApp.jsx', import.meta.url), 'utf8');
+  assert.match(desktopApp, /onFocusSession\(\(tag\) => \{\n\s+navigate\('terminais'\);\n\s+import\('..\/terminals\/runtime\.js'\)\.then\(\(runtime\) => runtime\.revealTerminal\?\.\(tag\)\)/, 'a Barra de IA chega pela tag do terminal');
+});
+
+test('trocar de aba move o elemento e o WebGL, sem recriar o xterm', async () => {
+  const s = scenario();
+  await s.runtime.hydrate();
+  const id = s.runtime.openSession('/fixture/mac'); await settle();
+  const tag = s.runtime.openTerminal(id, { activate: false }); await settle();
+  const area = host();
+  s.runtime.hostTerminal(id, area); await settle();
+  const first = s.runtime.getTerminal(id);
+  const second = s.runtime.getTerminal(tag);
+  const terms = [first.term, second.term];
+  assert.ok(first.webgl);
+  assert.equal(second.webgl, null, 'aba estacionada sem WebGL');
+  s.runtime.activateTerminal(tag);
+  assert.equal(first.webgl, null);
+  assert.ok(second.webgl);
+  assert.equal(second.host, area);
+  assert.equal(first.host, null);
+  s.runtime.activateTerminal(id);
+  same([first.term, second.term], terms, 'nenhum xterm recriado');
+  assert.equal(allTerminals(s).filter((terminal) => terminal.webgl).length, 1, 'WebGL so na aba a vista');
+});
+
+// Saida continua numa aba fora da vista, com N terminais e com 10 vezes N.
+// Conta eventos e leituras do Rust, nunca tempo de relogio.
+async function redrawCount(perSession) {
+  const ids = ['um', 'dois', 'tres'];
+  const alive = [];
+  let pty = 0;
+  ids.forEach((id) => {
+    for (let i = 0; i < perSession; i++) {
+      pty += 1;
+      const tag = i === 0 ? id : `t_${id}_${i}`;
+      alive.push({ id: pty, pid: 5000 + pty, tag, cwd: `/fixture/${id}`, cols: 80, rows: 24, ...(i ? { session: id } : {}) });
+    }
+  });
+  const busy = alive.filter((info) => info.cwd === '/fixture/dois').at(-1);
+  const s = scenario({ alive });
+  s.fixture.metrics = alive.map((info) => ({ id: info.id, tag: info.tag, available: true, cpuPercent: 0, memoryBytes: 1048576, processes: 1,
+    foreground: info === busy ? { pid: 9000, name: 'npm', command: 'npm run build', agent: null, stopped: false, cwd: busy.cwd } : null }));
+  await s.runtime.hydrate(); await settle();
+  s.runtime.selectSession('um');
+  s.runtime.hostTerminal('um', host()); await settle();
+  await s.advance(5000);
+  assert.equal(allTerminals(s).length, ids.length * perSession);
+  assert.ok(s.runtime.getTerminal(busy.tag).activity?.foreground, 'a aba ocupada tem processo em primeiro plano');
+  const events = [];
+  s.runtime.subscribe((event) => events.push(event));
+  const before = s.fixture.calls.length;
+  const channel = s.fixture.calls.filter((call) => call.cmd === 'pty_attach' && call.args.id === busy.id).at(-1).args.onOutput;
+  for (let i = 0; i < 100; i++) { channel.onmessage(new Uint8Array([120])); await s.advance(50); }
+  await s.advance(5000);
+  const reads = {};
+  s.fixture.calls.slice(before).forEach((call) => { reads[call.cmd] = (reads[call.cmd] || 0) + 1; });
+  const count = (filter) => events.filter(filter).length;
+  return {
+    sessions: count((event) => event.type === 'sessions'),
+    neighbours: count((event) => event.id != null && event.id !== 'dois' && event.id !== busy.tag && event.sessionId !== 'dois'),
+    otherTabs: count((event) => event.type === 'terminal' && event.id !== busy.tag),
+    ownCard: count((event) => event.type === 'activity' && event.id === 'dois'),
+    ownTab: count((event) => event.type === 'terminal' && event.id === busy.tag),
+    reads: { pty_list: reads.pty_list || 0, pty_metrics: reads.pty_metrics || 0, ai_usage: reads.ai_usage || 0 },
+  };
+}
+
+test('saida numa aba fora da vista nao redesenha a lista nem os vizinhos, igual com N e com 10 vezes N terminais', async (t) => {
+  const small = await redrawCount(1);
+  const large = await redrawCount(10);
+  t.diagnostic(`N=3 ${JSON.stringify(small)} 10N=30 ${JSON.stringify(large)}`);
+  for (const result of [small, large]) {
+    assert.equal(result.sessions, 0, 'a lista inteira nao redesenha');
+    assert.equal(result.neighbours, 0, 'nenhum card ou aba vizinha redesenha');
+    assert.equal(result.otherTabs, 0);
+    assert.ok(result.ownCard > 0, 'o card da sessao acompanha a aba ocupada');
+    // Cinco segundos de saida e mais cinco de silencio: dois por segundo da
+    // saida, mais o relogio do tempo decorrido, como hoje.
+    assert.ok(result.ownCard <= 25, `card redesenhou ${result.ownCard} vezes`);
+  }
+  same(large, small, 'o custo nao cresce com o numero de terminais');
 });

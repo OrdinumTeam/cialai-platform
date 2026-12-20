@@ -16,6 +16,7 @@ import { ArrowRight, Bell, CheckCircle2, EllipsisVertical, Folder, Pin, Power, X
 import { fmtCpu, fmtElapsed, fmtMemory, shortPath } from '../files.js';
 import { describe, runningLabel, sessionProfileLabel } from '../runtime.js';
 import { sessionAccentStyle } from '../session-accent.js';
+import { sessionSummary } from '../session-terminals.js';
 import { useRuntimeEvents } from '../hooks.js';
 import { sessionPhase } from '../phone-session-list.js';
 import ActivityIndicator from './ActivityIndicator.jsx';
@@ -39,16 +40,20 @@ function PhoneSessionCard({ session, onSelect, onMenu, onClose }) {
   const cancelLongPress = () => { if (longPress.current) { clearTimeout(longPress.current); longPress.current = null; } };
   useEffect(() => cancelLongPress, []);
 
-  const status = describe(session);
+  // O resumo da sessao: o terminal mais urgente, e CPU e memoria somadas. Com
+  // um terminal so, e ele, e o card sai igual ao de antes.
+  const summary = sessionSummary(session);
+  const terminal = summary.terminal;
+  const status = describe(terminal);
   const phase = sessionPhase(status);
-  const running = runningLabel(session);
-  const activity = session.activity;
+  const running = runningLabel(terminal);
+  const activity = terminal.activity;
   const profileLabel = running?.agent ? sessionProfileLabel(activity) : null;
-  const live = session.status === 'running';
-  const cpu = live && activity?.available && activity.cpu != null ? fmtCpu(activity.cpu) : null;
-  const memory = live && activity?.available && activity.memory > 0 ? fmtMemory(activity.memory) : null;
+  const live = terminal.status === 'running';
+  const cpu = live && summary.metrics.available && summary.metrics.cpu != null ? fmtCpu(summary.metrics.cpu) : null;
+  const memory = live && summary.metrics.available && summary.metrics.memory > 0 ? fmtMemory(summary.metrics.memory) : null;
   const measuring = live && !activity;
-  const elapsed = session.jobStartedAt && live && !running?.background ? fmtElapsed(Date.now() - session.jobStartedAt) : null;
+  const elapsed = terminal.jobStartedAt && live && !running?.background ? fmtElapsed(Date.now() - terminal.jobStartedAt) : null;
   // Sessão estacionada: viva no computador, com a ponte de pé, só sem o
   // terminal anexado nesta página. É o estado normal de toda sessão fora da
   // tela, então não leva aviso nenhum; a pílula de desconectada que havia aqui
@@ -58,7 +63,7 @@ function PhoneSessionCard({ session, onSelect, onMenu, onClose }) {
 
   // Encerramento e falha já aparecem no estado escrito; o resto da atenção
   // ganha uma linha própria, como no computador.
-  const attention = session.attention && session.attention.kind !== 'exited' && session.attention.kind !== 'error' ? session.attention : null;
+  const attention = terminal.attention && terminal.attention.kind !== 'exited' && terminal.attention.kind !== 'error' ? terminal.attention : null;
   // `session-scope` com as variáveis inline: o card fica com o tom da sessão
   // e nunca herda o de outra. A barra lateral aparece em todo card.
   const classes = ['phone-session', 'session-scope', `phone-session--${phase}`];
@@ -107,11 +112,11 @@ function PhoneSessionCard({ session, onSelect, onMenu, onClose }) {
       <div className={`phone-session__agent${running?.agent ? ' is-agent' : ''}`}>{agent}</div>
       {profileLabel ? <div className="phone-session__profile"><span className="terminais-card__profile" title={translate('terminal.session.profile', { profile: profileLabel })}>{profileLabel}</span></div> : null}
       <div className="phone-session__dir"><Folder size={13} strokeWidth={1.8} aria-hidden="true" /><span>{shortPath(session.cwd)}</span></div>
-      {session.status === 'error' && onClose ? <button type="button" className="phone-session__close btn btn-quiet" onClick={(event) => { event.stopPropagation(); onClose(session); }}>
+      {terminal.status === 'error' && onClose ? <button type="button" className="phone-session__close btn btn-quiet" onClick={(event) => { event.stopPropagation(); onClose(session); }}>
         <Power size={16} strokeWidth={2} aria-hidden="true" />{translate('terminal.menu.closeSession')}
       </button> : null}
       <div className="phone-session__state">
-        <span className={`phone-session__status phone-session__status--${status.tone}`} title={session.status === 'error' ? session.error : undefined}>{status.label}</span>
+        <span className={`phone-session__status phone-session__status--${status.tone}`} title={terminal.status === 'error' ? terminal.error : undefined}>{status.label}</span>
         {elapsed ? <span className="phone-session__elapsed">{elapsed}</span> : null}
       </div>
       {attention ? (

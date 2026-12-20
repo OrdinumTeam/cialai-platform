@@ -51,13 +51,21 @@ for (const [body, current, legacy] of [
   assert.ok(body.includes(current), `Missing current storage key: ${current}`);
   assert.ok(body.includes(legacy), `Missing one-time migration source: ${legacy}`);
 }
+// Versao 3 das sessoes, com terminais: o texto da versao 2 fica guardado uma
+// vez antes da primeira gravacao, no computador e no celular.
+for (const backup of ['cialai_terminals_v2', 'cialai_terminals_phone_v2']) {
+  assert.ok(runtime.includes(`'${backup}'`), `Missing version 2 backup key: ${backup}`);
+}
+const store = read(`${source}/terminals/session-store.js`);
+assert.match(store, /export const STORE_VERSION = 3;/, 'Session storage is version 3');
+assert.match(store, /parsed\.version === 2/, 'Version 2 sessions are converted');
 assert.match(read(`${source}/lib/shell.js`), /__CIALAI_SHELL__/);
 assert.match(read(`${source}/desktop/main.jsx`), /cialai_selftest/);
 // A plataforma continua sendo pedida antes de montar, mas com prazo: um
 // `await initPlatform()` solto trava a interface quando a promessa não resolve.
 assert.match(read(`${source}/desktop/main.jsx`), /Promise\.race\(\[\s*initPlatform\(\)/);
 assert.match(runtime, /info\.shellFlavor/);
-assert.match(runtime, /shellQuote\(path, session\.shellFlavor\)/);
+assert.match(runtime, /shellQuote\(path, terminal\.shellFlavor\)/);
 assert.match(read(`${source}/desktop/Sidebar.jsx`), /cialai_groups_closed/);
 
 const manifest = JSON.parse(read(`${ui}/package.json`));

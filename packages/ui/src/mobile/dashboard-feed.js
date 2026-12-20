@@ -11,6 +11,7 @@ import * as remote from '../lib/remote.js';
 import { isMobileShell, postDashboard } from '../lib/shell.js';
 import { getRecent, getState, hydrate, isDemo, isViewed, subscribe } from '../terminals/runtime.js';
 import { buildDashboardSnapshot } from './dashboard-snapshot.js';
+import { sessionSummary } from '../terminals/session-terminals.js';
 import { sessionBadges } from './notice-badges.js';
 
 const SNAPSHOT_MS = 60_000;
@@ -21,15 +22,19 @@ const SESSIONS_DEBOUNCE_MS = 2000;
 const ATTENTION_DEBOUNCE_MS = 500;
 
 // O que, numa sessao, muda o aviso: o sino ou o fim de processo, a vez do
-// agente e se a pessoa esta olhando a sessao.
+// agente e se a pessoa esta olhando a sessao. Com varios terminais, vale o
+// terminal mais urgente, o mesmo do card.
 export function attentionSignature(sessions, viewed = () => false) {
-  return (Array.isArray(sessions) ? sessions : []).map((session) => [
-    session.id,
-    session.attention?.at || '',
-    session.agentTurn?.state || '',
-    session.agentTurn?.waitingFor || '',
-    viewed(session) ? 1 : 0,
-  ].join(':')).join('|');
+  return (Array.isArray(sessions) ? sessions : []).map((session) => {
+    const terminal = sessionSummary(session).terminal || session;
+    return [
+      session.id,
+      terminal.attention?.at || '',
+      terminal.agentTurn?.state || '',
+      terminal.agentTurn?.waitingFor || '',
+      viewed(session) ? 1 : 0,
+    ].join(':');
+  }).join('|');
 }
 
 export function startDashboardFeed() {

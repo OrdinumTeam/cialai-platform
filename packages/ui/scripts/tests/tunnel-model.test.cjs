@@ -27,9 +27,11 @@ test('as preferencias de rede ficam sem servidor, usuario ou chave', async () =>
   });
 
   assert.deepEqual(normalized, { desktopName: 'Mac do Estúdio', requireApproval: true, keepAwakeWhilePaired: true });
-  assert.deepEqual(normalizeNetworkPreferences(null), { desktopName: null, requireApproval: false, keepAwakeWhilePaired: false });
+  assert.deepEqual(normalizeNetworkPreferences(null), { desktopName: null, requireApproval: true, keepAwakeWhilePaired: false }, 'Sem escolha, confirmar o celular novo vem ligado');
+  assert.equal(normalizeNetworkPreferences({ requireApproval: false }).requireApproval, false, 'Quem desligou a confirmacao continua com ela desligada');
   assert.deepEqual(netStartArgs(normalized), { desktopName: 'Mac do Estúdio', requireApproval: true });
-  assert.deepEqual(netStartArgs({}, 'MacBook de Ana'), { desktopName: 'MacBook de Ana', requireApproval: false });
+  assert.deepEqual(netStartArgs({}, 'MacBook de Ana'), { desktopName: 'MacBook de Ana', requireApproval: true });
+  assert.deepEqual(netStartArgs({ requireApproval: false }, 'MacBook de Ana'), { desktopName: 'MacBook de Ana', requireApproval: false });
   assert.deepEqual(Object.keys(netStartArgs({})), ['desktopName', 'requireApproval'], 'net.start nao leva parametros de rede da interface');
   assert.equal(cleanDesktopName('Estúdio '.repeat(10)).length, 47);
   assert.equal(cleanDesktopName('Mac\tdo\nEstúdio'), 'Mac do Estúdio');

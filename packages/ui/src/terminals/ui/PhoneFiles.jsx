@@ -3,10 +3,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Eye, File, Folder, FolderOpen, RefreshCw } from 'lucide-react';
 import { invoke } from '../../lib/native.js';
 import { translate, useI18n } from '../../shared/i18n.js';
+import { activeTerminal } from '../session-terminals.js';
 
 // The server derives the allowed root from the PTY. Never send a client root.
 export default function PhoneFiles({ session, path, preview, onPreview }) {
   useI18n();
+  // A raiz e a do PTY do terminal ativo da sessao.
+  const ptyId = activeTerminal(session)?.ptyId;
   const [nodes, setNodes] = useState({});
   const [expanded, setExpanded] = useState(new Set(['']));
   const [revision, setRevision] = useState(0);
@@ -15,20 +18,20 @@ export default function PhoneFiles({ session, path, preview, onPreview }) {
   useEffect(() => {
     const token = ++generation.current;
     setNodes({});
-    invoke('pty_files_list', { id: session.ptyId, path: '' }).then(value => {
+    invoke('pty_files_list', { id: ptyId, path: '' }).then(value => {
       if (token === generation.current) setNodes({ '': { value } });
     }).catch(error => { if (token === generation.current) setNodes({ '': { error: error.message } }); });
     return () => { generation.current += 1; };
-  }, [session.ptyId, revision]);
+  }, [ptyId, revision]);
   useEffect(() => {
     if (!preview) return undefined;
     let active = true;
     setFile(null);
-    invoke('pty_file_read', { id: session.ptyId, path }).then(value => {
+    invoke('pty_file_read', { id: ptyId, path }).then(value => {
       if (active) setFile({ ...value, path });
     }).catch(error => { if (active) setFile({ error: error.message, path }); });
     return () => { active = false; };
-  }, [session.ptyId, path, preview]);
+  }, [ptyId, path, preview]);
   async function toggle(entry) {
     const next = new Set(expanded);
     if (next.has(entry.path)) next.delete(entry.path); else next.add(entry.path);
@@ -37,7 +40,7 @@ export default function PhoneFiles({ session, path, preview, onPreview }) {
     const token = generation.current;
     setNodes(current => ({ ...current, [entry.path]: { loading: true } }));
     try {
-      const value = await invoke('pty_files_list', { id: session.ptyId, path: entry.path });
+      const value = await invoke('pty_files_list', { id: ptyId, path: entry.path });
       if (token === generation.current) setNodes(current => ({ ...current, [entry.path]: { value } }));
     } catch (error) { if (token === generation.current) setNodes(current => ({ ...current, [entry.path]: { error: error.message } })); }
   }

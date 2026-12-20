@@ -14,6 +14,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bell, ChevronsDownUp, ChevronsUpDown, Plus, RotateCcw, Search, UserRound, X } from 'lucide-react';
 import SessionCard from './SessionCard.jsx';
 import { deliverPaths, moveSession, moveSessionBy, setAllCollapsed } from '../runtime.js';
+import { activeTerminal } from '../session-terminals.js';
 import { beginDrag, inside, onDrag } from '../drag.js';
 import { shortPath } from '../files.js';
 import { onNativeDragDrop } from '../../lib/native.js';
@@ -103,7 +104,7 @@ export default function SessionsPane({
     moveSession(event.id, next && dragged && next.pinned === dragged.pinned ? next.id : null);
   }), [targetAt]);
 
-  // Soltar um arquivo ou pasta num card manda o caminho para o terminal
+  // Soltar um arquivo ou pasta num card manda o caminho para o terminal ativo
   // daquela sessao e a traz para frente, venha do explorador ou do Finder.
   // So sessoes com shell vivo aceitam; as outras nem destacam.
   const runningCardAt = useCallback((x, y) => {
@@ -111,9 +112,12 @@ export default function SessionsPane({
     const node = document.elementFromPoint(x, y)?.closest?.('[data-session-id]');
     const id = node?.getAttribute('data-session-id');
     const session = id ? stateRef.current.sessions.find((item) => item.id === id) : null;
-    return session && session.status === 'running' ? session.id : null;
+    return session && activeTerminal(session)?.status === 'running' ? session.id : null;
   }, []);
-  const deliver = useCallback((id, paths) => { deliverPaths(id, paths); }, []);
+  const deliver = useCallback((id, paths) => {
+    const session = stateRef.current.sessions.find((item) => item.id === id);
+    deliverPaths(session ? activeTerminal(session).id : id, paths);
+  }, []);
   useEffect(() => onDrag((event) => {
     if (event.kind !== 'path') return;
     if (event.type === 'end' || event.type === 'cancel') { setPathTarget(null); return; }

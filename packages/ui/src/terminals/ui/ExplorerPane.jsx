@@ -29,6 +29,7 @@ import { explorerEditAction, isExplorerDeleteShortcut } from '../shortcut-action
 import { actionPaths, clickSelection } from '../explorer-select.js';
 import { getLocale, translate, useI18n } from '../../shared/i18n.js';
 import { sessionAccentStyle } from '../session-accent.js';
+import { activeTerminal } from '../session-terminals.js';
 
 // Linhas novas que entram escalonadas na arvore; acima disso nenhuma anima.
 const FRESH_ROWS_LIMIT = 60;
@@ -96,7 +97,8 @@ export default function ExplorerPane({ session, onOpenFile, onOpenDiff, onNewSes
     redoRef.current = [];
   }, [sessionId, root]);
   useRuntimeEvents(['explorer'], sessionId);
-  const readCwd = useCallback(() => session.activity?.shellCwd || null, [session]);
+  // O explorador segue o shell do terminal ativo da sessao.
+  const readCwd = useCallback(() => activeTerminal(session)?.activity?.shellCwd || null, [session]);
   const shellCwd = useRuntimeValue(['activity'], sessionId, readCwd);
   const [, setRender] = useState(0);
   const rerender = useCallback(() => setRender((value) => value + 1), []);

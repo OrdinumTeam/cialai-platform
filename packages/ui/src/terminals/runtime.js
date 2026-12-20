@@ -6,15 +6,29 @@
 // selecionado; os demais ficam estacionados num contenedor fora da tela, onde
 // o xterm pausa a renderizacao sozinho mas continua consumindo a saida.
 //
-// A sessao pertence ao gerenciador de processos no Rust. Selecionar outro
-// card muda apenas o que esta sendo exibido: o shell, o historico, a posicao
-// de rolagem e o comando digitado ficam na instancia do xterm de cada sessao.
+// A sessao e a pasta: nome, subtitulo, cor, icone, editor, explorador e uma
+// lista ordenada de terminais, com um deles ativo. Cada terminal tem a propria
+// tag e, por ela, o proprio PTY no Rust, xterm, historico, metricas e
+// retomada. O primeiro terminal usa como tag o id da sessao, que e o que
+// mantem historico e retomada das sessoes de antes das abas. A leitura de uma
+// sessao pela interface passa por `activeTerminal` e `sessionSummary`, em
+// session-terminals.js.
+//
+// O terminal pertence ao gerenciador de processos no Rust. Selecionar outro
+// card ou outra aba muda apenas o que esta sendo exibido: o shell, o
+// historico, a posicao de rolagem e o comando digitado ficam na instancia do
+// xterm de cada terminal.
 //
 // Eventos, sempre tipados para cada componente redesenhar so o que lhe cabe:
 // - `sessions`: lista, ordem, selecao, nome, subtitulo, cor, fixacao e
 //   estados que mudam a lista, como desconectada.
-// - `activity` com `id`: metricas, primeiro plano, saida recente e atencao de
-//   uma sessao. So o card e o cabecalho dessa sessao redesenham.
+// - `activity` com `id` da sessao: metricas, primeiro plano, saida recente e
+//   atencao do terminal ativo ou do resumo do card. So o card e o cabecalho
+//   dessa sessao redesenham.
+// - `terminal` com `id` da tag e `sessionId`: o mesmo, de um terminal so, para
+//   a aba e o chip dele.
+// - `terminals` com `id` da sessao: abrir, fechar, renomear, reordenar e trocar
+//   de aba.
 // - `editor` e `explorer` com `id`: abas e arvore de uma sessao.
 // - `error`, `notify` e `theme`: mensagens e tema.
 // A saida do terminal nunca redesenha a lista inteira: com o shell em prompt
@@ -80,11 +94,19 @@ import { ORGANIZATION_COLORS as SESSION_COLORS } from '../lib/organization-color
 import { demoParam } from '../lib/demo.js';
 import { validIcon } from './session-icons.js';
 import { resolveSessionAccent } from './session-accent.js';
+import { activeTerminal, sessionSummary, sessionTerminals, turnMark } from './session-terminals.js';
+import { cleanAgent, cleanTitle, emptyStore, parseStore, storeText, validTag } from './session-store.js';
 export { SESSION_COLORS };
+export { activeTerminal, sessionSummary, sessionTerminals };
 
 const STORAGE_KEY = isPhone() ? 'cialai_terminals_phone' : 'cialai_terminals';
 const LEGACY_STORAGE_KEY = isPhone() ? 'oc_terminals_phone' : 'oc_terminals';
+// O texto da versão 2 fica aqui uma vez, antes da primeira gravação na
+// versão 3. Voltar para a 0.7.x não é automático, mas o dado não se perde.
+const BACKUP_STORAGE_KEY = isPhone() ? 'cialai_terminals_phone_v2' : 'cialai_terminals_v2';
 const RECENT_LIMIT = 10;
+// Abas fechadas que ainda podem voltar, por sessão, só na memória.
+export const CLOSED_TERMINALS_LIMIT = 10;
 // Confirmacao de bytes consumidos: em blocos de 32 KB, ou depois de 100 ms
 // para lotes pequenos nao ficarem presos.
 const ACK_THRESHOLD = 32 * 1024;
@@ -112,6 +134,12 @@ const MOUSE_REPORT = /^\x1b\[M/;
 
 const state = {
   sessions: new Map(),
+  // Terminais vivos de todas as sessoes, pela tag.
+  terminals: new Map(),
+  // Lapides: tags fechadas de proposito cujo PTY ainda pode aparecer na lista
+  // do Rust. Um evento atrasado desse PTY nao ressuscita a aba. A lapide sai
+  // quando o PTY some da lista.
+  tombstones: new Map(),
   order: [],
   selectedId: null,
   hydrated: false,
@@ -155,6 +183,7 @@ const state = {
   pendingNewFile: false,
   closeHandler: null,
   hostElement: null,
+  // Tag do terminal hospedado na area central.
   hostedId: null,
   demo: false,
   // Observadores de arquivos por caminho, com contagem de sessoes.
@@ -196,6 +225,34 @@ function emitSessions() { emitSoon({ type: 'sessions' }); }
 function emitEditor(session) { emitSoon({ type: 'editor', id: session.id }); }
 function emitExplorer(session) { emitSoon({ type: 'explorer', id: session.id }); }
 function emitActivity(session) { emitSoon({ type: 'activity', id: session.id }); }
+function emitTerminals(session) { emitSoon({ type: 'terminals', id: session.id }); }
+
+// Mudou o que um terminal mostra. A aba e o chip dele recebem `terminal`; a
+// sessao recebe `activity` quando o terminal e o ativo, quando e o do resumo
+// do card ou quando o resumo mudou. A saida de uma aba fora da vista nao
+// redesenha o card vizinho nem as outras abas.
+function emitTerminalActivity(terminal) {
+  emitSoon({ type: 'terminal', id: terminal.id, sessionId: terminal.sessionId });
+  const session = sessionOf(terminal);
+  if (!session) return;
+  if (session.terminals.length === 1 || session.activeTerminalId === terminal.id) {
+    emitActivity(session);
+    return;
+  }
+  if (refreshSummary(session) || session.summaryId === terminal.id) emitActivity(session);
+}
+
+// Guarda o que o card mostra da sessao com varias abas: o terminal mais
+// urgente, o estado dele e CPU e memoria somadas, como texto. Devolve true
+// quando mudou.
+function refreshSummary(session) {
+  const summary = sessionSummary(session);
+  const key = `${summary.terminal?.id || ''}|${summary.state}|${shownMetrics(summary.metrics)}`;
+  session.summaryId = summary.terminal?.id || null;
+  if (key === session.summaryKey) return false;
+  session.summaryKey = key;
+  return true;
+}
 export function emitBrowserEvent(id) { emitSoon({ type: 'browser', id }); }
 export function emitDocgraphEvent(id) { emitSoon({ type: 'docgraph', id }); }
 
@@ -226,6 +283,9 @@ export function isDemo() {
 
 /* ── persistencia ─────────────────────────────────────────────────── */
 
+// A versao 2 e a 1 chegam convertidas para a 3 por session-store.js. O texto
+// lido viaja junto, para a copia de seguranca da versao 2 e para a regra da
+// versao desconhecida.
 function readStore() {
   try {
     let raw = localStorage.getItem(STORAGE_KEY);
@@ -233,27 +293,9 @@ function readStore() {
       raw = localStorage.getItem(LEGACY_STORAGE_KEY);
       if (raw != null) localStorage.setItem(STORAGE_KEY, raw);
     }
-    const parsed = JSON.parse(raw || 'null');
-    if (parsed && parsed.version === 2) {
-      return {
-        version: 2,
-        sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-        selectedId: typeof parsed.selectedId === 'string' ? parsed.selectedId : null,
-        recent: Array.isArray(parsed.recent) ? parsed.recent : [],
-      };
-    }
-    // Formato da grade antiga: so as pastas. Viram sessoes sem nome proprio.
-    if (parsed && parsed.version === 1) {
-      const panels = Array.isArray(parsed.panels) ? parsed.panels : [];
-      return {
-        version: 2,
-        sessions: panels.filter((panel) => panel && typeof panel.cwd === 'string').map((panel) => ({ cwd: panel.cwd })),
-        selectedId: null,
-        recent: Array.isArray(parsed.recent) ? parsed.recent : [],
-      };
-    }
+    return parseStore(raw);
   } catch (_error) { /* sem storage */ }
-  return { version: 2, sessions: [], selectedId: null, recent: [] };
+  return emptyStore();
 }
 
 // Ultimo conteudo gravado. A varredura de 3 s pede `persist` sempre, como rede
@@ -261,13 +303,29 @@ function readStore() {
 // de fato chega ao armazenamento.
 let storedJson = null;
 
+// Uma versao que este codigo nao conhece e de um Cialai mais novo: nunca e
+// sobrescrita. Antes da primeira gravacao por cima da versao 2, o texto dela
+// fica guardado uma vez.
 function writeStore(store) {
+  if (store.format === 'unknown') return;
   try {
-    const json = JSON.stringify(store);
+    const json = storeText(store);
     if (json === storedJson) return;
+    if (store.format === 'v2' && store.raw != null && localStorage.getItem(BACKUP_STORAGE_KEY) == null) {
+      localStorage.setItem(BACKUP_STORAGE_KEY, store.raw);
+    }
     localStorage.setItem(STORAGE_KEY, json);
     storedJson = json;
   } catch (_error) { /* sem storage */ }
+}
+
+function serializeTerminal(terminal) {
+  return {
+    id: terminal.id,
+    title: terminal.title,
+    customTitle: terminal.customTitle,
+    agent: terminal.agent,
+  };
 }
 
 function serializeSession(session) {
@@ -303,7 +361,25 @@ function serializeSession(session) {
     docgraph: {
       open: session.editor.tabs.some((tab) => tab.kind === 'docgraph') || Boolean(session.docgraph?.restoreOpen),
     },
+    // As abas, na ordem da fileira. A pilha de abas fechadas fica so na
+    // memoria.
+    terminals: session.terminals.map(serializeTerminal),
+    activeTerminalId: session.activeTerminalId,
   };
+}
+
+// Campos de aba da apresentacao, so quando dizem algo. Ausentes, o Rust
+// entende o terminal como a propria sessao, na primeira posicao e sem titulo
+// proprio, que e exatamente a sessao de antes das abas: quem nao usa abas
+// publica o mesmo de sempre. `session` so vai para a aba cuja tag difere do
+// id da sessao, e nunca para um Broto, cuja tag tem dois-pontos.
+function tabPresentation(session, terminal, tabOrder) {
+  const fields = {};
+  if (terminal.id !== session.id && validTag(session.id)) fields.session = session.id;
+  if (tabOrder > 0) fields.tabOrder = Math.min(tabOrder, 9999);
+  const title = terminal.customTitle ? cleanTitle(terminal.title) : '';
+  if (title) fields.title = title;
+  return fields;
 }
 
 let persistTimer = null;
@@ -319,21 +395,25 @@ export function persist() {
     // lados publicam. Cada um so manda o que mudou localmente, e a revisao que
     // volta e guardada: quem le adota a apresentacao quando a revisao recebida
     // e maior que a conhecida, entao um `persist` do computador nao desfaz um
-    // nome dado pelo celular.
+    // nome dado pelo celular. Cada terminal publica a apresentacao da sessao
+    // dele, com os campos da propria aba.
     if (hasBridge() && !state.demo) state.order.forEach((id, order) => {
       const session = state.sessions.get(id);
-      if (session?.ptyId == null) return;
-      const presentation = { name: session.name, subtitle: session.subtitle, color: session.color, icon: session.icon, pinned: session.pinned, order };
-      const identity = terminalIdentity(session);
-      const signature = JSON.stringify([identity, presentation]);
-      if (session.publishedPresentation === signature) return;
-      const request = {};
-      session.presentationRequest = request;
-      invoke('pty_presentation', { id: session.ptyId, presentation }).then((revision) => {
-        if (session.presentationRequest !== request || terminalIdentity(session) !== identity) return;
-        session.publishedPresentation = signature;
-        if (typeof revision === 'number') session.presentationRevision = revision;
-      }).catch(() => {});
+      if (!session) return;
+      session.terminals.forEach((terminal, tabOrder) => {
+        if (terminal.ptyId == null) return;
+        const presentation = { name: session.name, subtitle: session.subtitle, color: session.color, icon: session.icon, pinned: session.pinned, order, ...tabPresentation(session, terminal, tabOrder) };
+        const identity = terminalIdentity(terminal);
+        const signature = JSON.stringify([identity, presentation]);
+        if (terminal.publishedPresentation === signature) return;
+        const request = {};
+        terminal.presentationRequest = request;
+        invoke('pty_presentation', { id: terminal.ptyId, presentation }).then((revision) => {
+          if (terminal.presentationRequest !== request || terminalIdentity(terminal) !== identity) return;
+          terminal.publishedPresentation = signature;
+          if (typeof revision === 'number') terminal.presentationRevision = revision;
+        }).catch(() => {});
+      });
     });
   }, 120);
 }
@@ -350,9 +430,64 @@ export function getRecent() {
 
 /* ── sessoes ──────────────────────────────────────────────────────── */
 
-function newId() {
+// `s_` para sessao e `t_` para as abas seguintes, com o mesmo gerador. O
+// resultado cabe em `valid_tag` do journal.rs. Uma tag nunca e reaproveitada.
+function newId(prefix = 's') {
   const random = Math.random().toString(36).slice(2, 8);
-  return `s_${Date.now().toString(36)}${random}`;
+  return `${prefix}_${Date.now().toString(36)}${random}`;
+}
+
+// Tag nova de aba. Nunca repete uma em uso, uma de sessao, uma com lapide ou
+// uma da pilha de abas fechadas, que ainda pode voltar.
+function newTerminalTag() {
+  const taken = (tag) => state.terminals.has(tag) || state.sessions.has(tag) || state.tombstones.has(tag)
+    || [...state.sessions.values()].some((session) => session.closedTerminals.some((entry) => entry.id === tag));
+  let tag = newId('t');
+  while (taken(tag)) tag = newId('t');
+  return tag;
+}
+
+// Sessao dona de um terminal.
+function sessionOf(terminal) {
+  return terminal ? state.sessions.get(terminal.sessionId) || null : null;
+}
+
+// O terminal ainda e o mesmo objeto registrado: fechado ou trocado, nao.
+function isLive(terminal) {
+  return Boolean(terminal) && state.terminals.get(terminal.id) === terminal;
+}
+
+// As funcoes de terminal recebem a tag. A tag vale primeiro: a primeira aba
+// tem tag igual ao id da sessao, e e ela que essa tag aponta mesmo com outra
+// aba ativa. Um id de sessao que nao e tag de terminal nenhum, como o de uma
+// sessao cuja primeira aba fechou, vale o terminal ativo dela. Para o
+// terminal a vista, a interface passa `activeTerminal(session).id`; numa
+// sessao de um terminal so, isso e o proprio id da sessao.
+function resolveTerminal(id) {
+  if (!id) return null;
+  return state.terminals.get(id) || activeTerminal(state.sessions.get(id)) || null;
+}
+
+// O terminal ativo da sessao escolhida.
+function selectedTerminal() {
+  return activeTerminal(state.sessions.get(state.selectedId)) || null;
+}
+
+// A tag dada ou, sem ela, o terminal ativo da sessao escolhida.
+function targetTerminal(id) {
+  return id ? resolveTerminal(id) : selectedTerminal();
+}
+
+export function getTerminal(tag) {
+  return state.terminals.get(tag) || null;
+}
+
+// A sessao e o terminal de uma tag, ou null.
+export function findTerminal(tag) {
+  const terminal = state.terminals.get(tag);
+  if (!terminal) return null;
+  const session = sessionOf(terminal);
+  return session ? { session, terminal } : null;
 }
 
 function messageOf(error) {
@@ -386,8 +521,8 @@ const WHEEL_MAX = 8;
 const WHEEL_RAMP = 1.28;
 const WHEEL_GAP_MS = 180;
 
-function installWheelScroll(session) {
-  const element = session.term.element;
+function installWheelScroll(terminal) {
+  const element = terminal.term.element;
   if (!element) return;
   let speed = WHEEL_BASE;
   let last = 0;
@@ -396,7 +531,7 @@ function installWheelScroll(session) {
     const now = Date.now();
     speed = now - last < WHEEL_GAP_MS ? Math.min(WHEEL_MAX, speed * WHEEL_RAMP) : WHEEL_BASE;
     last = now;
-    if (session.term.options.scrollSensitivity !== speed) session.term.options.scrollSensitivity = speed;
+    if (terminal.term.options.scrollSensitivity !== speed) terminal.term.options.scrollSensitivity = speed;
   }, { capture: true, passive: true });
 }
 
@@ -407,8 +542,8 @@ function installWheelScroll(session) {
 // comandos. A conta fica em touch-scroll.js. O preventDefault segura a
 // rolagem do contenedor e o efeito elastico do WebKit enquanto o dedo esta
 // no terminal.
-function installTouchScroll(session) {
-  const { term } = session;
+function installTouchScroll(terminal) {
+  const { term } = terminal;
   const element = term.element;
   if (!element) return;
   // Celula sob o ultimo toque, para o relato de roda apontar onde o dedo esta.
@@ -433,11 +568,11 @@ function installTouchScroll(session) {
     // Revalidado a cada arrasto, depois do replay: durante o replay a entrada
     // fica calada e o modo de rastreio do mouse só vale quando reflete um
     // programa vivo, não um resquício deixado no histórico por um já encerrado.
-    mouseTracking: () => !session.replaying && term.modes.mouseTrackingMode !== 'none',
+    mouseTracking: () => !terminal.replaying && term.modes.mouseTrackingMode !== 'none',
     sendWheel: (direction, count) => {
-      if (session.status !== 'running' || session.ptyId == null) return;
+      if (terminal.status !== 'running' || terminal.ptyId == null) return;
       const button = direction > 0 ? 65 : 64;
-      writeTerminal(session, `\u001b[<${button};${cell.col};${cell.row}M`.repeat(count));
+      writeTerminal(terminal, `\u001b[<${button};${cell.col};${cell.row}M`.repeat(count));
     },
     hasScrollback: () => term.buffer.active.type === 'normal',
     requestFrame: (callback) => window.requestAnimationFrame(callback),
@@ -458,7 +593,7 @@ function installTouchScroll(session) {
   }, { passive: false });
   element.addEventListener('touchend', (event) => { if (!event.touches.length) scroll.end(performance.now()); }, { passive: true });
   element.addEventListener('touchcancel', () => scroll.cancel(), { passive: true });
-  session.disposables.push({ dispose: () => scroll.cancel() });
+  terminal.disposables.push({ dispose: () => scroll.cancel() });
 }
 
 function createTerminal() {
@@ -492,12 +627,12 @@ function validColor(color) {
   return SESSION_COLORS.some((entry) => entry.id === color) ? color : null;
 }
 
-// Diretorio vivo e lar da sessao, para resolver o caminho que o link viu na
+// Diretorio vivo e lar do terminal, para resolver o caminho que o link viu na
 // tela. Vale o diretorio do processo em primeiro plano, senao o do shell,
-// senao a pasta onde a sessao nasceu.
-function linkContext(session) {
-  const activity = session.activity;
-  const live = (activity && (activity.foreground?.cwd || activity.shellCwd)) || session.cwd || null;
+// senao a pasta da sessao.
+function linkContext(terminal) {
+  const activity = terminal.activity;
+  const live = (activity && (activity.foreground?.cwd || activity.shellCwd)) || sessionOf(terminal)?.cwd || null;
   const home = platform().home || null;
   return {
     cwd: live ? portablePath(live) : null,
@@ -514,29 +649,57 @@ function pathIsOpenableFile(path) {
 // Liga os caminhos de arquivo da saida ao editor: um clique abre o arquivo na
 // sessao. A existencia e conferida no disco ao passar o mouse, entao so o que
 // da para abrir fica sublinhado.
-function installPathLinks(session) {
-  session.term.registerLinkProvider(createPathLinkProvider({
-    terminal: session.term,
-    context: () => linkContext(session),
+function installPathLinks(terminal) {
+  terminal.term.registerLinkProvider(createPathLinkProvider({
+    terminal: terminal.term,
+    context: () => linkContext(terminal),
     exists: pathIsOpenableFile,
-    open: (path, location) => dispatch({ type: 'open-file', id: session.id, path, line: location?.line ?? null }),
+    open: (path, location) => dispatch({ type: 'open-file', id: terminal.sessionId, path, line: location?.line ?? null }),
   }));
 }
 
 // Tema do xterm da sessao: cursor e selecao no tom dela, o resto igual para
-// todas. Reaplicado quando a cor ou a aparencia mudam.
-function applySessionTheme(session) {
-  session.term.options.theme = buildTheme(resolveSessionAccent(session.color));
+// todas. Reaplicado em cada terminal quando a cor ou a aparencia mudam.
+function applyTerminalTheme(terminal) {
+  terminal.term.options.theme = buildTheme(resolveSessionAccent(sessionOf(terminal)?.color ?? null));
 }
 
-function createSession({ id, cwd: rawCwd, name, customName = false, subtitle = '', color = null, icon = null, pinned = false, collapsed = false, createdAt, editor, explorer, browser, docgraph, shellFlavor } = {}) {
-  const { term, fit, search } = createTerminal();
+function applySessionTheme(session) {
+  session.terminals.forEach(applyTerminalTheme);
+}
+
+// Campos do terminal que a sessao ainda responde, sempre pelo terminal ativo.
+// Quem le `session.term`, `session.status` ou `session.activity` de uma
+// sessao de um terminal so continua lendo o mesmo de antes das abas. Codigo
+// novo le pelo terminal: `activeTerminal(session)` ou `sessionSummary(session)`.
+const TERMINAL_FIELDS = [
+  'term', 'fit', 'search', 'webgl', 'host', 'ptyId', 'pid', 'shellFlavor', 'identityEpoch', 'status', 'exitCode',
+  'signal', 'early', 'error', 'spawning', 'reattachId', 'reattachAttempt', 'reattachTimer', 'spawnToken',
+  'pendingAck', 'outputOffset', 'receivedOffset', 'channelId', 'ackTimer', 'fitTimer', 'lastOutputAt', 'lastWrite',
+  'activityTimer', 'idleTimer', 'activity', 'metricsAt', 'presentationRevision', 'agentTurn', 'outputAgeMs',
+  'evidenceSince', 'ptyAliveEpoch', 'jobStartedAt', 'jobLabel', 'attention', 'saved', 'restoring', 'replaying',
+  'replayRemaining', 'reopening', 'disposables', 'clipboard', 'viewport', 'applyingView', 'inputTransform',
+  'pasting', 'outputChannel', 'attachedAt', 'resumeState', 'publishedPresentation', 'presentationRequest',
+  'shownMetrics', 'shownElapsed', 'deviceId', 'brotoName', 'turnSeen',
+];
+
+const SESSION_PROTO = {};
+for (const field of TERMINAL_FIELDS) {
+  Object.defineProperty(SESSION_PROTO, field, {
+    get() { return activeTerminal(this)?.[field]; },
+    set(value) { const terminal = activeTerminal(this); if (terminal) terminal[field] = value; },
+    enumerable: false,
+    configurable: true,
+  });
+}
+
+function createSession({ id, cwd: rawCwd, name, customName = false, subtitle = '', color = null, icon = null, pinned = false, collapsed = false, createdAt, editor, explorer, browser, docgraph, shellFlavor, terminals, activeTerminalId } = {}) {
   // Toda pasta guardada na sessao usa a forma portatil. O Rust ja devolve
   // assim; o que vem do armazenamento antigo ou de um caminho digitado pode
   // trazer barra invertida, e duas formas do mesmo caminho viram duas
   // sessoes, dois itens em recentes e uma raiz de explorador que nunca casa.
   const cwd = portablePath(rawCwd);
-  const session = {
+  const session = Object.assign(Object.create(SESSION_PROTO), {
     id: id || newId(),
     cwd,
     name: name || baseName(cwd) || translate('terminal.session.defaultName'),
@@ -547,68 +710,16 @@ function createSession({ id, cwd: rawCwd, name, customName = false, subtitle = '
     pinned: Boolean(pinned),
     collapsed: Boolean(collapsed),
     createdAt: createdAt || Date.now(),
-    term,
-    fit,
-    search,
-    webgl: null,
-    host: null,
-    ptyId: null,
-    pid: null,
-    shellFlavor: shellFlavor || platform().defaultShellFlavor,
-    identityEpoch: 0,
-    status: 'starting',
-    exitCode: null,
-    signal: null,
-    early: false,
-    error: null,
-    spawning: false,
-    reattachId: null,
-    // Contagem de reattaches seguidos sem sucesso e o timer da próxima
-    // tentativa, para a escada de backoff de reattach.js.
-    reattachAttempt: 0,
-    reattachTimer: null,
-    spawnToken: null,
-    pendingAck: 0,
-    outputOffset: 0,
-    receivedOffset: 0,
-    channelId: null,
-    ackTimer: null,
-    fitTimer: null,
-    lastOutputAt: 0,
-    // Promessa da ultima escrita no PTY, para quem precisa de ordem entre duas
-    // escritas seguidas, como Enviar do compositor do celular.
-    lastWrite: null,
-    activityTimer: null,
-    idleTimer: null,
-    activity: null,
-    metricsAt: 0,
-    // Revisao da apresentacao publicada, atribuida pelo Rust. Adota-se a
-    // apresentacao recebida so quando ela e maior que esta.
-    presentationRevision: 0,
-    // Estado do turno do agente e idade da ultima saida, medidos no relogio
-    // do computador e trazidos por `pty_metrics`. Zerados na queda da ponte,
-    // porque evidencia velha nao sustenta animacao nenhuma.
-    agentTurn: null,
-    outputAgeMs: null,
-    // Epoca da conexao atual: amostra anterior a ela nao vale.
-    evidenceSince: 0,
-    // Epoca em que `pty_list` viu este PTY vivo pela ultima vez. Igual a
-    // epoca atual significa processo vivo no computador agora, anexado ou
-    // estacionado.
-    ptyAliveEpoch: -1,
-    jobStartedAt: null,
-    jobLabel: null,
-    attention: null,
-    // Estado guardado pelo Rust depois que o app fechou: tamanho, historico e
-    // o comando que retoma o agente. `replaying` cala sino e notificacoes do
-    // historico enquanto ele volta para o xterm.
-    saved: null,
-    restoring: null,
-    replaying: false,
-    // Bytes de replay que faltam chegar ao xterm antes de a marca desligar.
-    replayRemaining: 0,
-    reopening: false,
-    disposables: [],
+    // Terminais na ordem das abas, o ativo e a pilha de abas fechadas que
+    // ainda podem voltar, so na memoria.
+    terminals: [],
+    activeTerminalId: null,
+    closedTerminals: [],
+    // Posicao do card publicada pelo outro lado, lida da apresentacao.
+    remoteOrder: undefined,
+    // Terminal e texto do resumo que o card mostra, para emitir so quando muda.
+    summaryId: null,
+    summaryKey: null,
     editor: {
       tabs: [],
       activeId: editor?.activeId || null,
@@ -654,60 +765,164 @@ function createSession({ id, cwd: rawCwd, name, customName = false, subtitle = '
       // toda vez que outra aba e ativada.
       preview: null,
     },
-  };
+  });
+  state.sessions.set(session.id, session);
+  // Sem lista guardada, a sessao nasce com um terminal de tag igual ao id
+  // dela, que e o que mantem historico e retomada de antes das abas.
+  const entries = Array.isArray(terminals) && terminals.length ? terminals : [{ id: session.id }];
+  for (const entry of entries) {
+    if (!validTerminalTag(entry.id) || state.terminals.has(entry.id)) continue;
+    session.terminals.push(createTerminalRecord(session, { ...entry, shellFlavor }));
+  }
+  if (!session.terminals.length) session.terminals.push(createTerminalRecord(session, { id: state.terminals.has(session.id) ? newTerminalTag() : session.id, shellFlavor }));
+  session.activeTerminalId = session.terminals.some((terminal) => terminal.id === activeTerminalId) ? activeTerminalId : session.terminals[0].id;
+  return session;
+}
 
-  session.disposables.push(term.onData((data) => {
-    if (session.ptyId == null || session.status !== 'running') return;
+// Tag aceita para um terminal local: a regra de `valid_tag` do Rust. A tag de
+// um Broto, com dois-pontos, chega sempre do Rust e nunca passa por aqui.
+function validTerminalTag(tag) {
+  return typeof tag === 'string' && tag.length > 0;
+}
+
+function createTerminalRecord(session, { id, title = '', customTitle = false, agent = null, shellFlavor } = {}) {
+  const { term, fit, search } = createTerminal();
+  const cleanedTitle = cleanTitle(title);
+  const terminal = {
+    // A tag no Rust: nome do historico, da conversa guardada e da retomada.
+    id,
+    sessionId: session.id,
+    // Titulo dado pela pessoa, que vale so com `customTitle`.
+    title: cleanedTitle,
+    customTitle: Boolean(customTitle) && Boolean(cleanedTitle),
+    // Agente pedido na criacao da aba, com a conta.
+    agent: cleanAgent(agent),
+    // Posicao da aba publicada pelo outro lado, lida da apresentacao.
+    remoteTabOrder: undefined,
+    term,
+    fit,
+    search,
+    webgl: null,
+    host: null,
+    ptyId: null,
+    pid: null,
+    shellFlavor: shellFlavor || platform().defaultShellFlavor,
+    identityEpoch: 0,
+    status: 'starting',
+    exitCode: null,
+    signal: null,
+    early: false,
+    error: null,
+    spawning: false,
+    reattachId: null,
+    // Contagem de reattaches seguidos sem sucesso e o timer da próxima
+    // tentativa, para a escada de backoff de reattach.js.
+    reattachAttempt: 0,
+    reattachTimer: null,
+    spawnToken: null,
+    pendingAck: 0,
+    outputOffset: 0,
+    receivedOffset: 0,
+    channelId: null,
+    ackTimer: null,
+    fitTimer: null,
+    lastOutputAt: 0,
+    // Promessa da ultima escrita no PTY, para quem precisa de ordem entre duas
+    // escritas seguidas, como Enviar do compositor do celular.
+    lastWrite: null,
+    activityTimer: null,
+    idleTimer: null,
+    activity: null,
+    metricsAt: 0,
+    // Revisao da apresentacao publicada, atribuida pelo Rust. Adota-se a
+    // apresentacao recebida so quando ela e maior que esta.
+    presentationRevision: 0,
+    // Estado do turno do agente e idade da ultima saida, medidos no relogio
+    // do computador e trazidos por `pty_metrics`. Zerados na queda da ponte,
+    // porque evidencia velha nao sustenta animacao nenhuma.
+    agentTurn: null,
+    outputAgeMs: null,
+    // Marca do turno entregue que ja foi visto, para a ordem de urgencia.
+    turnSeen: null,
+    // Epoca da conexao atual: amostra anterior a ela nao vale.
+    evidenceSince: 0,
+    // Epoca em que `pty_list` viu este PTY vivo pela ultima vez. Igual a
+    // epoca atual significa processo vivo no computador agora, anexado ou
+    // estacionado.
+    ptyAliveEpoch: -1,
+    jobStartedAt: null,
+    jobLabel: null,
+    attention: null,
+    // Estado guardado pelo Rust depois que o app fechou: tamanho, historico e
+    // o comando que retoma o agente. `replaying` cala sino e notificacoes do
+    // historico enquanto ele volta para o xterm.
+    saved: null,
+    restoring: null,
+    replaying: false,
+    // Bytes de replay que faltam chegar ao xterm antes de a marca desligar.
+    replayRemaining: 0,
+    reopening: false,
+    // Aparelho do PTY: um Broto. A sessao de um Broto tem um terminal so.
+    deviceId: null,
+    brotoName: null,
+    disposables: [],
+  };
+  // A sessao dona nunca muda: o Rust recusa outra `session` depois de
+  // definida.
+  Object.defineProperty(terminal, 'owner', { value: session, enumerable: false });
+
+  terminal.disposables.push(term.onData((data) => {
+    if (terminal.ptyId == null || terminal.status !== 'running') return;
     // Replay nunca gera entrada: as respostas do xterm às consultas gravadas
     // no histórico não podem sair como se fossem digitação.
-    if (session.replaying) return;
+    if (terminal.replaying) return;
     if (isTerminalFocusReport(data)) return;
     // Modificador armado no teclado especial do celular: o caractere seguinte
     // do teclado nativo vira a combinação. Colagem nunca é transformada.
-    if (session.inputTransform && !session.pasting) data = session.inputTransform(data);
+    if (terminal.inputTransform && !terminal.pasting) data = terminal.inputTransform(data);
     if (!data) return;
-    if (session.attention) clearAttention(session);
+    if (terminal.attention) clearAttention(terminal);
     noteActivity();
-    writeTerminal(session, data);
+    writeTerminal(terminal, data);
   }));
-  session.disposables.push(term.onBinary((data) => {
-    if (session.ptyId == null || session.status !== 'running') return;
-    if (session.replaying) return;
+  terminal.disposables.push(term.onBinary((data) => {
+    if (terminal.ptyId == null || terminal.status !== 'running') return;
+    if (terminal.replaying) return;
     // Só relatos de mouse X10 usam o caminho binário; o lado Rust rejeita bytes
     // acima de U+00FF nesse canal, então nenhum outro conteúdo binário passa
     // por ele, senão um ç cairia no truncamento Latin-1.
     if (!MOUSE_REPORT.test(data)) return;
     noteActivity();
-    writeTerminal(session, data, true);
+    writeTerminal(terminal, data, true);
   }));
-  session.disposables.push(term.onResize(({ cols, rows }) => {
-    if (session.applyingView) return;
-    if (session.ptyId == null || session.status !== 'running') return;
+  terminal.disposables.push(term.onResize(({ cols, rows }) => {
+    if (terminal.applyingView) return;
+    if (terminal.ptyId == null || terminal.status !== 'running') return;
     if (isTauri()) {
-      session.viewport?.track({ cols, rows });
-      invoke('pty_resize', { id: session.ptyId, cols, rows }).catch(() => {});
-    } else session.viewport?.resize({ cols, rows }).catch(() => {});
+      terminal.viewport?.track({ cols, rows });
+      invoke('pty_resize', { id: terminal.ptyId, cols, rows }).catch(() => {});
+    } else terminal.viewport?.resize({ cols, rows }).catch(() => {});
   }));
   // Sino e notificacoes: o unico jeito honesto de saber que um programa no
   // terminal pediu atencao. Claude Code, WezTerm e iTerm usam estes canais.
-  session.disposables.push(term.onBell(() => { if (!session.replaying) signalAttention(session, 'bell', translate('terminal.session.needsAttention')); }));
+  terminal.disposables.push(term.onBell(() => { if (!terminal.replaying) signalAttention(terminal, 'bell', translate('terminal.session.needsAttention')); }));
   const oscNotify = (data) => {
-    if (session.replaying) return true;
+    if (terminal.replaying) return true;
     const text = String(data || '').split(';').filter(Boolean).slice(-1)[0] || '';
-    signalAttention(session, 'notify', text.trim() || translate('terminal.session.notification'));
+    signalAttention(terminal, 'notify', text.trim() || translate('terminal.session.notification'));
     return true;
   };
-  session.disposables.push(term.parser.registerOscHandler(9, oscNotify));
-  session.disposables.push(term.parser.registerOscHandler(777, oscNotify));
+  terminal.disposables.push(term.parser.registerOscHandler(9, oscNotify));
+  terminal.disposables.push(term.parser.registerOscHandler(777, oscNotify));
 
   term.open(parking());
   // Teclado virtual rapido nao duplica nem perde texto; a conta esta em ime-input.js.
-  session.disposables.push(installImeInput(term));
-  session.clipboard = installTerminalClipboard(term, {
-    paste: (text) => pasteText(session.id, text),
-    paths: (paths) => insertPaths(session.id, paths),
+  terminal.disposables.push(installImeInput(term));
+  terminal.clipboard = installTerminalClipboard(term, {
+    paste: (text) => pasteText(terminal.id, text),
+    paths: (paths) => insertPaths(terminal.id, paths),
     files: async (files) => {
-      if (!isTauri() || session.deviceId) throw new Error('clipboard_files_require_desktop');
+      if (!isTauri() || terminal.deviceId) throw new Error('clipboard_files_require_desktop');
       const paths = [];
       for (const file of files) {
         if (file.size > 32 * 1024 * 1024) throw new Error('clipboard_file_too_large');
@@ -724,142 +939,150 @@ function createSession({ id, cwd: rawCwd, name, customName = false, subtitle = '
     },
     readNative: isTauri() && currentOs() === 'linux' ? () => invoke('clipboard_read') : null,
     onError: () => dispatch({ type: 'error', message: translate('terminal.common.pasteFailed') }),
-    valid: () => state.sessions.get(session.id) === session && session.status === 'running',
-    identity: () => session.ptyId,
-    focus: () => { if (state.selectedId === session.id && session.host) term.focus(); },
+    valid: () => isLive(terminal) && terminal.status === 'running',
+    identity: () => terminal.ptyId,
+    focus: () => { if (state.selectedId === terminal.sessionId && terminal.host) term.focus(); },
   });
-  session.disposables.push(session.clipboard);
+  terminal.disposables.push(terminal.clipboard);
   term.element?.addEventListener('pointerdown', () => {
-    requestTerminalControl(session.id).catch((error) => dispatch({ type: 'error', message: messageOf(error) }));
+    requestControl(terminal).catch((error) => dispatch({ type: 'error', message: messageOf(error) }));
   });
-  installWheelScroll(session);
-  installTouchScroll(session);
+  installWheelScroll(terminal);
+  installTouchScroll(terminal);
   // O link de caminho abre no editor do estudio, que e do computador; no
   // celular o terminal e so toque e nao tem esse editor.
-  if (!isPhone()) installPathLinks(session);
-  applySessionTheme(session);
-  state.sessions.set(session.id, session);
-  return session;
+  if (!isPhone()) installPathLinks(terminal);
+  applyTerminalTheme(terminal);
+  state.terminals.set(terminal.id, terminal);
+  return terminal;
 }
 
-function flushAck(session) {
-  if (session.ackTimer) { clearTimeout(session.ackTimer); session.ackTimer = null; }
-  if (session.pendingAck <= 0 || session.ptyId == null) return;
-  const bytes = session.pendingAck;
-  session.pendingAck = 0;
-  invoke('pty_ack', { id: session.ptyId, bytes, ...(!isTauri() ? { channel: session.channelId } : {}) }).catch(() => {});
+function flushAck(terminal) {
+  if (terminal.ackTimer) { clearTimeout(terminal.ackTimer); terminal.ackTimer = null; }
+  if (terminal.pendingAck <= 0 || terminal.ptyId == null) return;
+  const bytes = terminal.pendingAck;
+  terminal.pendingAck = 0;
+  invoke('pty_ack', { id: terminal.ptyId, bytes, ...(!isTauri() ? { channel: terminal.channelId } : {}) }).catch(() => {});
 }
 
-function scheduleAck(session) {
-  if (session.ackTimer) return;
-  session.ackTimer = setTimeout(() => { session.ackTimer = null; flushAck(session); }, ACK_DELAY_MS);
+function scheduleAck(terminal) {
+  if (terminal.ackTimer) return;
+  terminal.ackTimer = setTimeout(() => { terminal.ackTimer = null; flushAck(terminal); }, ACK_DELAY_MS);
 }
 
 // Saida chegou. O replay do historico nao conta: ele reenvia bytes antigos, e
 // contar como saida nova faria o card dizer Em execucao logo depois de
 // reanexar. Com o shell em prompt nada redesenha: o eco do que se digita nao
 // muda o card. Com um processo rodando, o card acompanha o estado com no
-// maximo dois redesenhos por segundo e um ultimo quando a saida para.
-function touchOutput(session) {
-  if (session.replaying) return;
-  session.lastOutputAt = Date.now();
+// maximo dois redesenhos por segundo e um ultimo quando a saida para. A saida
+// de uma aba fora da vista so chega ao card quando o resumo dele muda.
+function touchOutput(terminal) {
+  if (terminal.replaying) return;
+  terminal.lastOutputAt = Date.now();
   noteActivity();
-  if (!session.activity?.foreground) return;
-  if (!session.activityTimer) {
-    emitActivity(session);
-    session.activityTimer = setTimeout(() => { session.activityTimer = null; }, ACTIVITY_THROTTLE_MS);
+  if (!terminal.activity?.foreground) return;
+  if (!terminal.activityTimer) {
+    emitTerminalActivity(terminal);
+    terminal.activityTimer = setTimeout(() => { terminal.activityTimer = null; }, ACTIVITY_THROTTLE_MS);
   }
-  if (session.idleTimer) clearTimeout(session.idleTimer);
-  session.idleTimer = setTimeout(() => { session.idleTimer = null; emitActivity(session); }, OUTPUT_WINDOW_MS + 100);
+  if (terminal.idleTimer) clearTimeout(terminal.idleTimer);
+  terminal.idleTimer = setTimeout(() => { terminal.idleTimer = null; emitTerminalActivity(terminal); }, OUTPUT_WINDOW_MS + 100);
 }
 
-function handleMessage(session, token, message) {
-  if (session.spawnToken !== token) return;
+function handleMessage(terminal, token, message) {
+  if (terminal.spawnToken !== token) return;
   const isBinary = message instanceof ArrayBuffer || message instanceof Uint8Array || Array.isArray(message);
   if (isBinary) {
     let bytes;
     if (message instanceof Uint8Array) bytes = message;
     else if (message instanceof ArrayBuffer) bytes = new Uint8Array(message);
     else bytes = Uint8Array.from(message);
-    const output = consumeOutput(session, bytes);
+    const output = consumeOutput(terminal, bytes);
     // Enquanto o quadro do replay não terminou de ser processado, a marca
     // continua ligada. Ela desliga só no callback do term.write, depois que o
     // xterm reparseou os bytes e já disparou as respostas às consultas.
     // A decisão sobre a saída é tomada antes do write, porque esse callback
     // pode rodar na hora e desligar a marca antes de `touchOutput` olhar.
-    const replaying = session.replaying;
-    const closesReplay = session.replaying && (session.replayRemaining -= bytes.byteLength) <= 0;
-    session.term.write(output, () => {
-      if (closesReplay) { session.replaying = false; session.replayRemaining = 0; }
-      if (session.spawnToken !== token) return;
-      session.pendingAck += bytes.byteLength;
-      if (session.pendingAck >= ACK_THRESHOLD) flushAck(session);
-      else scheduleAck(session);
+    const replaying = terminal.replaying;
+    const closesReplay = terminal.replaying && (terminal.replayRemaining -= bytes.byteLength) <= 0;
+    terminal.term.write(output, () => {
+      if (closesReplay) { terminal.replaying = false; terminal.replayRemaining = 0; }
+      if (terminal.spawnToken !== token) return;
+      terminal.pendingAck += bytes.byteLength;
+      if (terminal.pendingAck >= ACK_THRESHOLD) flushAck(terminal);
+      else scheduleAck(terminal);
     });
-    if (!replaying) touchOutput(session);
+    if (!replaying) touchOutput(terminal);
     return;
   }
   if (message?.type === 'replay') {
-    beginReplay(session, message);
+    beginReplay(terminal, message);
     return;
   }
   if (message?.type === 'detached') {
-    session.spawnToken = null;
-    session.pendingAck = 0;
-    setStatus(session, 'disconnected');
+    terminal.spawnToken = null;
+    terminal.pendingAck = 0;
+    setStatus(terminal, 'disconnected');
     if (remote.state().status === 'connected') {
-      // Backoff com teto por sessão: 500 ms, 1 s, 2 s, 4 s e 8 s. Cada reattach
-      // reenvia o histórico, então repetir a cada 500 ms realimenta o ciclo de
-      // detached. A contagem zera quando o reattach dá certo.
-      session.reattachAttempt = settledAttempt(session.reattachAttempt, session.attachedAt ? Date.now() - session.attachedAt : NaN);
-      const delay = reattachDelay(session.reattachAttempt);
-      session.reattachAttempt += 1;
-      if (session.reattachTimer) clearTimeout(session.reattachTimer);
-      session.reattachTimer = setTimeout(() => { session.reattachTimer = null; reattachSession(session, session.ptyId); }, delay);
+      // Backoff com teto por terminal: 500 ms, 1 s, 2 s, 4 s e 8 s. Cada
+      // reattach reenvia o histórico, então repetir a cada 500 ms realimenta o
+      // ciclo de detached. A contagem zera quando o reattach dá certo.
+      terminal.reattachAttempt = settledAttempt(terminal.reattachAttempt, terminal.attachedAt ? Date.now() - terminal.attachedAt : NaN);
+      const delay = reattachDelay(terminal.reattachAttempt);
+      terminal.reattachAttempt += 1;
+      if (terminal.reattachTimer) clearTimeout(terminal.reattachTimer);
+      terminal.reattachTimer = setTimeout(() => { terminal.reattachTimer = null; reattachSession(terminal, terminal.ptyId); }, delay);
     }
     return;
   }
   if (message && message.type === 'exit') {
-    markExited(session, message);
+    markExited(terminal, message);
   }
 }
 
-// Mudanca de estado do shell: o card, o cabecalho e a lista redesenham.
-function setStatus(session, status) {
-  session.status = status;
-  if (isPhone() && ['exited', 'error'].includes(status)) fitNow(session);
-  emitActivity(session);
-  emitSessions();
+// Mudanca de estado do shell: a aba, o card e o cabecalho redesenham. A lista
+// inteira so redesenha quando o terminal e o que a sessao mostra; uma aba
+// fora da vista chega ao card pelo resumo.
+function setStatus(terminal, status) {
+  terminal.status = status;
+  if (isPhone() && ['exited', 'error'].includes(status)) fitNow(terminal);
+  emitTerminalActivity(terminal);
+  // Sessao de um terminal avisa a lista como sempre. Com varias abas, so a
+  // ativa avisa, e com o id da sessao: a aba fora da vista nao redesenha a
+  // lista inteira.
+  const session = sessionOf(terminal);
+  if (!session || session.terminals.length === 1) emitSessions();
+  else if (session.activeTerminalId === terminal.id) emitTerminals(session);
 }
 
-function markExited(session, { code, signal, early }) {
-  if (session.status !== 'running' && session.status !== 'starting' && session.status !== 'disconnected') return;
-  if (session.ackTimer) { clearTimeout(session.ackTimer); session.ackTimer = null; }
-  session.pendingAck = 0;
-  session.exitCode = Number.isFinite(code) ? code : -1;
-  session.signal = signal || null;
-  session.early = Boolean(early);
-  invalidateTerminalIdentity(session);
-  session.ptyId = null;
-  session.pid = null;
-  session.spawnToken = null;
-  session.spawning = false;
-  session.activity = null;
-  session.jobStartedAt = null;
-  const failed = session.exitCode !== 0;
-  session.attention = {
+function markExited(terminal, { code, signal, early }) {
+  if (terminal.status !== 'running' && terminal.status !== 'starting' && terminal.status !== 'disconnected') return;
+  if (terminal.ackTimer) { clearTimeout(terminal.ackTimer); terminal.ackTimer = null; }
+  terminal.pendingAck = 0;
+  terminal.exitCode = Number.isFinite(code) ? code : -1;
+  terminal.signal = signal || null;
+  terminal.early = Boolean(early);
+  invalidateTerminalIdentity(terminal);
+  terminal.ptyId = null;
+  terminal.pid = null;
+  terminal.spawnToken = null;
+  terminal.spawning = false;
+  terminal.activity = null;
+  terminal.jobStartedAt = null;
+  const failed = terminal.exitCode !== 0;
+  terminal.attention = {
     kind: failed ? 'error' : 'exited',
     message: failed
-      ? translate('terminal.session.endedCode', { code: session.exitCode })
+      ? translate('terminal.session.endedCode', { code: terminal.exitCode })
       : translate('terminal.session.processFinished'),
     at: Date.now(),
   };
-  setStatus(session, 'exited');
+  setStatus(terminal, 'exited');
 }
 
-function spawnSize(session) {
-  const cols = session.term.cols || DEFAULT_COLS;
-  const rows = session.term.rows || DEFAULT_ROWS;
+function spawnSize(terminal) {
+  const cols = terminal.term.cols || DEFAULT_COLS;
+  const rows = terminal.term.rows || DEFAULT_ROWS;
   return { cols, rows };
 }
 
@@ -873,109 +1096,128 @@ function spawnCursor(term) {
   return { cursorRow: row, cursorCol: col };
 }
 
-async function spawnSession(session) {
-  if (session.spawning) return;
-  invalidateTerminalIdentity(session);
-  session.ptyId = null;
-  session.pid = null;
-  session.spawning = true;
-  session.error = null;
-  session.exitCode = null;
-  session.signal = null;
-  session.early = false;
+// Dono do PTY no `pty_spawn`: so a aba cuja tag difere do id da sessao manda
+// `session`, para o computador e o celular agruparem as abas desde a criacao.
+// A primeira aba nasce como sempre nasceu, sem o campo.
+function spawnOwner(terminal) {
+  const sessionId = terminal.sessionId;
+  return terminal.id !== sessionId && validTag(sessionId) ? { session: sessionId } : {};
+}
+
+async function spawnSession(terminal) {
+  if (terminal.spawning) return;
+  const session = sessionOf(terminal);
+  invalidateTerminalIdentity(terminal);
+  terminal.ptyId = null;
+  terminal.pid = null;
+  terminal.spawning = true;
+  terminal.error = null;
+  terminal.exitCode = null;
+  terminal.signal = null;
+  terminal.early = false;
   const token = {};
-  session.outputOffset = 0; session.receivedOffset = 0;
-  session.spawnToken = token;
-  setStatus(session, 'starting');
+  terminal.outputOffset = 0; terminal.receivedOffset = 0;
+  terminal.spawnToken = token;
+  setStatus(terminal, 'starting');
   try {
-    const channel = await createChannel((message) => handleMessage(session, token, message));
-    if (session.spawnToken !== token) { channel?.dispose?.(); return; }
+    const channel = await createChannel((message) => handleMessage(terminal, token, message));
+    if (terminal.spawnToken !== token) { channel?.dispose?.(); return; }
     if (!channel) throw new Error(translate('terminal.common.desktopOnly'));
-    session.outputChannel?.dispose?.();
-    session.outputChannel = channel;
-    session.channelId = channel.id;
-    const { cols, rows } = spawnSize(session);
-    const info = await invoke('pty_spawn', { cwd: session.cwd, cols, rows, ...spawnCursor(session.term), tag: session.id, onOutput: channel });
-    if (session.spawnToken !== token) return;
-    applyTerminalInfo(session, info);
-    session.reattachAttempt = 0;
-    setStatus(session, 'running');
-    fitNow(session);
-    if (isPhone() && session.host) requestTerminalControl(session.id).catch(() => {});
+    terminal.outputChannel?.dispose?.();
+    terminal.outputChannel = channel;
+    terminal.channelId = channel.id;
+    const { cols, rows } = spawnSize(terminal);
+    const info = await invoke('pty_spawn', { cwd: session.cwd, cols, rows, ...spawnCursor(terminal.term), tag: terminal.id, ...spawnOwner(terminal), onOutput: channel });
+    // A aba fechou enquanto o shell abria: o PTY que acabou de nascer nao tem
+    // mais dono e e encerrado, para a varredura nao trazer a aba de volta.
+    if (!isLive(terminal) && info?.id != null) {
+      const tomb = state.tombstones.get(terminal.id);
+      if (tomb) Object.assign(tomb, { ptyId: info.id, pid: info.pid ?? null, spawning: false });
+      invoke('pty_kill', { id: info.id }).catch(() => {});
+      return;
+    }
+    if (terminal.spawnToken !== token) return;
+    applyTerminalInfo(terminal, info);
+    terminal.reattachAttempt = 0;
+    setStatus(terminal, 'running');
+    fitNow(terminal);
+    if (isPhone() && terminal.host) requestControl(terminal).catch(() => {});
     rememberRecent(session.cwd);
     persist();
     ensureMetrics();
   } catch (error) {
-    if (session.spawnToken !== token) return;
-    session.outputChannel?.dispose?.();
-    session.error = messageOf(error);
-    setStatus(session, 'error');
-    dispatch({ type: 'error', message: session.error });
+    if (terminal.spawnToken !== token) return;
+    terminal.outputChannel?.dispose?.();
+    terminal.error = messageOf(error);
+    setStatus(terminal, 'error');
+    dispatch({ type: 'error', message: terminal.error });
   } finally {
-    if (session.spawnToken === token) session.spawning = false;
+    if (terminal.spawnToken === token) terminal.spawning = false;
+    const tomb = state.tombstones.get(terminal.id);
+    if (tomb && !isLive(terminal)) tomb.spawning = false;
   }
 }
 
 // Depois de uma recarga do webview em desenvolvimento, o PTY continua vivo no
 // Rust e so precisa de um canal novo.
-async function reattachSession(session, ptyId) {
-  if (session.spawning || ptyId == null || !state.sessions.has(session.id)) return;
-  session.pendingAck = 0;
-  if (session.ackTimer) clearTimeout(session.ackTimer);
-  session.ackTimer = null;
-  session.reattachId = null;
-  session.spawning = true;
+async function reattachSession(terminal, ptyId) {
+  if (terminal.spawning || ptyId == null || !isLive(terminal)) return;
+  terminal.pendingAck = 0;
+  if (terminal.ackTimer) clearTimeout(terminal.ackTimer);
+  terminal.ackTimer = null;
+  terminal.reattachId = null;
+  terminal.spawning = true;
   const token = {};
-  session.spawnToken = token;
+  terminal.spawnToken = token;
   try {
-    const channel = await createChannel((message) => handleMessage(session, token, message));
-    if (session.spawnToken !== token) { channel?.dispose?.(); return; }
-    session.outputChannel?.dispose?.();
-    session.outputChannel = channel;
-    session.channelId = channel?.id;
-    session.ptyId = ptyId;
+    const channel = await createChannel((message) => handleMessage(terminal, token, message));
+    if (terminal.spawnToken !== token) { channel?.dispose?.(); return; }
+    terminal.outputChannel?.dispose?.();
+    terminal.outputChannel = channel;
+    terminal.channelId = channel?.id;
+    terminal.ptyId = ptyId;
     // Pela ponte, o computador reenvia só o que esta página ainda não recebeu.
-    const have = isTauri() ? null : resumeOffset(session.receivedOffset);
+    const have = isTauri() ? null : resumeOffset(terminal.receivedOffset);
     const info = await invoke('pty_attach', have == null ? { id: ptyId, onOutput: channel } : { id: ptyId, onOutput: channel, have });
-    if (session.spawnToken !== token) return;
-    applyTerminalInfo(session, info);
-    // A contagem de tentativas só zera depois de a sessão ficar anexada por
+    if (terminal.spawnToken !== token) return;
+    applyTerminalInfo(terminal, info);
+    // A contagem de tentativas só zera depois de o terminal ficar anexado por
     // um tempo; ver `settledAttempt`.
-    session.attachedAt = Date.now();
-    setStatus(session, 'running');
-    fitNow(session);
-    if (isPhone() && session.host) requestTerminalControl(session.id).catch(() => {});
+    terminal.attachedAt = Date.now();
+    setStatus(terminal, 'running');
+    fitNow(terminal);
+    if (isPhone() && terminal.host) requestControl(terminal).catch(() => {});
     ensureMetrics();
   } catch (error) {
-    if (session.spawnToken !== token) return;
-    session.error = messageOf(error);
-    setStatus(session, 'error');
+    if (terminal.spawnToken !== token) return;
+    terminal.error = messageOf(error);
+    setStatus(terminal, 'error');
   } finally {
-    if (session.spawnToken === token) session.spawning = false;
+    if (terminal.spawnToken === token) terminal.spawning = false;
   }
 }
 
 /* ── sessoes que voltam ───────────────────────────────────────────── */
 
-// Historico e estado de uma sessao que o app perdeu ao fechar. O Rust grava a
-// saida de cada PTY e a conversa do agente em uso; aqui o historico volta ao
-// xterm no tamanho em que foi escrito, com um aviso no fim, e o plano de
-// retomada fica na sessao para o proximo Reabrir. A promessa e compartilhada:
-// o Reabrir espera a restauracao que ja estava em curso.
-function restoreSaved(session) {
+// Historico e estado de um terminal que o app perdeu ao fechar. O Rust grava
+// a saida de cada PTY e a conversa do agente em uso; aqui o historico volta
+// ao xterm no tamanho em que foi escrito, com um aviso no fim, e o plano de
+// retomada fica no terminal para o proximo Reabrir. A promessa e
+// compartilhada: o Reabrir espera a restauracao que ja estava em curso.
+function restoreSaved(terminal) {
   if (!isTauri() || state.demo) return Promise.resolve(null);
-  if (!session.restoring) {
-    session.restoring = (async () => {
+  if (!terminal.restoring) {
+    terminal.restoring = (async () => {
       try {
-        const saved = await invoke('pty_saved', { tag: session.id });
-        if (!saved || !state.sessions.has(session.id)) return null;
-        session.saved = saved;
-        if (saved.historyBytes > 0 && session.status === 'disconnected') {
-          const body = await invoke('pty_saved_history', { tag: session.id });
+        const saved = await invoke('pty_saved', { tag: terminal.id });
+        if (!saved || !isLive(terminal)) return null;
+        terminal.saved = saved;
+        if (saved.historyBytes > 0 && terminal.status === 'disconnected') {
+          const body = await invoke('pty_saved_history', { tag: terminal.id });
           const bytes = body instanceof ArrayBuffer ? new Uint8Array(body) : Uint8Array.from(body || []);
-          if (bytes.byteLength && session.status === 'disconnected') await replayHistory(session, bytes, saved);
+          if (bytes.byteLength && terminal.status === 'disconnected') await replayHistory(terminal, bytes, saved);
         }
-        emitActivity(session);
+        emitTerminalActivity(terminal);
         return saved;
       } catch (error) {
         console.error('[terminais] histórico da sessão', error);
@@ -983,71 +1225,92 @@ function restoreSaved(session) {
       }
     })();
   }
-  return session.restoring;
+  return terminal.restoring;
 }
 
-function replayHistory(session, bytes, saved) {
-  const { term } = session;
+function replayHistory(terminal, bytes, saved) {
+  const { term } = terminal;
   const current = { cols: term.cols, rows: term.rows };
   const size = savedSize(saved);
-  session.replaying = true;
-  if (size) resizeRenderer(session, size);
+  terminal.replaying = true;
+  if (size) resizeRenderer(terminal, size);
   return new Promise((resolve) => {
     term.write(bytes);
     term.write(restoredNotice(saved.updatedAtMs), () => {
-      session.replaying = false;
-      if (size) resizeRenderer(session, current);
-      fitNow(session);
+      terminal.replaying = false;
+      if (size) resizeRenderer(terminal, current);
+      fitNow(terminal);
       resolve();
     });
   });
 }
 
-// Depois da hidratacao, uma sessao por vez, para a abertura nao esperar o
-// historico de todas. No fim, o disco perde o que sobrou de sessoes que nao
-// existem mais.
+// Ordem de vista: primeiro a aba ativa da sessao aberta, depois a aba ativa
+// das outras sessoes, na ordem da lista, e por fim as demais abas.
+function terminalsInViewOrder() {
+  const sessions = state.order.map((id) => state.sessions.get(id)).filter(Boolean);
+  const selected = state.selectedId ? state.sessions.get(state.selectedId) : null;
+  const first = [];
+  if (selected) first.push(activeTerminal(selected));
+  sessions.forEach((session) => { if (session !== selected) first.push(activeTerminal(session)); });
+  const rest = [];
+  sessions.forEach((session) => session.terminals.forEach((terminal) => { if (!first.includes(terminal)) rest.push(terminal); }));
+  return [...first.filter(Boolean), ...rest];
+}
+
+// Tags que o disco precisa manter: todo terminal aberto e toda aba fechada que
+// ainda pode voltar. `pty_prune` apaga o historico e a conversa de qualquer
+// outra tag.
+function keptTags() {
+  const tags = new Set(state.terminals.keys());
+  state.sessions.forEach((session) => session.closedTerminals.forEach((entry) => tags.add(entry.id)));
+  return [...tags];
+}
+
+// Depois da hidratacao, um terminal por vez, na ordem de vista, para a
+// abertura nao esperar o historico de todos. No fim, o disco perde o que
+// sobrou de terminais que nao existem mais.
 async function restoreDisconnected() {
-  for (const id of [...state.order]) {
-    const session = state.sessions.get(id);
-    if (session?.status === 'disconnected') await restoreSaved(session);
+  for (const terminal of terminalsInViewOrder()) {
+    if (isLive(terminal) && terminal.status === 'disconnected') await restoreSaved(terminal);
   }
-  invoke('pty_prune', { keep: [...state.order] }).catch(() => {});
+  invoke('pty_prune', { keep: keptTags() }).catch(() => {});
 }
 
 // Espera o shell novo e pede ao backend a retomada da conversa salva.
 // O backend confere o PTY e autoriza cada envio, inclusive novas tentativas.
 const resumeCoordinator = createResumeCoordinator({ concurrency: 2 });
 const resumeOperations = new WeakMap();
-function resumeAgent(session, plan, { retry = false } = {}) {
-  const ptyId = session.ptyId;
-  const token = session.spawnToken;
-  const pending = resumeOperations.get(session);
+function resumeAgent(terminal, plan, { retry = false } = {}) {
+  const ptyId = terminal.ptyId;
+  const token = terminal.spawnToken;
+  const pending = resumeOperations.get(terminal);
   if (pending?.ptyId === ptyId && pending.token === token) return pending.promise;
   const operation = { ptyId, token };
-  const same = () => state.sessions.get(session.id) === session && session.ptyId === ptyId && session.spawnToken === token && session.status === 'running';
+  const same = () => isLive(terminal) && terminal.ptyId === ptyId && terminal.spawnToken === token && terminal.status === 'running';
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   // Only backend calls occupy a slot; observing one startup must not delay
   // other conversations sharing its profile during the backoff sleeps.
   const request = (args) => resumeCoordinator.run(operation, plan.profileKey || plan.agent, () => invoke('pty_resume_agent', args), same);
   const promise = (async () => {
-    session.resumeState = 'waiting';
-    const ready = await waitForPrompt(() => (same() ? session.receivedOffset : null), sleep);
+    terminal.resumeState = 'waiting';
+    const ready = await waitForPrompt(() => (same() ? terminal.receivedOffset : null), sleep);
     if (!same()) return;
     if (!ready) {
-      session.resumeState = 'failed';
+      terminal.resumeState = 'failed';
       dispatch({ type: 'error', message: translate('terminal.restore.notReady') });
       return;
     }
     try {
-      const args = { id: ptyId, tag: session.id, sessionId: plan.sessionId, ...(retry ? { retry: true } : {}) };
+      const args = { id: ptyId, tag: terminal.id, sessionId: plan.sessionId, ...(retry ? { retry: true } : {}) };
       let result = await request(args);
       if (!same()) return;
       let notified = false;
       const accept = () => {
-        session.resumeState = result?.status === 'waiting' ? 'waiting' : 'sent';
+        terminal.resumeState = result?.status === 'waiting' ? 'waiting' : 'sent';
         if (result?.status === 'sent' && !notified) {
           notified = true;
-          dispatch({ type: 'notify', sessionId: session.id, message: translate('terminal.session.resuming', { agent: plan.agent, name: session.name }) });
+          dispatch({ type: 'notify', sessionId: terminal.sessionId, terminalId: terminal.id, message: translate('terminal.session.resuming', { agent: plan.agent, name: sessionOf(terminal)?.name || '' }) });
         }
       };
       accept();
@@ -1065,14 +1328,14 @@ function resumeAgent(session, plan, { retry = false } = {}) {
       if (result?.status === 'waiting') throw new Error(translate('terminal.restore.draining'));
     } catch (error) {
       if (!same()) return;
-      session.resumeState = 'failed';
+      terminal.resumeState = 'failed';
       dispatch({ type: 'error', message: messageOf(error) });
     }
   })().finally(() => {
-    if (resumeOperations.get(session)?.promise === promise) resumeOperations.delete(session);
+    if (resumeOperations.get(terminal)?.promise === promise) resumeOperations.delete(terminal);
   });
   operation.promise = promise;
-  resumeOperations.set(session, operation);
+  resumeOperations.set(terminal, operation);
   return promise;
 }
 
@@ -1089,7 +1352,7 @@ export function isSoftwareRenderer(name) {
 }
 
 export function terminalRenderer() {
-  const hosted = state.hostedId ? state.sessions.get(state.hostedId) : null;
+  const hosted = state.hostedId ? state.terminals.get(state.hostedId) : null;
   return { webgl: Boolean(hosted?.webgl), gpu: renderer.gpu, software: renderer.software };
 }
 
@@ -1103,8 +1366,8 @@ function webglGpu(addon) {
   }
 }
 
-function loadWebgl(session) {
-  if (session.webgl) return;
+function loadWebgl(terminal) {
+  if (terminal.webgl) return;
   // No celular o WebView perde o contexto WebGL ao ir para segundo plano e
   // ao trocar de dono do terminal, e a tela ficava em branco ate o proximo
   // redesenho. Com poucas colunas o renderizador DOM basta e nao pisca.
@@ -1113,57 +1376,57 @@ function loadWebgl(session) {
     const addon = new WebglAddon();
     addon.onContextLoss(() => {
       addon.dispose();
-      if (session.webgl === addon) session.webgl = null;
+      if (terminal.webgl === addon) terminal.webgl = null;
       // O xterm volta ao renderizador DOM, que mede a celula de outro jeito.
       // Sem encaixar de novo, colunas e linhas ficavam as do WebGL e a saida
       // quebrava fora do lugar.
-      if (session.host) {
-        fitNow(session);
-        try { session.term.refresh(0, session.term.rows - 1); } catch (_error) { /* terminal fechado */ }
+      if (terminal.host) {
+        fitNow(terminal);
+        try { terminal.term.refresh(0, terminal.term.rows - 1); } catch (_error) { /* terminal fechado */ }
       }
     });
-    session.term.loadAddon(addon);
-    session.webgl = addon;
+    terminal.term.loadAddon(addon);
+    terminal.webgl = addon;
     if (!renderer.gpu) {
       renderer.gpu = webglGpu(addon);
       renderer.software = isSoftwareRenderer(renderer.gpu);
     }
   } catch (_error) {
     // Sem WebGL o xterm segue no renderizador DOM.
-    session.webgl = null;
+    terminal.webgl = null;
   }
 }
 
-function unloadWebgl(session) {
-  if (!session.webgl) return;
+function unloadWebgl(terminal) {
+  if (!terminal.webgl) return;
   // Blur while the renderer is still attached so its cursor blink timers
   // stop before disposal. addon-webgl 0.19 does not dispose that manager.
-  session.term.blur();
+  terminal.term.blur();
   // O addon nao devolve o contexto ao descartar, e o navegador so solta um
   // contexto no coletor de lixo. Cada troca de sessao abre um novo, e o
   // WebView2 derruba o mais antigo ao passar do limite de contextos vivos.
   // Perder o contexto de proposito, depois do descarte, o devolve na hora.
-  const gl = session.webgl._renderer?._gl;
-  try { session.webgl.dispose(); } catch (_error) { /* contexto ja perdido */ }
+  const gl = terminal.webgl._renderer?._gl;
+  try { terminal.webgl.dispose(); } catch (_error) { /* contexto ja perdido */ }
   try { gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch (_error) { /* sem a extensao */ }
-  session.webgl = null;
+  terminal.webgl = null;
 }
 
-function fitNow(session) {
-  const phoneHistory = isPhone() && ['exited', 'error'].includes(session.status);
-  if (!isTauri() && !state.demo && !session.viewport?.owned && !phoneHistory) return;
-  const element = session.term.element;
+function fitNow(terminal) {
+  const phoneHistory = isPhone() && ['exited', 'error'].includes(terminal.status);
+  if (!isTauri() && !state.demo && !terminal.viewport?.owned && !phoneHistory) return;
+  const element = terminal.term.element;
   if (!element || !element.isConnected) return;
   const host = element.parentElement;
   if (!host || host === state.parking) return;
   const rect = host.getBoundingClientRect();
   if (rect.width < 40 || rect.height < 24) return;
-  if (isTauri() && session.viewport?.latest?.owner === 'remote') {
-    const size = measureTerminal(session);
-    if (size && session.ptyId != null) invoke('pty_resize', { id: session.ptyId, ...size }).catch(() => {});
+  if (isTauri() && terminal.viewport?.latest?.owner === 'remote') {
+    const size = measureTerminal(terminal);
+    if (size && terminal.ptyId != null) invoke('pty_resize', { id: terminal.ptyId, ...size }).catch(() => {});
     return;
   }
-  try { session.fit.fit(); } catch (_error) { /* painel sem tamanho ainda */ }
+  try { terminal.fit.fit(); } catch (_error) { /* painel sem tamanho ainda */ }
   // Garantia contra a ultima linha cortada: se a tela do xterm ficou mais
   // alta que o espaco do painel, por arredondamento do renderizador ou por
   // troca de tela, tira uma linha. Nenhuma linha fica escondida atras da
@@ -1174,7 +1437,7 @@ function fitNow(session) {
     const style = getComputedStyle(host);
     const bottom = rect.bottom - (parseFloat(style.paddingBottom) || 0);
     const overflow = screen.getBoundingClientRect().bottom - bottom;
-    if (overflow > 1 && session.term.rows > 2) session.term.resize(session.term.cols, session.term.rows - 1);
+    if (overflow > 1 && terminal.term.rows > 2) terminal.term.resize(terminal.term.cols, terminal.term.rows - 1);
   } catch (_error) { /* medida indisponivel */ }
 }
 
@@ -1182,10 +1445,10 @@ export function supportsPhoneTerminal() {
   return state.demo || isTauri() || remote.state().features?.includes('terminal-mobile-v1') === true;
 }
 
-function measureTerminal(session) {
-  if (!session.host || session.host.getBoundingClientRect().width < 40) return null;
+function measureTerminal(terminal) {
+  if (!terminal.host || terminal.host.getBoundingClientRect().width < 40) return null;
   try {
-    const size = session.fit.proposeDimensions();
+    const size = terminal.fit.proposeDimensions();
     if (size && Number.isFinite(size.cols) && Number.isFinite(size.rows)) {
       return { cols: Math.max(2, Math.min(500, size.cols)), rows: Math.max(1, Math.min(300, size.rows)) };
     }
@@ -1193,77 +1456,81 @@ function measureTerminal(session) {
   return null;
 }
 
-function resizeRenderer(session, view) {
-  session.applyingView = true;
-  try { session.term.resize(view.cols, view.rows); } finally { session.applyingView = false; }
+function resizeRenderer(terminal, view) {
+  terminal.applyingView = true;
+  try { terminal.term.resize(view.cols, view.rows); } finally { terminal.applyingView = false; }
 }
 
-function viewportFor(session) {
-  if (session.ptyId == null) return null;
-  if (session.viewport?.id === session.ptyId) return session.viewport;
-  session.viewport?.invalidate();
-  session.viewport = new TerminalViewport({
-    id: session.ptyId, invoke,
-    apply: (view) => resizeRenderer(session, view),
-    changed: () => emitSoon({ type: 'viewport', id: session.id }),
+function viewportFor(terminal) {
+  if (terminal.ptyId == null) return null;
+  if (terminal.viewport?.id === terminal.ptyId) return terminal.viewport;
+  terminal.viewport?.invalidate();
+  terminal.viewport = new TerminalViewport({
+    id: terminal.ptyId, invoke,
+    apply: (view) => resizeRenderer(terminal, view),
+    changed: () => emitSoon({ type: 'viewport', id: terminal.sessionId }),
   });
-  return session.viewport;
+  return terminal.viewport;
 }
 
-function terminalIdentity(session) {
-  return `${session.identityEpoch}:${session.ptyId}:${session.pid}`;
+function terminalIdentity(terminal) {
+  return `${terminal.identityEpoch}:${terminal.ptyId}:${terminal.pid}`;
 }
 
-function invalidateTerminalIdentity(session) {
-  session.viewport?.invalidate();
-  session.viewport = null;
-  session.identityEpoch += 1;
-  session.publishedPresentation = null;
-  session.presentationRequest = null;
+function invalidateTerminalIdentity(terminal) {
+  terminal.viewport?.invalidate();
+  terminal.viewport = null;
+  terminal.identityEpoch += 1;
+  terminal.publishedPresentation = null;
+  terminal.presentationRequest = null;
 }
 
-function applyTerminalInfo(session, info) {
+function applyTerminalInfo(terminal, info) {
   const pid = info.pid ?? null;
-  if (session.ptyId !== info.id || session.pid !== pid) invalidateTerminalIdentity(session);
-  session.ptyId = info.id;
-  session.pid = pid;
-  session.shellFlavor = info.shellFlavor || session.shellFlavor || platform().defaultShellFlavor;
-  if (info.view) viewportFor(session)?.receive(info.view);
-  else if (info.cols && info.rows && !session.viewport?.owned) resizeRenderer(session, info);
+  if (terminal.ptyId !== info.id || terminal.pid !== pid) invalidateTerminalIdentity(terminal);
+  terminal.ptyId = info.id;
+  terminal.pid = pid;
+  terminal.shellFlavor = info.shellFlavor || terminal.shellFlavor || platform().defaultShellFlavor;
+  if (info.view) viewportFor(terminal)?.receive(info.view);
+  else if (info.cols && info.rows && !terminal.viewport?.owned) resizeRenderer(terminal, info);
 }
 
-export async function requestTerminalControl(id) {
-  const session = state.sessions.get(id);
-  if (!session?.host || session.status !== 'running' || document.visibilityState === 'hidden') return;
-  if (state.demo) { fitNow(session); return; }
+// `id` e a tag do terminal; o id de uma sessao vale o terminal ativo dela.
+export function requestTerminalControl(id) {
+  return requestControl(resolveTerminal(id));
+}
+
+async function requestControl(terminal) {
+  if (!terminal?.host || terminal.status !== 'running' || document.visibilityState === 'hidden') return;
+  if (state.demo) { fitNow(terminal); return; }
   if (!supportsPhoneTerminal()) return;
-  const size = measureTerminal(session);
+  const size = measureTerminal(terminal);
   if (!size) return;
-  await viewportFor(session)?.claim(size);
+  await viewportFor(terminal)?.claim(size);
 }
 
-// Escreve no PTY e guarda a promessa na sessao. Quem precisa de ordem, como o
+// Escreve no PTY e guarda a promessa no terminal. Quem precisa de ordem, como o
 // compositor do celular, espera a escrita anterior antes de mandar a proxima:
 // as chamadas de terminal ja rodam numa fila ordenada no Rust, mas a espera
 // pelo controle do terminal acontece aqui e pode reordenar duas escritas
 // disparadas juntas. Nunca rejeita: devolve `false` quando nada foi escrito.
-function writeTerminal(session, data, binary = false) {
-  const identity = terminalIdentity(session);
+function writeTerminal(terminal, data, binary = false) {
+  const identity = terminalIdentity(terminal);
   const pending = (async () => {
     // Na demonstracao nao ha PTY nem concessao de largura: a escrita segue
     // direto, para as verificacoes fora do app observarem o que seria
     // enviado.
     if (supportsPhoneTerminal() && !state.demo) {
-      await requestTerminalControl(session.id);
-      if (terminalIdentity(session) !== identity || !session.host || !session.viewport?.owned) return false;
+      await requestControl(terminal);
+      if (terminalIdentity(terminal) !== identity || !terminal.host || !terminal.viewport?.owned) return false;
     }
-    await invoke('pty_write', { id: session.ptyId, data, ...(binary ? { binary: true } : {}) });
+    await invoke('pty_write', { id: terminal.ptyId, data, ...(binary ? { binary: true } : {}) });
     return true;
   })().catch((error) => {
     dispatch({ type: 'error', message: messageOf(error) });
     return false;
   });
-  session.lastWrite = pending;
+  terminal.lastWrite = pending;
   return pending;
 }
 
@@ -1274,7 +1541,7 @@ function watchPixelRatio() {
   const query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
   const onChange = () => {
     query.removeEventListener('change', onChange);
-    if (state.hostedId) fitAndResize(state.hostedId);
+    if (state.hostedId) fitAndResizeTerminal(state.terminals.get(state.hostedId));
     watchPixelRatio();
   };
   query.addEventListener('change', onChange);
@@ -1282,29 +1549,52 @@ function watchPixelRatio() {
 
 /* ── atencao e atividade ──────────────────────────────────────────── */
 
-export function isViewed(session) {
-  return state.viewMounted && state.viewVisible && state.windowFocused && state.selectedId === session.id;
+// Sessao a vista: escolhida, com a tela de Terminais montada e a janela na
+// frente. Um terminal so esta a vista quando, alem disso, e a aba ativa.
+export function isViewed(target) {
+  if (!target) return false;
+  const terminal = Array.isArray(target.terminals) ? null : target;
+  const sessionId = terminal ? terminal.sessionId ?? terminal.id : target.id;
+  if (!(state.viewMounted && state.viewVisible && state.windowFocused && state.selectedId === sessionId)) return false;
+  if (!terminal || terminal.sessionId == null) return true;
+  return activeTerminal(state.sessions.get(sessionId)) === terminal;
 }
 
-function signalAttention(session, kind, message) {
+function signalAttention(terminal, kind, message) {
   if (kind === 'bell' || kind === 'notify') {
-    // Com a sessao na frente e a janela ativa, o usuario ja esta vendo.
-    if (isViewed(session)) {
-      dispatch({ type: 'notify', sessionId: session.id, message });
+    // Com o terminal na frente e a janela ativa, o usuario ja esta vendo.
+    if (isViewed(terminal)) {
+      dispatch({ type: 'notify', sessionId: terminal.sessionId, terminalId: terminal.id, message });
       return;
     }
   }
-  session.attention = { kind, message, at: Date.now() };
-  emitActivity(session);
+  terminal.attention = { kind, message, at: Date.now() };
+  emitTerminalActivity(terminal);
   emitSessions();
 }
 
-export function clearAttention(session) {
-  const target = typeof session === 'string' ? state.sessions.get(session) : session;
-  if (!target || !target.attention) return;
-  target.attention = null;
-  emitActivity(target);
+// Aceita o terminal, a tag dele ou a sessao, que vale o terminal ativo.
+export function clearAttention(target) {
+  const terminal = typeof target === 'string' ? resolveTerminal(target) : Array.isArray(target?.terminals) ? activeTerminal(target) : target;
+  if (!terminal || !terminal.attention) return;
+  terminal.attention = null;
+  emitTerminalActivity(terminal);
   emitSessions();
+}
+
+// O terminal esta a vista: o sinal de atencao sai e o turno entregue conta
+// como visto, para a ordem de urgencia.
+function markSeen(terminal) {
+  if (!terminal) return;
+  const turn = terminal.agentTurn;
+  if (turn?.state === 'done') {
+    const mark = turnMark(turn);
+    if (terminal.turnSeen !== mark) {
+      terminal.turnSeen = mark;
+      if (sessionOf(terminal)?.terminals.length > 1) emitTerminalActivity(terminal);
+    }
+  }
+  if (terminal.attention) clearAttention(terminal);
 }
 
 // O que a ultima amostra de metricas trouxe sobre esta sessao, no formato
@@ -1400,14 +1690,15 @@ function sameForeground(a, b) {
     && a.profile === b.profile && a.cwd === b.cwd;
 }
 
+// Uma leitura para todos os terminais: o laco e so sobre a lista que chegou.
 function applyMetrics(list) {
   const now = Date.now();
   const byTag = new Map(list.map((item) => [item.tag, item]));
-  state.sessions.forEach((session) => {
-    if (!measurable(session)) return;
-    const metrics = byTag.get(session.id) || list.find((item) => item.id === session.ptyId);
+  state.terminals.forEach((terminal) => {
+    if (!measurable(terminal)) return;
+    const metrics = byTag.get(terminal.id) || list.find((item) => item.id === terminal.ptyId);
     if (!metrics) return;
-    const before = session.activity;
+    const before = terminal.activity;
     // A pasta do processo em primeiro plano tambem entra na forma portatil: no
     // Windows ela chega com barra invertida, e e por ela que o card acha a
     // conversa do agente.
@@ -1437,39 +1728,41 @@ function applyMetrics(list) {
       // o de outra na mesma pasta. Nulo sem agente ou num Rust antigo.
       agentSessionId: metrics.agentSessionId || null,
     };
-    const turnBefore = session.agentTurn;
-    session.activity = next;
-    session.metricsAt = now;
-    session.agentTurn = metrics.agentTurn || null;
-    session.outputAgeMs = typeof metrics.outputAgeMs === 'number' ? metrics.outputAgeMs : null;
+    const turnBefore = terminal.agentTurn;
+    terminal.activity = next;
+    terminal.metricsAt = now;
+    terminal.agentTurn = metrics.agentTurn || null;
+    terminal.outputAgeMs = typeof metrics.outputAgeMs === 'number' ? metrics.outputAgeMs : null;
+    // Resposta entregue com o terminal a vista ja nasce vista.
+    if (terminal.agentTurn?.state === 'done' && isViewed(terminal)) terminal.turnSeen = turnMark(terminal.agentTurn);
     const hadJob = Boolean(before?.foreground);
     const hasJob = Boolean(foreground);
     if (!hadJob && hasJob) {
-      session.jobStartedAt = now;
-      session.jobLabel = foreground.agent || foreground.command || foreground.name;
+      terminal.jobStartedAt = now;
+      terminal.jobLabel = foreground.agent || foreground.command || foreground.name;
     } else if (hadJob && !hasJob) {
-      const lasted = session.jobStartedAt ? now - session.jobStartedAt : 0;
-      const label = session.jobLabel;
-      session.jobStartedAt = null;
-      session.jobLabel = null;
-      if (lasted >= FINISHED_MIN_MS && !isViewed(session)) {
-        signalAttention(session, 'finished', label
+      const lasted = terminal.jobStartedAt ? now - terminal.jobStartedAt : 0;
+      const label = terminal.jobLabel;
+      terminal.jobStartedAt = null;
+      terminal.jobLabel = null;
+      if (lasted >= FINISHED_MIN_MS && !isViewed(terminal)) {
+        signalAttention(terminal, 'finished', label
           ? translate('terminal.session.finishedNamed', { name: label })
           : translate('terminal.session.finishedProcess'));
       }
     } else if (hasJob && before?.foreground && before.foreground.pid !== foreground.pid) {
-      session.jobStartedAt = now;
-      session.jobLabel = foreground.agent || foreground.command || foreground.name;
+      terminal.jobStartedAt = now;
+      terminal.jobLabel = foreground.agent || foreground.command || foreground.name;
     }
     // Um card so redesenha quando algo que ele mostra mudou. CPU e memoria
     // entram como aparecem na tela, ja arredondadas: o numero cru muda em quase
     // toda amostra e o texto quase nunca. O estado derivado entra inteiro,
     // porque o piso de CPU e a idade da saida mudam rotulo e animacao sem mudar
     // o texto do numero. O tempo decorrido do job tem relogio proprio.
-    const status = describe(session);
+    const status = describe(terminal);
     const shown = `${shownMetrics(next)}|${status.code}|${status.tone}|${status.animated}|${status.waitingFor || ''}`;
-    const shownBefore = session.shownMetrics;
-    session.shownMetrics = shown;
+    const shownBefore = terminal.shownMetrics;
+    terminal.shownMetrics = shown;
     const changed = !before
       || shown !== shownBefore
       || before.agent !== next.agent
@@ -1478,20 +1771,22 @@ function applyMetrics(list) {
       || before.shellCwd !== next.shellCwd
       || before.agentSessionId !== next.agentSessionId
       || !sameForeground(before.foreground, next.foreground)
-      || turnBefore?.state !== session.agentTurn?.state
-      || turnBefore?.waitingFor !== session.agentTurn?.waitingFor;
-    if (changed) emitActivity(session);
-    // O explorador acompanha o diretorio do shell quando a sessao pediu.
-    if (session.explorer.followCwd && next.shellCwd && next.shellCwd !== session.explorer.root) {
+      || turnBefore?.state !== terminal.agentTurn?.state
+      || turnBefore?.waitingFor !== terminal.agentTurn?.waitingFor;
+    if (changed) emitTerminalActivity(terminal);
+    // O explorador acompanha o diretorio do shell do terminal ativo quando a
+    // sessao pediu.
+    const session = sessionOf(terminal);
+    if (session && activeTerminal(session) === terminal && session.explorer.followCwd && next.shellCwd && next.shellCwd !== session.explorer.root) {
       setExplorerRoot(session.id, next.shellCwd, { keepFollow: true });
     }
   });
   scheduleElapsedClock();
 }
 
-// Relogio do tempo decorrido dos jobs. O card mostra segundos no primeiro
-// minuto e minutos depois; cada card redesenha so quando o texto dele vira,
-// sem depender do ritmo das amostras.
+// Relogio do tempo decorrido dos jobs, um so para todos os terminais. O card
+// mostra segundos no primeiro minuto e minutos depois; cada card redesenha so
+// quando o texto dele vira, sem depender do ritmo das amostras.
 function scheduleElapsedClock() {
   if (state.elapsedTimer) {
     clearTimeout(state.elapsedTimer);
@@ -1499,19 +1794,19 @@ function scheduleElapsedClock() {
   }
   const now = Date.now();
   let wait = Infinity;
-  state.sessions.forEach((session) => {
-    if (session.jobStartedAt && session.status === 'running') wait = Math.min(wait, nextElapsedChangeMs(now - session.jobStartedAt));
+  state.terminals.forEach((terminal) => {
+    if (terminal.jobStartedAt && terminal.status === 'running') wait = Math.min(wait, nextElapsedChangeMs(now - terminal.jobStartedAt));
   });
   if (!Number.isFinite(wait)) return;
   state.elapsedTimer = setTimeout(() => {
     state.elapsedTimer = null;
     const at = Date.now();
-    state.sessions.forEach((session) => {
-      if (!session.jobStartedAt || session.status !== 'running') return;
-      const text = fmtElapsed(at - session.jobStartedAt);
-      if (text === session.shownElapsed) return;
-      session.shownElapsed = text;
-      emitActivity(session);
+    state.terminals.forEach((terminal) => {
+      if (!terminal.jobStartedAt || terminal.status !== 'running') return;
+      const text = fmtElapsed(at - terminal.jobStartedAt);
+      if (text === terminal.shownElapsed) return;
+      terminal.shownElapsed = text;
+      emitTerminalActivity(terminal);
     });
     scheduleElapsedClock();
   }, wait + 20);
@@ -1647,7 +1942,7 @@ function mergeUsage(list) {
 // assim o numero aparece poucos segundos depois de um agente comecar.
 async function sampleUsage() {
   if (!hasBridge() || state.demo) return false;
-  const wanted = [...state.sessions.values()].some((session) => session.status === 'running' && session.activity?.agent);
+  const wanted = [...state.terminals.values()].some((terminal) => terminal.status === 'running' && terminal.activity?.agent);
   if (!wanted) return false;
   const previousAccounts = state.agentAccounts;
   try {
@@ -1667,30 +1962,30 @@ async function sampleUsage() {
       // A leitura das contas e opcional: o card cai no arquivo do proprio agente.
     }
   }
-  state.sessions.forEach((session) => {
-    const activity = session.activity;
+  state.terminals.forEach((terminal) => {
+    const activity = terminal.activity;
     if (!activity) return;
     const usage = usageFor(activity.agent, activity.profile);
     const previousLabel = profileBadge(activity, previousAccounts.get(activityProfile(activity)));
     if (usage === activity.usage && previousLabel === sessionProfileLabel(activity)) return;
-    session.activity = { ...activity, usage };
-    emitActivity(session);
+    terminal.activity = { ...activity, usage };
+    emitTerminalActivity(terminal);
   });
   return true;
 }
 
-// Sessao cujo PTY o computador declarou vivo nesta conexao. O vinculo do
+// Terminal cujo PTY o computador declarou vivo nesta conexao. O vinculo do
 // fluxo de saida e assunto de cada cliente; o estado e do computador, e vale
-// para sessao anexada e para sessao estacionada.
-function measurable(session) {
-  if (session.ptyId == null) return false;
-  if (session.status === 'running') return true;
-  return session.status === 'disconnected' && session.ptyAliveEpoch === state.connectionEpoch;
+// para terminal anexado e para terminal estacionado.
+function measurable(terminal) {
+  if (terminal.ptyId == null) return false;
+  if (terminal.status === 'running') return true;
+  return terminal.status === 'disconnected' && terminal.ptyAliveEpoch === state.connectionEpoch;
 }
 
 async function sampleMetrics() {
   if (state.metricsBusy || !hasBridge() || state.demo) return;
-  if (![...state.sessions.values()].some(measurable)) return;
+  if (![...state.terminals.values()].some(measurable)) return;
   state.metricsBusy = true;
   // Uma resposta que volta depois de uma queda da ponte e da conexao velha: o
   // carimbo de agora a faria passar por nova e sobrescrever o estado atual.
@@ -1701,10 +1996,10 @@ async function sampleMetrics() {
     if (Array.isArray(list)) applyMetrics(list);
   } catch (_error) {
     // Kernel recusou a leitura: os cards mostram o dado como indisponivel.
-    state.sessions.forEach((session) => {
-      if (measurable(session) && session.activity) {
-        session.activity = { ...session.activity, available: false, cpu: null, memory: null };
-        emitActivity(session);
+    state.terminals.forEach((terminal) => {
+      if (measurable(terminal) && terminal.activity) {
+        terminal.activity = { ...terminal.activity, available: false, cpu: null, memory: null };
+        emitTerminalActivity(terminal);
       }
     });
   } finally {
@@ -1715,7 +2010,7 @@ async function sampleMetrics() {
 async function metricsTick() {
   state.metricsTimer = null;
   const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
-  if (![...state.sessions.values()].some(measurable)) return;
+  if (![...state.terminals.values()].some(measurable)) return;
   const idle = isIdle(state.lastActivityAt, Date.now());
   // No aplicativo a amostra continua, devagar, com a pagina oculta: e ela
   // que traz a vez do agente e o fim do processo, que viram aviso enquanto
@@ -1762,9 +2057,9 @@ function ensureWatchers() {
       if (layout.fontSize === fontSize) return;
       if (isPhone()) return;
       fontSize = layout.fontSize;
-      state.sessions.forEach((session) => {
-        session.term.options.fontSize = fontSize;
-        fitAndResize(session.id);
+      state.terminals.forEach((terminal) => {
+        terminal.term.options.fontSize = fontSize;
+        fitAndResizeTerminal(terminal);
       });
     });
   }
@@ -1779,11 +2074,11 @@ function ensureWatchers() {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') noteActivity();
       state.viewVisible = state.viewMounted && document.visibilityState === 'visible';
-      if (!state.viewVisible) state.sessions.forEach(session => session.viewport?.release());
+      if (!state.viewVisible) state.terminals.forEach(terminal => terminal.viewport?.release());
       try { browserHooks.visibility?.(state.viewVisible); } catch (_error) { /* sem browser */ }
       onViewedChange();
     });
-    onShellLock(() => state.sessions.forEach(session => session.viewport?.release()));
+    onShellLock(() => state.terminals.forEach(terminal => terminal.viewport?.release()));
   }
   if (!state.exitListener && hasBridge()) {
     state.exitListener = true;
@@ -1792,17 +2087,17 @@ function ensureWatchers() {
     // nova no terminal tambem chega na amostra seguinte.
     listen('notch://sessions', () => noteActivity()).catch(() => {});
     listen('pty://view', (view) => {
-      const session = [...state.sessions.values()].find(entry => entry.ptyId === view?.id);
-      if (session) viewportFor(session)?.receive(view);
+      const terminal = [...state.terminals.values()].find(entry => entry.ptyId === view?.id);
+      if (terminal) viewportFor(terminal)?.receive(view);
     }).catch(() => {});
     // Rede de seguranca: o fim normalmente chega pelo canal, depois do ultimo
     // lote; o evento global cobre um canal perdido.
     listen('pty://exit', (payload) => {
       if (!payload) return;
-      state.sessions.forEach((session) => {
-        if (session.ptyId === payload.id && session.status === 'running') {
+      state.terminals.forEach((terminal) => {
+        if (terminal.ptyId === payload.id && terminal.status === 'running') {
           setTimeout(() => {
-            if (session.ptyId === payload.id && session.status === 'running') markExited(session, payload);
+            if (isLive(terminal) && terminal.ptyId === payload.id && terminal.status === 'running') markExited(terminal, payload);
           }, 300);
         }
       });
@@ -1819,10 +2114,11 @@ function ensureWatchers() {
   }
 }
 
-// A sessao selecionada foi consultada: o sinal de atencao dela sai.
+// A sessao selecionada foi consultada: o sinal de atencao da aba ativa dela
+// sai e o turno entregue conta como visto.
 function onViewedChange() {
   const session = state.selectedId ? state.sessions.get(state.selectedId) : null;
-  if (session && isViewed(session) && session.attention) clearAttention(session);
+  if (session && isViewed(session)) markSeen(activeTerminal(session));
 }
 
 /* ── ciclo de vida da view ────────────────────────────────────────── */
@@ -1863,58 +2159,117 @@ export function orderedSessions() {
 // Both screens adopt live PTYs. Browser storage contains presentation metadata,
 // never ownership or permission to terminate a process.
 // O que a lista de sessoes mostra e o que a varredura pode mudar sem avisar:
-// ordem, escolhida, nome e aparencia, estado, PTY, Broto e atencao.
+// ordem, escolhida, nome e aparencia, estado, PTY, Broto e atencao. Os campos
+// de terminal sao os da aba ativa; as abas entram pela lista de tags.
 function sessionsShape() {
   return JSON.stringify([state.selectedId, state.order.map((id) => {
     const session = state.sessions.get(id);
     if (!session) return id;
+    const terminal = activeTerminal(session);
     return [
       session.id, session.cwd, session.name, session.customName, session.subtitle, session.color, session.icon,
-      session.pinned, session.collapsed, session.status, session.exitCode, session.signal, session.error,
-      session.ptyId, session.pid, session.shellFlavor, session.deviceId, session.brotoName,
-      session.remoteOrder ?? null, session.presentationRevision, measurable(session),
-      session.attention?.kind || null, session.attention?.message || null,
+      session.pinned, session.collapsed, terminal.status, terminal.exitCode, terminal.signal, terminal.error,
+      terminal.ptyId, terminal.pid, terminal.shellFlavor, terminal.deviceId, terminal.brotoName,
+      session.remoteOrder ?? null, terminal.presentationRevision, measurable(terminal),
+      terminal.attention?.kind || null, terminal.attention?.message || null,
+      session.terminals.length > 1 ? session.terminals.map((entry) => entry.id).join(',') : null,
     ];
   })]);
+}
+
+// Dono declarado de um PTY: a `session` do `pty_spawn`, a da apresentacao ou,
+// sem nenhuma, a propria tag, que e o id da sessao da primeira aba. Terminal
+// de outro aparelho nunca tem dono local: a sessao de um Broto continua com
+// um terminal so.
+function declaredOwner(info) {
+  if (info.deviceId) return null;
+  if (validTag(info.session)) return info.session;
+  if (validTag(info.presentation?.session)) return info.presentation.session;
+  return info.tag || null;
+}
+
+// O PTY pertence a uma aba fechada de proposito e ainda nao sumiu da lista do
+// Rust: o evento atrasado nao ressuscita a aba.
+function buried(info) {
+  const tomb = info.tag ? state.tombstones.get(info.tag) : null;
+  return Boolean(tomb) && (tomb.ptyId == null || tomb.ptyId === info.id);
+}
+
+// Terminal novo para um PTY que esta pagina ainda nao conhece. Com dono local
+// conhecido, vira aba dele; sem dono, ou com dono que nao esta aqui, vira
+// sessao propria, com o id do dono quando ele esta livre.
+function adoptTerminal(info) {
+  const ownerId = declaredOwner(info);
+  const owner = ownerId ? state.sessions.get(ownerId) : null;
+  if (owner && !owner.deviceId && info.tag) {
+    const terminal = createTerminalRecord(owner, { id: info.tag });
+    owner.terminals.push(terminal);
+    emitTerminals(owner);
+    emitActivity(owner);
+    return terminal;
+  }
+  // A sessão de um Broto leva o nome da máquina, que é o que a pessoa
+  // reconhece; a pasta inicial de lá costuma ser só o nome do usuário.
+  const sessionId = ownerId && !state.sessions.has(ownerId) ? ownerId : info.tag && !state.sessions.has(info.tag) ? info.tag : undefined;
+  const session = createSession({ id: sessionId, cwd: info.cwd, name: info.tag?.endsWith(':ia') ? translate('desktop.brotos.aiName', { name: info.brotoName || info.deviceId }) : (info.deviceId && info.brotoName) || baseName(info.cwd), collapsed: getLayout().cardsCompact, terminals: info.tag ? [{ id: info.tag }] : undefined });
+  state.order.push(session.id);
+  return session.terminals[0];
+}
+
+// No celular a ordem das abas vem da apresentacao publicada pelo computador.
+function sortRemoteTabs(session) {
+  if (session.terminals.length < 2) return;
+  const before = session.terminals.map((terminal) => terminal.id).join(',');
+  session.terminals.sort((a, b) => (a.remoteTabOrder ?? Infinity) - (b.remoteTabOrder ?? Infinity));
+  if (session.terminals.map((terminal) => terminal.id).join(',') !== before) emitTerminals(session);
 }
 
 async function syncSharedSessions() {
   if (state.sessionsSyncing || state.demo) return;
   state.sessionsSyncing = true;
   const connectionEpoch = state.connectionEpoch;
-  const observed = new Map([...state.sessions.values()].map((session) => [session.id, { ptyId: session.ptyId, token: session.spawnToken }]));
+  const observed = new Map([...state.terminals.values()].map((terminal) => [terminal.id, { terminal, ptyId: terminal.ptyId, token: terminal.spawnToken }]));
   const adopted = [];
   try {
     const alive = await invoke('pty_list') || [];
     if (connectionEpoch !== state.connectionEpoch) return;
+    // A lapide sai quando o PTY dela some da lista do Rust.
+    state.tombstones.forEach((tomb, tag) => {
+      if (tomb.spawning) return;
+      const listed = tomb.ptyId != null ? alive.some((info) => info.id === tomb.ptyId) : alive.some((info) => info.tag === tag && !state.terminals.has(tag));
+      if (!listed) state.tombstones.delete(tag);
+    });
     for (const info of alive) {
-      let session = [...state.sessions.values()].find((entry) => entry.ptyId === info.id);
-      if (!session && info.tag) session = state.sessions.get(info.tag);
-      // Sem tag, a pasta so identifica a dona quando aponta uma sessao so.
-      if (!session && !info.tag) session = untaggedOwner([...state.sessions.values()], info);
+      let terminal = [...state.terminals.values()].find((entry) => entry.ptyId === info.id) || null;
+      if (!terminal && buried(info)) continue;
+      if (!terminal && info.tag) terminal = state.terminals.get(info.tag) || null;
+      // Sem tag, a pasta so identifica a dona quando aponta um terminal so.
+      if (!terminal && !info.tag) {
+        const candidates = [...state.terminals.values()].map((entry) => ({ entry, ptyId: entry.ptyId, spawning: entry.spawning, cwd: sessionOf(entry)?.cwd }));
+        terminal = untaggedOwner(candidates, info)?.entry || null;
+      }
       // A spawn result can arrive after pty_list observed its tag.
-      if (session?.spawning) continue;
-      if (!session) {
-        // A sessão de um Broto leva o nome da máquina, que é o que a pessoa
-        // reconhece; a pasta inicial de lá costuma ser só o nome do usuário.
-        session = createSession({ id: info.tag && !state.sessions.has(info.tag) ? info.tag : undefined, cwd: info.cwd, name: info.tag?.endsWith(':ia') ? translate('desktop.brotos.aiName', { name: info.brotoName || info.deviceId }) : (info.deviceId && info.brotoName) || baseName(info.cwd), collapsed: getLayout().cardsCompact });
-        state.order.push(session.id);
-        session.ptyId = info.id;
+      if (terminal?.spawning) continue;
+      if (!terminal) {
+        terminal = adoptTerminal(info);
+        terminal.ptyId = info.id;
         // A primeira sessão descoberta é a escolhida, para ser a única
         // anexada na abertura do celular.
-        if (!state.selectedId) state.selectedId = session.id;
+        if (!state.selectedId) state.selectedId = terminal.sessionId;
       }
-      if (session.ptyId !== info.id || session.pid !== (info.pid ?? null)) {
-        session.term.reset();
-        session.outputOffset = 0; session.receivedOffset = 0;
-        session.spawnToken = null;
+      const session = sessionOf(terminal);
+      if (terminal.ptyId !== info.id || terminal.pid !== (info.pid ?? null)) {
+        terminal.term.reset();
+        terminal.outputOffset = 0; terminal.receivedOffset = 0;
+        terminal.spawnToken = null;
       }
       // Adota a apresentacao publicada quando ela e mais nova que a conhecida
       // aqui. Vale para o computador e para o celular: quem gravou por ultimo
-      // tem a revisao maior, e o outro lado se alinha sem apagar nada.
+      // tem a revisao maior, e o outro lado se alinha sem apagar nada. Nome e
+      // aparencia sao da sessao; posicao e titulo, da aba.
       const shared = info.presentation;
-      if (shared && Number(shared.revision || 0) > (session.presentationRevision || 0)) {
-        session.presentationRevision = Number(shared.revision || 0);
+      if (shared && Number(shared.revision || 0) > (terminal.presentationRevision || 0)) {
+        terminal.presentationRevision = Number(shared.revision || 0);
         if (typeof shared.name === 'string' && shared.name) session.name = shared.name;
         session.subtitle = typeof shared.subtitle === 'string' ? shared.subtitle : '';
         session.color = validColor(shared.color);
@@ -1922,47 +2277,60 @@ async function syncSharedSessions() {
         session.icon = validIcon(shared.icon);
         session.pinned = Boolean(shared.pinned);
         session.remoteOrder = shared.order;
-        adopted.push(session);
+        terminal.remoteTabOrder = Number.isInteger(shared.tabOrder) ? shared.tabOrder : 0;
+        const title = cleanTitle(shared.title);
+        if (title || terminal.customTitle) {
+          terminal.title = title;
+          terminal.customTitle = Boolean(title);
+          emitSoon({ type: 'terminal', id: terminal.id, sessionId: session.id });
+        }
+        adopted.push(terminal);
       }
-      session.deviceId = info.deviceId || null;
+      terminal.deviceId = info.deviceId || null;
       // Opcao nova a cada varredura dispararia a troca de opcao no xterm: so
       // grava quando o valor muda de fato.
-      const pty = windowsPty(platform(), { phone: isPhone(), remote: Boolean(session.deviceId) });
-      if (JSON.stringify(session.term.options.windowsPty || {}) !== JSON.stringify(pty)) session.term.options.windowsPty = pty;
-      if (info.brotoName && info.brotoName !== session.brotoName) {
-        const oldName = info.tag?.endsWith(':ia') ? translate('desktop.brotos.aiName', { name: session.brotoName || session.deviceId }) : session.brotoName;
+      const pty = windowsPty(platform(), { phone: isPhone(), remote: Boolean(terminal.deviceId) });
+      if (JSON.stringify(terminal.term.options.windowsPty || {}) !== JSON.stringify(pty)) terminal.term.options.windowsPty = pty;
+      if (info.brotoName && info.brotoName !== terminal.brotoName) {
+        const oldName = info.tag?.endsWith(':ia') ? translate('desktop.brotos.aiName', { name: terminal.brotoName || terminal.deviceId }) : terminal.brotoName;
         if (!session.name || session.name === oldName) session.name = info.tag?.endsWith(':ia') ? translate('desktop.brotos.aiName', { name: info.brotoName }) : info.brotoName;
       }
-      session.brotoName = info.brotoName || null;
-      applyTerminalInfo(session, info);
-      session.ptyAliveEpoch = connectionEpoch;
-      if (!session.spawnToken || session.status !== 'running') {
-        // Não reattachar sessão em erro nem repetir o replay de uma sessão
-        // estacionada fora da tela; ela reattacha quando for exibida.
-        const visible = session.host != null || state.selectedId === session.id;
-        if (shouldReattachOnPoll({ status: session.status, visible, phone: isPhone() })) await reattachSession(session, info.id);
-        // Descoberta fora da tela no celular: fica estacionada, com o estado
-        // vindo das métricas, e anexa quando for exibida.
-        else if (session.status === 'starting') setStatus(session, 'disconnected');
+      terminal.brotoName = info.brotoName || null;
+      applyTerminalInfo(terminal, info);
+      terminal.ptyAliveEpoch = connectionEpoch;
+      if (!terminal.spawnToken || terminal.status !== 'running') {
+        // Não reattachar terminal em erro nem repetir o replay de um terminal
+        // estacionado fora da tela; ele reattacha quando for exibido.
+        const visible = terminal.host != null || (state.selectedId === session.id && activeTerminal(session) === terminal);
+        if (shouldReattachOnPoll({ status: terminal.status, visible, phone: isPhone() })) await reattachSession(terminal, info.id);
+        // Descoberta fora da tela no celular: fica estacionado, com o estado
+        // vindo das métricas, e anexa quando for exibido.
+        else if (terminal.status === 'starting') setStatus(terminal, 'disconnected');
       }
     }
-    if (!isTauri()) state.order.sort((a, b) => (state.sessions.get(a)?.remoteOrder ?? Infinity) - (state.sessions.get(b)?.remoteOrder ?? Infinity));
+    if (!isTauri()) {
+      state.order.sort((a, b) => (state.sessions.get(a)?.remoteOrder ?? Infinity) - (state.sessions.get(b)?.remoteOrder ?? Infinity));
+      state.sessions.forEach(sortRemoteTabs);
+    }
     // Quem adotou a apresentacao guarda a assinatura ja com a ordem final,
     // depois da ordenacao, para o proximo `persist` nao republicar o que
     // acabou de receber. E o armazenamento local precisa acompanhar, senao a
     // proxima abertura volta ao nome antigo.
     if (adopted.length) {
-      adopted.forEach((session) => {
+      adopted.forEach((terminal) => {
+        const session = sessionOf(terminal);
+        if (!session) return;
         const order = state.order.indexOf(session.id);
-        session.publishedPresentation = JSON.stringify([terminalIdentity(session), {
+        terminal.publishedPresentation = JSON.stringify([terminalIdentity(terminal), {
           name: session.name, subtitle: session.subtitle, color: session.color, icon: session.icon, pinned: session.pinned, order,
+          ...tabPresentation(session, terminal, session.terminals.indexOf(terminal)),
         }]);
       });
       persist();
     }
-    state.sessions.forEach((session) => {
-      const previous = observed.get(session.id);
-      if (!session.spawning && previous?.ptyId != null && previous.ptyId === session.ptyId && previous.token === session.spawnToken && !alive.some((info) => info.id === session.ptyId)) markExited(session, { code: 0 });
+    state.terminals.forEach((terminal) => {
+      const previous = observed.get(terminal.id);
+      if (previous?.terminal === terminal && !terminal.spawning && previous.ptyId != null && previous.ptyId === terminal.ptyId && previous.token === terminal.spawnToken && !alive.some((info) => info.id === terminal.ptyId)) markExited(terminal, { code: 0 });
     });
     if (!state.selectedId) state.selectedId = state.order[0] || null;
     persist();
@@ -2001,11 +2369,16 @@ export function hydrate() {
       return;
     }
     const store = readStore();
+    // Entrada invalida sai sozinha, e as outras sessoes abrem. Versao
+    // desconhecida e de um Cialai mais novo e nunca e sobrescrita.
+    if (store.dropped) console.warn('[terminais] entradas inválidas descartadas do armazenamento', store.dropped);
+    if (store.format === 'unknown') console.warn('[terminais] armazenamento de versão desconhecida, mantido sem gravação');
     if (isTauri()) {
       for (const saved of store.sessions) {
         if (!saved || typeof saved.cwd !== 'string' || !saved.cwd) continue;
+        if (saved.id && state.sessions.has(saved.id)) continue;
         const session = createSession(saved);
-        session.status = 'disconnected';
+        session.terminals.forEach((terminal) => { terminal.status = 'disconnected'; });
         state.order.push(session.id);
       }
       state.selectedId = store.selectedId && state.sessions.has(store.selectedId) ? store.selectedId : state.order[0] || null;
@@ -2015,17 +2388,17 @@ export function hydrate() {
       else {
         state.connectionEpoch += 1;
         const since = Date.now();
-        state.sessions.forEach(session => {
-          invalidateTerminalIdentity(session);
-          session.spawnToken = null;
-          session.spawning = false;
+        state.terminals.forEach(terminal => {
+          invalidateTerminalIdentity(terminal);
+          terminal.spawnToken = null;
+          terminal.spawning = false;
           // A evidencia de atividade morre com a conexao: o primeiro plano de
           // antes da queda nao prova nada agora, e sem amostra nova nada anima.
-          session.agentTurn = null;
-          session.outputAgeMs = null;
-          session.metricsAt = 0;
-          session.evidenceSince = since;
-          if (session.ptyId != null) setStatus(session, 'disconnected');
+          terminal.agentTurn = null;
+          terminal.outputAgeMs = null;
+          terminal.metricsAt = 0;
+          terminal.evidenceSince = since;
+          if (terminal.ptyId != null) setStatus(terminal, 'disconnected');
         });
       }
     });
@@ -2048,6 +2421,19 @@ export function hydrate() {
   return state.hydrating;
 }
 
+// Abre o shell do terminal novo. Na demonstracao nao ha PTY: o terminal fica
+// de pe com uma linha explicando.
+function startTerminal(terminal) {
+  const session = sessionOf(terminal);
+  if (state.demo) {
+    terminal.status = 'running';
+    terminal.activity = { available: false, cpu: null, memory: null, processes: 1, foreground: null, agent: null, shellCwd: session.cwd };
+    terminal.term.write(`\x1b[2m${translate('terminal.session.demo', { path: session.cwd })}\x1b[0m\r\n$ `);
+  } else {
+    spawnSession(terminal);
+  }
+}
+
 // Cria a sessao e abre o shell na hora, mesmo sem ser exibida. Devolve o
 // identificador ou null quando recusou.
 //
@@ -2068,22 +2454,18 @@ export function openSession(cwd, { name, subtitle, color, icon, select = true } 
   if (select || !state.selectedId) state.selectedId = session.id;
   persist();
   emitSessions();
-  if (state.demo) {
-    session.status = 'running';
-    session.activity = { available: false, cpu: null, memory: null, processes: 1, foreground: null, agent: null, shellCwd: cwd };
-    session.term.write(`\x1b[2m${translate('terminal.session.demo', { path: cwd })}\x1b[0m\r\n$ `);
-  } else {
-    spawnSession(session);
-  }
+  startTerminal(activeTerminal(session));
   return session.id;
 }
 
-// Abre o agente na conta escolhida assim que o shell da sessao nova subir. O
-// computador recusa se houver processo em primeiro plano; a conta ativa dele
-// para os proximos shells continua a mesma. Com `login`, digita o login da
-// conta no lugar do agente.
+// Abre o agente na conta escolhida assim que o shell do terminal novo subir.
+// O computador recusa se houver processo em primeiro plano; a conta ativa
+// dele para os proximos shells continua a mesma. Com `login`, digita o login
+// da conta no lugar do agente. `id` e a tag do terminal; o id de uma sessao
+// vale o terminal ativo dela.
 const LAUNCH_WAIT_MS = 30_000;
 export function launchAgentWhenReady(id, agent, profile, { timeoutMs = LAUNCH_WAIT_MS, login = false } = {}) {
+  const target = resolveTerminal(id);
   return new Promise((resolve, reject) => {
     let off = () => {};
     let timer = null;
@@ -2096,17 +2478,16 @@ export function launchAgentWhenReady(id, agent, profile, { timeoutMs = LAUNCH_WA
       if (error) reject(error); else resolve();
     };
     const check = () => {
-      const session = state.sessions.get(id);
-      if (!session) { finish(new Error(translate('terminal.session.launchClosed'))); return; }
-      if (session.status === 'error' || session.status === 'exited') { finish(new Error(session.error || translate('terminal.session.launchClosed'))); return; }
-      if (session.status !== 'running' || session.ptyId == null) return;
+      if (!target || !isLive(target)) { finish(new Error(translate('terminal.session.launchClosed'))); return; }
+      if (target.status === 'error' || target.status === 'exited') { finish(new Error(target.error || translate('terminal.session.launchClosed'))); return; }
+      if (target.status !== 'running' || target.ptyId == null) return;
       if (state.demo) { finish(); return; }
       done = true;
       off();
       clearTimeout(timer);
-      invoke('pty_launch_agent', { id: session.ptyId, agent, profile, ...(login ? { login: true } : {}) }).then(() => resolve(), reject);
+      invoke('pty_launch_agent', { id: target.ptyId, agent, profile, ...(login ? { login: true } : {}) }).then(() => resolve(), reject);
     };
-    off = subscribe((event) => { if (event.type === 'sessions') check(); });
+    off = subscribe((event) => { if (event.type === 'sessions' || (event.type === 'terminal' && event.id === target?.id)) check(); });
     timer = setTimeout(() => finish(new Error(translate('terminal.session.launchTimeout'))), timeoutMs);
     check();
   });
@@ -2132,6 +2513,23 @@ export async function revealSession(id, { attempts = 20, delay = 300 } = {}) {
   return false;
 }
 
+// Traz um terminal para a frente pela tag, como a Barra de IA pede: seleciona
+// a sessao dona e ativa a aba. Uma tag que e o id de uma sessao sem aquele
+// terminal seleciona a sessao. Devolve false quando nao achou nada.
+export function revealTerminal(tag) {
+  const found = findTerminal(tag);
+  if (found) {
+    selectSession(found.session.id);
+    activateTerminal(tag);
+    return true;
+  }
+  if (state.sessions.has(tag)) {
+    selectSession(tag);
+    return true;
+  }
+  return false;
+}
+
 export function selectSession(id) {
   if (!state.sessions.has(id) || state.selectedId === id) return;
   state.selectedId = id;
@@ -2140,13 +2538,197 @@ export function selectSession(id) {
   onViewedChange();
 }
 
-// Adota o elemento do terminal da sessao no host da area central. O
-// anterior volta para o contenedor fora da tela.
+/* ── abas da sessao ───────────────────────────────────────────────── */
+
+// Abre um terminal novo numa sessao existente, na pasta dela, e devolve a tag
+// ou null quando recusou. Com `agent` e `profile`, abre o agente na conta
+// assim que o shell subir, pelo mesmo caminho da sessao nova. A sessao de um
+// Broto continua com um terminal so.
+export function openTerminal(sessionId, { agent = null, profile = null, login = false, activate = true } = {}) {
+  if (!hasBridge() && !state.demo) {
+    dispatch({ type: 'error', message: translate('terminal.common.desktopOnly') });
+    return null;
+  }
+  const session = state.sessions.get(sessionId);
+  if (!session || session.deviceId) return null;
+  const terminal = createTerminalRecord(session, { id: newTerminalTag(), agent: agent ? { kind: agent, profile } : null });
+  session.terminals.push(terminal);
+  if (activate) activateTerminalRecord(session, terminal);
+  else refreshSummary(session);
+  persist();
+  emitTerminals(session);
+  emitActivity(session);
+  startTerminal(terminal);
+  if (agent && profile) {
+    launchAgentWhenReady(terminal.id, agent, profile, { login }).catch((error) => dispatch({ type: 'error', message: messageOf(error) }));
+  }
+  return terminal.id;
+}
+
+function activateTerminalRecord(session, terminal) {
+  const hosted = state.hostedId ? state.terminals.get(state.hostedId) : null;
+  session.activeTerminalId = terminal.id;
+  // Com a sessao na area central, a aba nova toma o lugar da anterior pelo
+  // mesmo caminho de trocar de sessao: o elemento muda de host e nada e
+  // recriado. O WebGL vai junto, so para a aba a vista.
+  if (hosted && hosted !== terminal && hosted.sessionId === session.id && state.hostElement) hostTerminalRecord(terminal, state.hostElement);
+  refreshSummary(session);
+  onViewedChange();
+}
+
+// Torna a aba `tag` a ativa da sessao dela.
+export function activateTerminal(tag) {
+  const terminal = state.terminals.get(tag);
+  const session = sessionOf(terminal);
+  if (!terminal || !session || state.sessions.get(session.id) !== session) return false;
+  if (session.activeTerminalId === tag) return true;
+  activateTerminalRecord(session, terminal);
+  persist();
+  emitTerminals(session);
+  emitActivity(session);
+  return true;
+}
+
+// Nome dado pela pessoa a aba. Vazio volta ao titulo automatico.
+export function renameTerminal(tag, title) {
+  const terminal = state.terminals.get(tag);
+  const session = sessionOf(terminal);
+  if (!terminal || !session) return false;
+  const next = cleanTitle(String(title ?? ''));
+  if (terminal.title === next && terminal.customTitle === Boolean(next)) return true;
+  terminal.title = next;
+  terminal.customTitle = Boolean(next);
+  persist();
+  emitTerminals(session);
+  emitSoon({ type: 'terminal', id: terminal.id, sessionId: session.id });
+  return true;
+}
+
+// Leva a aba `tag` para a posicao `index` da fileira, contada a partir de 0.
+export function moveTerminal(tag, index) {
+  const terminal = state.terminals.get(tag);
+  const session = sessionOf(terminal);
+  if (!terminal || !session || !Number.isInteger(index)) return false;
+  const from = session.terminals.indexOf(terminal);
+  const to = Math.max(0, Math.min(session.terminals.length - 1, index));
+  if (from < 0 || from === to) return from >= 0;
+  session.terminals.splice(from, 1);
+  session.terminals.splice(to, 0, terminal);
+  persist();
+  emitTerminals(session);
+  return true;
+}
+
+// Lapide de um terminal fechado de proposito: o PTY que ainda aparecer na
+// lista do Rust com esta tag nao volta como aba. Uma lapide com PTY conhecido
+// nao e trocada por outra sem PTY.
+function tombstone(terminal) {
+  const existing = state.tombstones.get(terminal.id);
+  if (existing?.ptyId != null && terminal.ptyId == null) return;
+  state.tombstones.set(terminal.id, { ptyId: terminal.ptyId ?? null, pid: terminal.pid ?? null, spawning: Boolean(terminal.spawning) });
+}
+
+// Solta tudo que o terminal segura no webview: canal, temporizadores, vista,
+// WebGL e o xterm. O PTY e o historico no Rust ficam com quem chamou.
+function disposeTerminal(terminal) {
+  terminal.spawnToken = null;
+  if (terminal.ackTimer) clearTimeout(terminal.ackTimer);
+  if (terminal.fitTimer) clearTimeout(terminal.fitTimer);
+  if (terminal.activityTimer) clearTimeout(terminal.activityTimer);
+  if (terminal.idleTimer) clearTimeout(terminal.idleTimer);
+  if (terminal.reattachTimer) clearTimeout(terminal.reattachTimer);
+  terminal.viewport?.invalidate();
+  terminal.outputChannel?.dispose?.();
+  terminal.disposables.forEach((disposable) => { try { disposable.dispose(); } catch (_error) { /* ja descartado */ } });
+  unloadWebgl(terminal);
+  try { terminal.term.dispose(); } catch (_error) { /* ja descartado */ }
+  if (state.terminals.get(terminal.id) === terminal) state.terminals.delete(terminal.id);
+  if (state.hostedId === terminal.id) { state.hostedId = null; state.hostElement = null; }
+}
+
+// Fecha uma aba: o PTY morre, o historico e a retomada ficam no disco e a aba
+// entra na pilha das que podem voltar, ate 10 por sessao, so na memoria. A
+// ultima aba fecha a sessao pelo caminho de sempre.
+export async function closeTerminal(tag) {
+  const terminal = state.terminals.get(tag);
+  const session = sessionOf(terminal);
+  if (!terminal || !session || state.sessions.get(session.id) !== session) return false;
+  if (session.terminals.length <= 1) return closeSession(session.id);
+  if (terminal.ptyId != null) {
+    try { await invoke('pty_kill', { id: terminal.ptyId }); }
+    catch (error) { dispatch({ type: 'error', message: messageOf(error) }); return false; }
+  }
+  if (!isLive(terminal)) return false;
+  tombstone(terminal);
+  if (session.terminals.length <= 1) {
+    terminal.ptyId = null;
+    return closeSession(session.id);
+  }
+  const index = session.terminals.indexOf(terminal);
+  const host = state.hostedId === terminal.id ? state.hostElement : null;
+  session.terminals.splice(index, 1);
+  session.closedTerminals.push({ id: terminal.id, title: terminal.title, customTitle: terminal.customTitle, agent: terminal.agent, index, closedAt: Date.now() });
+  // A aba que sai da pilha nao volta mais: o historico dela sai do disco.
+  while (session.closedTerminals.length > CLOSED_TERMINALS_LIMIT) {
+    const dropped = session.closedTerminals.shift();
+    if (isTauri() && !state.demo) invoke('pty_forget', { tag: dropped.id }).catch(() => {});
+  }
+  disposeTerminal(terminal);
+  if (session.activeTerminalId === terminal.id) {
+    const next = session.terminals[Math.min(index, session.terminals.length - 1)];
+    session.activeTerminalId = next.id;
+    if (host) hostTerminalRecord(next, host);
+    onViewedChange();
+  }
+  refreshSummary(session);
+  persist();
+  emitTerminals(session);
+  emitActivity(session);
+  return true;
+}
+
+// Reabre a ultima aba fechada da sessao, com a mesma tag: o historico volta
+// do disco e, quando um agente rodava nela, a conversa volta pela mesma
+// chamada de retomada do Reabrir. Devolve a tag ou null.
+export function reopenClosedTerminal(sessionId = state.selectedId) {
+  const session = state.sessions.get(sessionId);
+  if (!session || session.deviceId) return null;
+  const entry = session.closedTerminals.pop();
+  if (!entry) return null;
+  if (state.terminals.has(entry.id)) return null;
+  const tomb = state.tombstones.get(entry.id);
+  if (tomb && tomb.ptyId == null && !tomb.spawning) state.tombstones.delete(entry.id);
+  const terminal = createTerminalRecord(session, entry);
+  session.terminals.splice(Math.min(entry.index, session.terminals.length), 0, terminal);
+  terminal.status = 'disconnected';
+  activateTerminalRecord(session, terminal);
+  persist();
+  emitTerminals(session);
+  emitActivity(session);
+  if (state.demo) startTerminal(terminal);
+  else reopen(terminal.id).catch((error) => dispatch({ type: 'error', message: messageOf(error) }));
+  return terminal.id;
+}
+
+// Abas fechadas que ainda podem voltar, da mais antiga para a mais recente.
+export function closedTerminals(sessionId) {
+  return [...(state.sessions.get(sessionId)?.closedTerminals || [])];
+}
+
+/* ── area central ─────────────────────────────────────────────────── */
+
+// Adota o elemento do terminal no host da area central. O anterior volta para
+// o contenedor fora da tela. `id` e a tag; o id de uma sessao vale o terminal
+// ativo dela.
 export function hostTerminal(id, element) {
-  const session = state.sessions.get(id);
-  if (!session || !element) return;
-  if (state.hostedId && state.hostedId !== id) {
-    const previous = state.sessions.get(state.hostedId);
+  const terminal = resolveTerminal(id);
+  if (!terminal || !element) return;
+  hostTerminalRecord(terminal, element);
+}
+
+function hostTerminalRecord(terminal, element) {
+  if (state.hostedId && state.hostedId !== terminal.id) {
+    const previous = state.terminals.get(state.hostedId);
     if (previous) {
       previous.viewport?.release();
       unloadWebgl(previous);
@@ -2154,56 +2736,58 @@ export function hostTerminal(id, element) {
       previous.host = null;
     }
   }
-  const { term } = session;
+  const { term } = terminal;
   if (term.element && term.element.parentElement !== element) element.appendChild(term.element);
-  session.host = element;
-  state.hostedId = id;
+  terminal.host = element;
+  state.hostedId = terminal.id;
   state.hostElement = element;
-  loadWebgl(session);
-  fitNow(session);
-  // Uma sessão estacionada que volta à tela reattacha agora, já que o poll de
-  // 3 s adiou o reattach dela enquanto estava fora da tela.
-  if (!isTauri() && session.status === 'disconnected') syncSharedSessions().catch(() => {});
-  if (isPhone()) requestTerminalControl(id).catch((error) => dispatch({ type: 'error', message: messageOf(error) }));
-  else if (state.selectedId === id) term.focus();
+  loadWebgl(terminal);
+  fitNow(terminal);
+  // Um terminal estacionado que volta à tela reattacha agora, já que o poll
+  // de 3 s adiou o reattach dele enquanto estava fora da tela.
+  if (!isTauri() && terminal.status === 'disconnected') syncSharedSessions().catch(() => {});
+  if (isPhone()) requestControl(terminal).catch((error) => dispatch({ type: 'error', message: messageOf(error) }));
+  else if (state.selectedId === terminal.sessionId) term.focus();
 }
 
 export function releaseTerminal(id) {
-  const session = state.sessions.get(id);
-  if (!session) return;
-  session.viewport?.release();
-  unloadWebgl(session);
-  if (session.term.element) parking().appendChild(session.term.element);
-  session.host = null;
-  if (state.hostedId === id) { state.hostedId = null; state.hostElement = null; }
+  const terminal = resolveTerminal(id);
+  if (!terminal) return;
+  terminal.viewport?.release();
+  unloadWebgl(terminal);
+  if (terminal.term.element) parking().appendChild(terminal.term.element);
+  terminal.host = null;
+  if (state.hostedId === terminal.id) { state.hostedId = null; state.hostElement = null; }
 }
 
-export function fitAndResize(id) {
-  const session = state.sessions.get(id);
-  if (!session) return;
-  if (session.fitTimer) clearTimeout(session.fitTimer);
-  session.fitTimer = setTimeout(() => {
-    session.fitTimer = null;
-    fitNow(session);
+function fitAndResizeTerminal(terminal) {
+  if (!terminal) return;
+  if (terminal.fitTimer) clearTimeout(terminal.fitTimer);
+  terminal.fitTimer = setTimeout(() => {
+    terminal.fitTimer = null;
+    fitNow(terminal);
   }, FIT_DEBOUNCE_MS);
 }
 
+export function fitAndResize(id) {
+  fitAndResizeTerminal(resolveTerminal(id));
+}
+
 export function focusTerminal(id) {
-  const session = state.sessions.get(id || state.selectedId);
-  if (session && session.host) session.term.focus();
+  const terminal = targetTerminal(id);
+  if (terminal && terminal.host) terminal.term.focus();
 }
 
 // Fecha o teclado nativo sem mexer no resto: o teclado especial e o do
 // aparelho nunca ficam abertos juntos.
 export function blurTerminal(id) {
-  const session = state.sessions.get(id || state.selectedId);
-  session?.term.textarea?.blur();
+  targetTerminal(id)?.term.textarea?.blur();
 }
 
 // Avisa quando o terminal ganha o foco, o que no celular é o teclado nativo
 // subindo. Devolve a função que desliga o aviso.
 export function onTerminalFocus(id, callback) {
-  const textarea = state.sessions.get(id)?.term.textarea;
+  const textarea = resolveTerminal(id)?.term.textarea;
   if (!textarea?.addEventListener) return () => {};
   textarea.addEventListener('focus', callback);
   return () => textarea.removeEventListener('focus', callback);
@@ -2212,93 +2796,95 @@ export function onTerminalFocus(id, callback) {
 // Liga o tradutor do teclado especial ao que é digitado no terminal. `null`
 // desliga. Devolve a função que desfaz a ligação, se ainda for a mesma.
 export function setInputTransform(id, transform) {
-  const session = state.sessions.get(id);
-  if (!session) return () => {};
-  session.inputTransform = typeof transform === 'function' ? transform : null;
-  return () => { if (session.inputTransform === transform) session.inputTransform = null; };
+  const terminal = resolveTerminal(id);
+  if (!terminal) return () => {};
+  terminal.inputTransform = typeof transform === 'function' ? transform : null;
+  return () => { if (terminal.inputTransform === transform) terminal.inputTransform = null; };
 }
 
 // Modo de cursor do programa em primeiro plano, DECCKM. Ligado, as setas e
 // Home/End saem em SS3, `ESC O A`, como vim e less esperam.
 export function applicationCursorKeys(id) {
-  const session = state.sessions.get(id || state.selectedId);
-  return Boolean(session?.term?.modes?.applicationCursorKeysMode);
+  return Boolean(targetTerminal(id)?.term?.modes?.applicationCursorKeysMode);
 }
 
 // O terminal ainda não está acessível: o shell está abrindo ou a página
 // ainda não recebeu a primeira medida do computador para saber de quem é a tela.
 export function terminalAttaching(id) {
-  const session = state.sessions.get(id || state.selectedId);
-  if (!session) return false;
-  if (session.status === 'starting') return true;
-  if (state.demo || session.status !== 'running') return false;
-  return session.ptyId == null || !session.viewport?.latest;
+  const terminal = targetTerminal(id);
+  if (!terminal) return false;
+  if (terminal.status === 'starting') return true;
+  if (state.demo || terminal.status !== 'running') return false;
+  return terminal.ptyId == null || !terminal.viewport?.latest;
 }
 
 // No iPhone, foco no terminal significa teclado aberto.
 export function terminalHasFocus(id) {
-  const session = state.sessions.get(id || state.selectedId);
-  const textarea = session?.term.textarea;
+  const textarea = targetTerminal(id)?.term.textarea;
   return Boolean(textarea) && typeof document !== 'undefined' && document.activeElement === textarea;
 }
 
 export function focusSelected() {
-  focusTerminal(state.selectedId);
+  focusTerminal(null);
 }
 
-// Abre um shell novo na sessao: depois de exit, de erro ou de desconexao.
-// Desconectada, a sessao antes recebe o historico gravado e, quando um agente
-// rodava nela, a conversa volta pelo comando de retomada.
+// Abre um shell novo no terminal: depois de exit, de erro ou de desconexao.
+// Desconectado, o terminal antes recebe o historico gravado e, quando um
+// agente rodava nele, a conversa volta pelo comando de retomada. `id` e a
+// tag; o id de uma sessao vale o terminal ativo dela.
 export async function reopen(id) {
-  const session = state.sessions.get(id);
-  if (session?.deviceId) return false;
-  if (session?.status === 'running' && ['failed', 'sent'].includes(session.resumeState) && session.saved?.resume) {
-    return resumeAgent(session, session.saved.resume, { retry: true });
+  const terminal = resolveTerminal(id);
+  if (terminal?.deviceId) return false;
+  if (terminal?.status === 'running' && ['failed', 'sent'].includes(terminal.resumeState) && terminal.saved?.resume) {
+    return resumeAgent(terminal, terminal.saved.resume, { retry: true });
   }
-  if (!session || session.status === 'running' || session.spawning || session.reopening) return;
-  session.reopening = true;
+  if (!terminal || terminal.status === 'running' || terminal.spawning || terminal.reopening) return;
+  terminal.reopening = true;
   try {
-    const disconnected = session.status === 'disconnected';
-    const saved = disconnected ? await restoreSaved(session) : null;
-    if (!state.sessions.has(id) || session.status === 'running' || session.spawning) return;
-    if (!disconnected) session.term.write(`\r\n\x1b[2m${translate('terminal.session.reopened')}\x1b[0m\r\n`);
-    session.attention = null;
-    await spawnSession(session);
-    if (saved?.resume?.command && session.status === 'running') await resumeAgent(session, saved.resume);
+    const disconnected = terminal.status === 'disconnected';
+    const saved = disconnected ? await restoreSaved(terminal) : null;
+    if (!isLive(terminal) || terminal.status === 'running' || terminal.spawning) return;
+    if (!disconnected) terminal.term.write(`\r\n\x1b[2m${translate('terminal.session.reopened')}\x1b[0m\r\n`);
+    terminal.attention = null;
+    await spawnSession(terminal);
+    if (saved?.resume?.command && terminal.status === 'running') await resumeAgent(terminal, saved.resume);
   } finally {
-    session.reopening = false;
+    terminal.reopening = false;
   }
 }
 
 // Encerra o shell e abre outro na mesma pasta, preservando o historico.
 export async function restart(id) {
-  const session = state.sessions.get(id);
-  if (!session) return;
-  if (session.ptyId != null) {
-    const old = session.ptyId;
+  const terminal = resolveTerminal(id);
+  if (!terminal) return;
+  if (terminal.ptyId != null) {
+    const old = terminal.ptyId;
     try { await invoke('pty_kill', { id: old }); }
     catch (error) { dispatch({ type: 'error', message: messageOf(error) }); return; }
-    session.spawnToken = null;
-    session.ptyId = null;
-    session.activity = null;
+    terminal.spawnToken = null;
+    terminal.ptyId = null;
+    terminal.activity = null;
   }
-  session.term.write(`\r\n\x1b[2m${translate('terminal.session.terminalRestarted')}\x1b[0m\r\n`);
-  session.attention = null;
-  spawnSession(session);
+  terminal.term.write(`\r\n\x1b[2m${translate('terminal.session.terminalRestarted')}\x1b[0m\r\n`);
+  terminal.attention = null;
+  spawnSession(terminal);
 }
 
+// Troca a pasta da sessao. So o terminal ativo reabre na pasta nova; as
+// outras abas seguem com o shell onde estao.
 export async function changeDirectory(id, cwd) {
-  const session = state.sessions.get(id);
+  const session = state.sessions.get(id) || sessionOf(state.terminals.get(id));
   if (session?.deviceId) return false;
   if (!session) return;
   const picked = cwd || await chooseDirectory({ title: translate('terminal.session.changeFolderTitle'), defaultPath: session.cwd });
   if (!picked || picked === session.cwd) return;
-  if (session.ptyId != null) {
-    const old = session.ptyId;
+  const terminal = activeTerminal(session);
+  if (terminal.ptyId != null) {
+    const old = terminal.ptyId;
     try { await invoke('pty_kill', { id: old }); }
     catch (error) { dispatch({ type: 'error', message: messageOf(error) }); return; }
-    session.spawnToken = null;
-    session.ptyId = null;
+    terminal.spawnToken = null;
+    terminal.ptyId = null;
   }
   // O arquivo de porta do browser fica na pasta antiga: o Chromium encerra
   // e reabre na nova quando a aba for usada de novo.
@@ -2310,39 +2896,37 @@ export async function changeDirectory(id, cwd) {
   session.explorer.nodes = new Map();
   session.explorer.git = null;
   session.explorer.revision += 1;
-  session.term.write(`\r\n\x1b[2m${translate('terminal.session.folderChanged', { path: picked })}\x1b[0m\r\n`);
+  terminal.term.write(`\r\n\x1b[2m${translate('terminal.session.folderChanged', { path: picked })}\x1b[0m\r\n`);
   persist();
   emitExplorer(session);
-  spawnSession(session);
+  spawnSession(terminal);
 }
 
+// Encerra a sessao inteira: todos os terminais morrem e o historico e a
+// conversa guardados de cada um, inclusive das abas fechadas, saem do disco.
 export async function closeSession(id) {
   const session = state.sessions.get(id);
   if (!session) return false;
-  if (session.ptyId != null) {
-    try { await invoke('pty_kill', { id: session.ptyId }); }
+  for (const terminal of [...session.terminals]) {
+    if (terminal.ptyId == null) continue;
+    try { await invoke('pty_kill', { id: terminal.ptyId }); }
     catch (error) { dispatch({ type: 'error', message: messageOf(error) }); return false; }
   }
+  if (state.sessions.get(id) !== session) return false;
   // Encerrada de proposito: o historico e a conversa guardados saem do disco.
-  if (isTauri() && !state.demo) invoke('pty_forget', { tag: id }).catch(() => {});
-  session.spawnToken = null;
-  if (session.ackTimer) clearTimeout(session.ackTimer);
-  if (session.fitTimer) clearTimeout(session.fitTimer);
-  if (session.activityTimer) clearTimeout(session.activityTimer);
-  if (session.idleTimer) clearTimeout(session.idleTimer);
-  if (session.reattachTimer) clearTimeout(session.reattachTimer);
-  session.viewport?.invalidate();
-  session.outputChannel?.dispose?.();
+  if (isTauri() && !state.demo) {
+    session.terminals.forEach((terminal) => invoke('pty_forget', { tag: terminal.id }).catch(() => {}));
+    session.closedTerminals.forEach((entry) => invoke('pty_forget', { tag: entry.id }).catch(() => {}));
+  }
+  session.terminals.forEach((terminal) => { if (terminal.ptyId != null || terminal.spawning) tombstone(terminal); });
   try { browserHooks.sessionClosed?.(session); } catch (_error) { /* sem browser */ }
   try { docgraphHooks.sessionClosed?.(session); } catch (_error) { /* sem grafo */ }
   session.editor.tabs.forEach((tab) => disposeTab(tab));
   releaseSessionWatches(session);
-  session.disposables.forEach((disposable) => { try { disposable.dispose(); } catch (_error) { /* ja descartado */ } });
-  unloadWebgl(session);
-  try { session.term.dispose(); } catch (_error) { /* ja descartado */ }
+  session.terminals.forEach(disposeTerminal);
+  session.closedTerminals = [];
   state.sessions.delete(id);
   state.order = state.order.filter((entry) => entry !== id);
-  if (state.hostedId === id) { state.hostedId = null; state.hostElement = null; }
   if (state.selectedId === id) {
     const ordered = orderedSessions();
     state.selectedId = ordered[0]?.id || null;
@@ -2497,8 +3081,9 @@ export function selectNext(delta = 1) {
   selectSession(next.id);
 }
 
+// Sessoes com algum terminal pedindo atencao, a aba ativa ou outra.
 export function sessionsNeedingAttention() {
-  return orderedSessions().filter((session) => session.attention);
+  return orderedSessions().filter((session) => sessionTerminals(session).some((terminal) => terminal.attention));
 }
 
 export function selectNextAttention() {
@@ -2506,16 +3091,19 @@ export function selectNextAttention() {
   if (!pending.length) return false;
   const current = pending.findIndex((session) => session.id === state.selectedId);
   const next = pending[(current + 1) % pending.length];
+  const active = activeTerminal(next);
+  const target = active?.attention ? active : next.terminals.find((terminal) => terminal.attention);
+  if (target && target !== active) activateTerminal(target.id);
   selectSession(next.id);
   return true;
 }
 
 // Texto para inserir no terminal, sem executar.
 export function insertText(id, text) {
-  const session = state.sessions.get(id || state.selectedId);
-  if (!session || session.ptyId == null || session.status !== 'running') return false;
-  writeTerminal(session, text);
-  session.term.focus();
+  const terminal = targetTerminal(id);
+  if (!terminal || terminal.ptyId == null || terminal.status !== 'running') return false;
+  writeTerminal(terminal, text);
+  terminal.term.focus();
   return true;
 }
 
@@ -2524,26 +3112,26 @@ export function insertText(id, text) {
 // botao; assim Ctrl C ou Esc no meio da leitura nao sobem o teclado. Devolve
 // a promessa da escrita, que a repeticao das setas espera antes da proxima.
 export function sendKey(id, data) {
-  const session = state.sessions.get(id || state.selectedId);
-  if (!session || session.ptyId == null || session.status !== 'running') return false;
-  if (session.replaying) return false;
-  return writeTerminal(session, data);
+  const terminal = targetTerminal(id);
+  if (!terminal || terminal.ptyId == null || terminal.status !== 'running') return false;
+  if (terminal.replaying) return false;
+  return writeTerminal(terminal, data);
 }
 
 // Colagem pelo xterm sem passar pelo tradutor do teclado especial: um texto
 // colado com Ctrl armado continua sendo o texto colado.
-function pasteRaw(session, text) {
-  session.pasting = true;
-  try { session.term.paste(text); }
-  finally { session.pasting = false; }
+function pasteRaw(terminal, text) {
+  terminal.pasting = true;
+  try { terminal.term.paste(text); }
+  finally { terminal.pasting = false; }
 }
 
 // Colar pelo paste do xterm, que respeita o bracketed paste do shell ou do
 // agente e normaliza as quebras de linha, em vez de escrever o texto cru.
 export function pasteText(id, text) {
-  const session = state.sessions.get(id || state.selectedId);
-  if (!session || session.ptyId == null || session.status !== 'running' || !text) return false;
-  pasteRaw(session, text);
+  const terminal = targetTerminal(id);
+  if (!terminal || terminal.ptyId == null || terminal.status !== 'running' || !text) return false;
+  pasteRaw(terminal, text);
   return true;
 }
 
@@ -2551,42 +3139,41 @@ export function pasteText(id, text) {
 // ela, um texto de varias linhas chega como um bloco so; sem ela, cada quebra
 // executa a linha anterior.
 export function bracketedPaste(id) {
-  const session = state.sessions.get(id || state.selectedId);
-  return Boolean(session?.term?.modes?.bracketedPasteMode);
+  return Boolean(targetTerminal(id)?.term?.modes?.bracketedPasteMode);
 }
 
 // Entrega um texto escrito fora do terminal, com duas acoes separadas.
 // Inserir escreve e para ali; enviar espera a escrita terminar e so entao
 // manda o Enter, numa segunda escrita, para o agente nunca receber meia
-// mensagem. Devolve falso sem escrever nada quando a sessao nao esta viva,
+// mensagem. Devolve falso sem escrever nada quando o terminal nao esta vivo,
 // esta em replay ou o celular nao tem o controle do terminal.
 export async function submitText(id, text, { enter = false } = {}) {
-  const session = state.sessions.get(id || state.selectedId);
-  if (!session || session.ptyId == null || session.status !== 'running' || !text) return false;
-  if (session.replaying) return false;
+  const terminal = targetTerminal(id);
+  if (!terminal || terminal.ptyId == null || terminal.status !== 'running' || !text) return false;
+  if (terminal.replaying) return false;
   if (supportsPhoneTerminal() && !state.demo) {
     // Uma concessao negada nao e erro de uso: o texto fica na caixa e a pessoa
     // tenta de novo depois de assumir o controle.
-    try { await requestTerminalControl(session.id); } catch (_error) { return false; }
-    if (!session.host || !session.viewport?.owned) return false;
+    try { await requestControl(terminal); } catch (_error) { return false; }
+    if (!terminal.host || !terminal.viewport?.owned) return false;
   }
-  session.lastWrite = null;
+  terminal.lastWrite = null;
   // O paste do xterm respeita a colagem entre colchetes e converte as quebras
   // de linha; escrever o texto cru executaria linha por linha.
-  pasteRaw(session, text);
-  const written = await (session.lastWrite || false);
+  pasteRaw(terminal, text);
+  const written = await (terminal.lastWrite || false);
   if (!written) return false;
   if (!enter) return true;
-  return writeTerminal(session, '\r');
+  return writeTerminal(terminal, '\r');
 }
 
 // Rolagem afastada do fim, para a interface oferecer a volta e avisar de
 // saida nova enquanto a pessoa le o historico. So o buffer normal tem
 // historico; na tela alternativa nada e sinalizado.
 export function watchTail(id, listener) {
-  const session = state.sessions.get(id);
-  if (!session) return () => {};
-  const { term } = session;
+  const terminal = resolveTerminal(id);
+  if (!terminal) return () => {};
+  const { term } = terminal;
   let detached = false;
   let fresh = false;
   const check = (output) => {
@@ -2601,7 +3188,7 @@ export function watchTail(id, listener) {
 }
 
 export function scrollToBottom(id) {
-  state.sessions.get(id || state.selectedId)?.term.scrollToBottom();
+  targetTerminal(id)?.term.scrollToBottom();
 }
 
 // Soltar arquivos equivale a colar argumentos, sem Enter. O paste do xterm
@@ -2609,27 +3196,28 @@ export function scrollToBottom(id) {
 // vai sempre absoluto e citado, venha do Finder ou do explorador: um
 // caminho relativo deixava de valer assim que o shell trocava de pasta.
 export function insertPaths(id, paths) {
-  const session = state.sessions.get(id);
-  if (session?.deviceId) return false;
-  if (!session || session.ptyId == null || session.status !== 'running') return false;
+  const terminal = resolveTerminal(id);
+  if (terminal?.deviceId) return false;
+  if (!terminal || terminal.ptyId == null || terminal.status !== 'running') return false;
   const valid = paths.filter((path) => typeof path === 'string' && path.length > 0 && !/[\x00-\x1f\x7f]/.test(path));
   if (!valid.length) return false;
-  session.term.paste(`${valid.map((path) => shellQuote(path, session.shellFlavor)).join(' ')} `);
-  session.term.focus();
+  terminal.term.paste(`${valid.map((path) => shellQuote(path, terminal.shellFlavor)).join(' ')} `);
+  terminal.term.focus();
   return true;
 }
 
-// Manda caminhos para uma sessao trazendo-a para frente antes. A escrita so
+// Manda caminhos para um terminal trazendo-o para frente antes. A escrita so
 // vale com o terminal hospedado na area central e com a concessao de largura
-// do Mac, entao numa sessao em segundo plano a colagem se perderia em
-// silencio; aqui ela espera o terminal ser adotado.
+// do Mac, entao num terminal em segundo plano a colagem se perderia em
+// silencio; aqui ela espera o terminal ser adotado. `id` e a tag; o id de
+// uma sessao vale o terminal ativo dela.
 export function deliverPaths(id, paths) {
-  const session = state.sessions.get(id);
-  if (session?.deviceId) return false;
-  if (!session || session.ptyId == null || session.status !== 'running') return false;
-  selectSession(id);
+  const terminal = resolveTerminal(id);
+  if (terminal?.deviceId) return false;
+  if (!terminal || terminal.ptyId == null || terminal.status !== 'running') return false;
+  revealTerminal(terminal.id);
   const attempt = (left) => {
-    if (state.hostedId === id && session.host) { insertPaths(id, paths); return; }
+    if (state.hostedId === terminal.id && terminal.host) { insertPaths(terminal.id, paths); return; }
     if (left > 0) setTimeout(() => attempt(left - 1), 50);
   };
   attempt(40);
@@ -2772,7 +3360,8 @@ export function setFollowCwd(id, follow) {
   const session = state.sessions.get(id);
   if (!session) return;
   session.explorer.followCwd = Boolean(follow);
-  if (follow && session.activity?.shellCwd) setExplorerRoot(id, session.activity.shellCwd, { keepFollow: true });
+  const shellCwd = activeTerminal(session)?.activity?.shellCwd;
+  if (follow && shellCwd) setExplorerRoot(id, shellCwd, { keepFollow: true });
   persist();
   emitExplorer(session);
 }

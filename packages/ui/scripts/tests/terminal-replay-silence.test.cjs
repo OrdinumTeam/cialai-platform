@@ -104,9 +104,9 @@ test('touchOutput ignora os quadros que chegam durante o replay', async () => {
   );
   const body = source.slice(source.indexOf('function touchOutput('));
   const guard = body.slice(0, body.indexOf('}'));
-  assert.match(guard, /if \(session\.replaying\) return;/);
+  assert.match(guard, /if \(terminal\.replaying\) return;/);
   assert.ok(
-    guard.indexOf('if (session.replaying) return;') < guard.indexOf('session.lastOutputAt = Date.now()'),
+    guard.indexOf('if (terminal.replaying) return;') < guard.indexOf('terminal.lastOutputAt = Date.now()'),
     'a guarda vem antes de gravar o instante da ultima saida',
   );
 });

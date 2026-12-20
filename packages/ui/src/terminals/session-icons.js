@@ -12,6 +12,7 @@ import {
   FlaskConical, GitBranch, Globe, Heart, Monitor, Package, Palette, Rocket, Server, Shield, Smartphone, Sparkles,
   SquareTerminal, Star, Workflow, Wrench, Zap, Bug,
 } from 'lucide-react';
+import { activeTerminal } from './session-terminals.js';
 
 export const SESSION_ICONS = Object.freeze([
   { id: 'terminal', Icon: SquareTerminal },
@@ -58,9 +59,10 @@ export function sessionIconEntry(id) {
 }
 
 /// O agente reconhecido em primeiro plano, ou em segundo quando o terminal
-/// voltou ao prompt, como `claude` ou `codex`. Sem agente, null.
+/// voltou ao prompt, como `claude` ou `codex`. Sem agente, null. Numa sessao
+/// com varios terminais, vale o terminal ativo.
 export function sessionAgentKind(session) {
-  const activity = session?.activity;
+  const activity = activeTerminal(session)?.activity;
   const name = activity?.foreground?.agent || activity?.agent || '';
   if (/claude/i.test(name)) return 'claude';
   if (/codex/i.test(name)) return 'codex';

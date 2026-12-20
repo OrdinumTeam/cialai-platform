@@ -19,6 +19,7 @@ import { windowLabel } from '../notch/copy.js';
 import { weeklyState } from '../notch/model.js';
 import { paletteEntry, resolveSessionAccent } from '../terminals/session-accent.js';
 import { validIcon } from '../terminals/session-icons.js';
+import { sessionSummary } from '../terminals/session-terminals.js';
 
 export const DASHBOARD_LIMITS = Object.freeze({ accounts: 20, windows: 8, projects: 400, sessions: 100, recent: 10, text: 512 });
 const AGENTS = new Set(['codex', 'claude']);
@@ -111,20 +112,25 @@ export function buildDashboardSnapshot({ accounts, repos, sessions, recent, now 
     sessions: (Array.isArray(sessions) ? sessions : [])
       .filter((session) => session && typeof session.id === 'string' && typeof session.cwd === 'string')
       .slice(0, DASHBOARD_LIMITS.sessions)
-      .map((session) => ({
-        id: clip(session.id),
-        name: clip(session.name || ''),
-        cwd: clip(session.cwd),
-        status: clip(session.status || ''),
-        agent: sessionAgent(session.activity),
-        color: paletteEntry(session.color)?.id || null,
-        tone: toneOf(session.color),
-        icon: validIcon(session.icon),
-        attention: attentionOf(session),
-        turn: turnOf(session),
-        viewed: Boolean(viewed(session)),
-        badge: badgeOf(session.id),
-      })),
+      .map((session) => {
+        // Os campos de estado levam o resumo da sessao: o terminal mais
+        // urgente, o mesmo que o card mostra.
+        const terminal = sessionSummary(session).terminal || session;
+        return {
+          id: clip(session.id),
+          name: clip(session.name || ''),
+          cwd: clip(session.cwd),
+          status: clip(terminal.status || ''),
+          agent: sessionAgent(terminal.activity),
+          color: paletteEntry(session.color)?.id || null,
+          tone: toneOf(session.color),
+          icon: validIcon(session.icon),
+          attention: attentionOf(terminal),
+          turn: turnOf(terminal),
+          viewed: Boolean(viewed(session)),
+          badge: badgeOf(session.id),
+        };
+      }),
     // Ultimas pastas em que o telefone abriu sessao, a mais nova primeiro.
     recent: (Array.isArray(recent) ? recent : [])
       .filter((path) => typeof path === 'string' && path && path.length <= DASHBOARD_LIMITS.text)

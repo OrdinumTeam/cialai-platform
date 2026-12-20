@@ -67,12 +67,14 @@ export function cleanDesktopName(value) {
 }
 
 // Preferências de rede que sobraram: a conexão sobe sozinha e não tem servidor,
-// usuário ou chave. Campos antigos do Headscale são descartados.
+// usuário ou chave. Campos antigos do Headscale são descartados. Confirmar o
+// celular novo vem ligado: ausente vale verdadeiro, como no Rust, e só um
+// falso explícito desliga.
 export function normalizeNetworkPreferences(value = {}) {
   const config = isObject(value) ? value : {};
   return {
     desktopName: cleanDesktopName(config.desktopName),
-    requireApproval: Boolean(config.requireApproval),
+    requireApproval: config.requireApproval == null ? true : Boolean(config.requireApproval),
     keepAwakeWhilePaired: Boolean(config.keepAwakeWhilePaired),
   };
 }

@@ -24,7 +24,7 @@ Estado dos critérios de sucesso:
 
 ## O produto
 
-Cialai é um estúdio de terminais para quem trabalha com vários projetos e vários agentes de código ao mesmo tempo. No computador, cada sessão é um shell numa pasta, com um card que mostra o que está rodando, se precisa de atenção e quanto consome de CPU e memória. Trocar de card troca só o que está sendo exibido: processo, histórico, rolagem e arquivos abertos continuam onde estavam. Ao lado do terminal ficam o editor e a árvore do projeto. Fechar o app não apaga o que aconteceu: o histórico volta e as conversas de Claude Code e Codex são retomadas.
+Cialai é um estúdio de terminais para quem trabalha com vários projetos e vários agentes de código ao mesmo tempo. No computador, cada sessão é uma pasta com um ou mais terminais, com um card que mostra o que está rodando, se precisa de atenção e quanto consome de CPU e memória. Trocar de card troca só o que está sendo exibido: processo, histórico, rolagem e arquivos abertos continuam onde estavam. Ao lado do terminal ficam o editor e a árvore do projeto. Fechar o app não apaga o que aconteceu: o histórico volta e as conversas de Claude Code e Codex são retomadas.
 
 No celular, a pessoa vê os mesmos cards, entra em qualquer sessão, lê a saída ao vivo, digita, encerra e consulta os arquivos do projeto. A comunicação é bidirecional e passa por uma conexão cifrada ponta a ponta entre os dois aparelhos, que sobe sozinha quando o app abre: direta sempre que a rede permite e pelo Tor embutido como ponto de encontro e reserva, sem servidor da pessoa, da Ordinum ou do projeto. O vínculo entre computador e celular nasce de um QR code.
 

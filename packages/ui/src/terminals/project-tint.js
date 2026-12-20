@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { sessionTerminals } from './session-terminals.js';
+
 // Tom da capa de cada projeto, estavel pelo nome. A mesma conta do
 // aplicativo nativo (apps/mobile/src/dashboard/model.ts), para a pasta ter a
 // mesma cor no Inicio e na sessao nova.
@@ -13,12 +15,13 @@ export function projectTint(name) {
 const ENDED_STATUSES = new Set(['exited', 'error']);
 
 // Sessoes abertas dentro da pasta, inclusive em subpastas, com a barra do
-// Windows tambem. As que terminaram nao contam como abertas.
+// Windows tambem. As que terminaram nao contam como abertas: uma sessao so
+// terminou quando todos os terminais dela terminaram.
 export function sessionsInFolder(sessions, path) {
   const root = String(path || '').replace(/[\\/]+$/, '');
   if (!root) return [];
   return (sessions || []).filter((session) => {
     const cwd = String(session.cwd || '');
-    return !ENDED_STATUSES.has(session.status) && (cwd === root || cwd.startsWith(`${root}/`) || cwd.startsWith(`${root}\\`));
+    return !sessionTerminals(session).every((terminal) => ENDED_STATUSES.has(terminal.status)) && (cwd === root || cwd.startsWith(`${root}/`) || cwd.startsWith(`${root}\\`));
   });
 }

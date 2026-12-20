@@ -24,6 +24,7 @@ import {
   setSessionColor, setSessionIcon, setSessionSubtitle, subscribe, toggleCollapsed, togglePinned, viewMounted,
 } from '../runtime.js';
 import { SESSION_ICONS } from '../session-icons.js';
+import { activeTerminal, sessionTerminals } from '../session-terminals.js';
 import { closeTab, installEditorWatch, newUntitled, openDiff, openFile, reconvertTab, refreshPreview, reloadTab, restoreTabs, saveTab, setTabMode, viewAsPdf } from '../editor.js';
 import { copyPort, openBrowserTab, reconcileBrowsers, stopBrowser } from '../browser/runtime.js';
 import { closeDocGraphPreview, docGraphTabId, openDocGraphPreview, openDocGraphTab } from '../docgraph/tab.js';
@@ -62,9 +63,12 @@ function swatch(color) {
 export default function Workbench() {
   const notify = useToast();
   const { locale } = useI18n();
-  useRuntimeEvents(['sessions', 'editor', 'theme']);
+  // `terminals` traz abrir, fechar e trocar de aba: as teclas do terminal
+  // passam para o terminal ativo novo.
+  useRuntimeEvents(['sessions', 'editor', 'theme', 'terminals']);
   const layout = useLayout();
   const { selected, hydrated } = getState();
+  const selectedTerminal = selected ? activeTerminal(selected) : null;
   const [picker, setPicker] = useState(null);
   const [menu, setMenu] = useState(null);
   const [renamingId, setRenamingId] = useState(null);
@@ -251,9 +255,12 @@ export default function Workbench() {
 
   /* ── sessoes ─────────────────────────────────────────────────────── */
 
+  // Fechar a sessao encerra todos os terminais dela: pede confirmacao quando
+  // algum tem processo em primeiro plano.
   const requestCloseSession = useCallback((session) => {
-    const running = runningLabel(session);
-    const busy = session.status === 'running' && Boolean(session.activity?.foreground);
+    const busyTerminal = sessionTerminals(session).find((terminal) => terminal.status === 'running' && Boolean(terminal.activity?.foreground));
+    const running = busyTerminal ? runningLabel(busyTerminal) : null;
+    const busy = Boolean(busyTerminal);
     const dirty = session.editor.tabs.filter((tab) => tab.dirty).length;
     if (!busy && !dirty) { closeSession(session.id); return; }
     setCloseRequest({ id: session.id, name: session.name, running: busy ? (running?.text || translate('terminal.session.processFallback')) : null, dirtyTabs: dirty });
@@ -320,13 +327,14 @@ export default function Workbench() {
         id: `launch:${profile.id}`,
         label: translate('terminal.profiles.launchAs', { agent: translate(`terminal.profiles.agent.${profile.agent}`), profile: profile.label }),
         icon: UserRound,
-        run: () => invoke('pty_launch_agent', { id: session.ptyId, agent: profile.agent, profile: profile.id })
+        run: () => invoke('pty_launch_agent', { id: activeTerminal(session).ptyId, agent: profile.agent, profile: profile.id })
           .catch((error) => notify(error.message, 'warning')),
       })),
     });
   }, [notify]);
 
   const sessionMenu = useCallback((session, anchor) => {
+    const terminal = activeTerminal(session);
     const items = [
       { id: 'rename', label: translate('terminal.menu.renameSession'), icon: TextCursorInput, run: () => setRenamingId(session.id) },
       { id: 'subtitle', label: translate(session.subtitle ? 'terminal.menu.editSubtitle' : 'terminal.menu.setSubtitle'), icon: Tag, run: () => setNameRequest({ kind: 'subtitle', sessionId: session.id, title: translate('terminal.menu.subtitleTitle'), description: translate('terminal.menu.subtitleDescription'), initial: session.subtitle, placeholder: translate('terminal.menu.subtitlePlaceholder'), confirmLabel: translate('terminal.common.save') }) },
@@ -342,8 +350,8 @@ export default function Workbench() {
         : null,
       { separator: true },
       { id: 'copy', label: translate('terminal.explorer.copyPath'), icon: Copy, run: async () => { const ok = await copyToClipboard(session.cwd); notify(translate(ok ? 'terminal.common.pathCopied' : 'terminal.common.copyFailed'), ok ? 'success' : 'warning'); } },
-      session.saved?.resume?.sessionId ? { id: 'copy-conversation', label: translate('terminal.restore.copyId'), icon: Copy, run: async () => {
-        const ok = await copyToClipboard(session.saved.resume.sessionId);
+      terminal.saved?.resume?.sessionId ? { id: 'copy-conversation', label: translate('terminal.restore.copyId'), icon: Copy, run: async () => {
+        const ok = await copyToClipboard(terminal.saved.resume.sessionId);
         notify(translate(ok ? 'terminal.restore.idCopied' : 'terminal.common.copyFailed'), ok ? 'success' : 'warning');
       } } : null,
       { id: 'finder', disabled: Boolean(session.deviceId), label: translate('terminal.menu.openFolder'), icon: FolderOpen, run: () => fs.reveal(session.cwd).catch((error) => notify(error.message, 'warning')) },
@@ -352,15 +360,15 @@ export default function Workbench() {
         id: 'launch',
         label: translate('terminal.profiles.launchHere'),
         icon: UserRound,
-        disabled: session.status !== 'running' || Boolean(session.activity?.foreground),
-        hint: session.activity?.foreground ? translate('terminal.profiles.launchBusy') : undefined,
+        disabled: terminal.status !== 'running' || Boolean(terminal.activity?.foreground),
+        hint: terminal.activity?.foreground ? translate('terminal.profiles.launchBusy') : undefined,
         run: () => setTimeout(() => launchMenu(session, anchor), 0),
       },
       { id: 'dir', label: translate('terminal.menu.changeFolder'), icon: FolderSearch, run: () => changeDirectory(session.id).catch((error) => notify(error.message, 'warning')) },
       { separator: true },
-      { id: 'restart', label: translate('terminal.menu.restartTerminal'), icon: RotateCcw, run: () => restart(session.id) },
-      ['failed', 'sent'].includes(session.resumeState) && session.saved?.resume
-        ? { id: 'resume', label: translate('terminal.restore.retry'), icon: RotateCcw, run: () => reopen(session.id) }
+      { id: 'restart', label: translate('terminal.menu.restartTerminal'), icon: RotateCcw, run: () => restart(terminal.id) },
+      ['failed', 'sent'].includes(terminal.resumeState) && terminal.saved?.resume
+        ? { id: 'resume', label: translate('terminal.restore.retry'), icon: RotateCcw, run: () => reopen(terminal.id) }
         : null,
       { id: 'close', label: translate('terminal.menu.closeSession'), icon: Power, danger: true, run: () => requestCloseSession(session) },
     ];
@@ -369,7 +377,7 @@ export default function Workbench() {
 
   const onSelect = useCallback((id) => {
     selectSession(id);
-    clearAttention(id);
+    clearAttention(getSession(id));
     setTimeout(focusSelected, 30);
   }, []);
   const onRename = useCallback((session) => setRenamingId(session.id), []);
@@ -382,7 +390,7 @@ export default function Workbench() {
   }, []);
 
   const reopenAll = useCallback(() => {
-    orderedSessions().filter((session) => session.status === 'disconnected').forEach((session) => reopen(session.id));
+    orderedSessions().flatMap(sessionTerminals).filter((terminal) => terminal.status === 'disconnected').forEach((terminal) => reopen(terminal.id));
   }, []);
 
   /* ── abas ────────────────────────────────────────────────────────── */
@@ -495,7 +503,7 @@ export default function Workbench() {
   /* ── atalhos e teclas do terminal ────────────────────────────────── */
 
   useEffect(() => {
-    if (!selected) return undefined;
+    if (!selectedTerminal) return undefined;
     // Shift+Enter com um programa em primeiro plano vira quebra de linha: o
     // avanco de linha de Ctrl+J, que Claude Code, Codex e Gemini CLI tratam
     // como quebra dentro da mensagem. No prompt do shell continua sendo
@@ -504,44 +512,44 @@ export default function Workbench() {
     // bloqueados.
     const isShiftEnter = (event) => event.key === 'Enter' && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
     const copyTerminalSelection = () => {
-      const text = selected.term.getSelection();
+      const text = selectedTerminal.term.getSelection();
       if (!text) { notify(translate('terminal.common.nothingSelected'), 'info'); return; }
       copyToClipboard(text).then((ok) => notify(translate(ok ? 'terminal.common.selectionCopied' : 'terminal.common.copyFailed'), ok ? 'success' : 'warning'));
     };
     const pasteTerminalClipboard = () => {
-      selected.clipboard.read(navigator.clipboard)
+      selectedTerminal.clipboard.read(navigator.clipboard)
         .then((kind) => { if (kind === 'empty') notify(translate('terminal.phone.clipboardEmpty'), 'info'); })
         .catch(() => notify(translate('terminal.common.pasteFailed'), 'warning'));
     };
-    selected.term.attachCustomKeyEventHandler((event) => {
+    selectedTerminal.term.attachCustomKeyEventHandler((event) => {
       if (isShiftEnter(event)) {
-        if (!selected.activity?.foreground) return true;
-        if (event.type === 'keydown') insertText(selected.id, '\n');
+        if (!selectedTerminal.activity?.foreground) return true;
+        if (event.type === 'keydown') insertText(selectedTerminal.id, '\n');
         return false;
       }
       const editAction = terminalEditAction(event, undefined, {
-        hasSelection: selected.term.hasSelection(),
+        hasSelection: selectedTerminal.term.hasSelection(),
       });
       if (editAction) {
         if (event.type === 'keydown') {
           event.preventDefault?.();
           if (editAction === 'copy') copyTerminalSelection();
           else if (editAction === 'paste') pasteTerminalClipboard();
-          else insertText(selected.id, '\x15');
+          else insertText(selectedTerminal.id, '\x15');
         }
         return false;
       }
       return !(event.type === 'keydown' && isTerminalAppShortcut(event));
     });
-    return () => { try { selected.term.attachCustomKeyEventHandler(() => true); } catch (_error) { /* descartado */ } };
-  }, [selected, notify]);
+    return () => { try { selectedTerminal.term.attachCustomKeyEventHandler(() => true); } catch (_error) { /* descartado */ } };
+  }, [selectedTerminal, notify]);
 
   useEffect(() => {
     const onKeyDown = (event) => {
       const inTerminal = isTerminalFocused();
       const action = workbenchShortcutAction(event, { inTerminal });
       if (!action) return;
-      if (action === 'quick-open' && (!selected || selected.status === 'disconnected')) return;
+      if (action === 'quick-open' && (!selected || selectedTerminal?.status === 'disconnected')) return;
       if (!inTerminal && ['find', 'font-increase', 'font-decrease', 'font-reset'].includes(action)) return;
       if (action === 'open-browser' && !selected) return;
       event.preventDefault();
@@ -558,7 +566,7 @@ export default function Workbench() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [layout, selected, explorerCollapsed, sessionsCollapsed]);
+  }, [layout, selected, selectedTerminal, explorerCollapsed, sessionsCollapsed]);
 
   // Mod Shift D abre o grafo da documentacao. Na fase de captura e parando a
   // propagacao: o CodeMirror, sem atalho proprio para ela, cairia no `Mod-d`
@@ -599,15 +607,16 @@ export default function Workbench() {
       items.push({ id: `terminais:recent:${path}`, kind: translate('terminal.palette.recent'), label: translate('terminal.palette.reopen', { name: baseName(path) }), hint: shortPath(path), icon: FolderOpen, run: () => { shell.navigate('terminais'); openSession(path); } });
     });
     const current = getState().selected;
-    if (current && current.status !== 'disconnected') {
+    const currentTerminal = current ? activeTerminal(current) : null;
+    if (current && currentTerminal.status !== 'disconnected') {
       items.push({ id: 'terminais:file', kind: translate('terminal.palette.studio'), label: translate('terminal.palette.findProjectFile'), shortcut: shortcutLabel('Mod+P'), icon: FileSearch, run: () => { shell.navigate('terminais'); setTimeout(() => setQuickOpen(true), 60); } });
     }
     items.push({ id: 'terminais:explorer', kind: translate('terminal.palette.studio'), label: translate(explorerCollapsed ? 'terminal.palette.showExplorer' : 'terminal.palette.hideExplorer'), shortcut: shortcutLabel('Mod+Shift+E'), icon: Files, run: () => showPanel('explorer', explorerCollapsed) });
     if (current) items.push({ id: 'terminais:docgraph', kind: translate('terminal.palette.studio'), label: translate('terminal.palette.openDocGraph', { name: current.name }), shortcut: shortcutLabel('Mod+Shift+D'), icon: Network, run: () => { shell.navigate('terminais'); openDocGraphTab(current.id); } });
     items.push({ id: 'terminais:sessions', kind: translate('terminal.palette.studio'), label: translate(sessionsCollapsed ? 'terminal.palette.showSessions' : 'terminal.palette.hideSessions'), shortcut: shortcutLabel('Mod+Shift+J'), icon: PanelLeft, run: () => showPanel('sessions', sessionsCollapsed) });
     items.push({ id: 'terminais:focus', kind: translate('terminal.palette.studio'), label: translate(layout.focus ? 'terminal.work.exitFocus' : 'terminal.work.focusMode'), icon: Maximize2, run: toggleFocus });
-    if (current) items.push({ id: 'terminais:restart', kind: translate('terminal.palette.studio'), label: translate('terminal.palette.restartNamed', { name: current.name }), icon: RotateCcw, run: () => restart(current.id) });
-    if (current && current.status !== 'disconnected') {
+    if (current) items.push({ id: 'terminais:restart', kind: translate('terminal.palette.studio'), label: translate('terminal.palette.restartNamed', { name: current.name }), icon: RotateCcw, run: () => restart(currentTerminal.id) });
+    if (current && currentTerminal.status !== 'disconnected') {
       items.push({ id: 'terminais:browser', kind: translate('terminal.palette.studio'), label: translate('terminal.browser.openForSession', { name: current.name }), shortcut: shortcutLabel('Mod+Shift+B'), icon: Globe, run: () => { shell.navigate('terminais'); openBrowserTab(current.id); } });
       if (current.browser?.status === 'ready') {
         items.push({ id: 'terminais:browser-port', kind: translate('terminal.palette.studio'), label: translate('terminal.browser.copyPort', { port: current.browser.info?.port || '' }), icon: Copy, run: () => copyPort(current.id) });
@@ -640,7 +649,7 @@ export default function Workbench() {
   const insertPath = useCallback((path) => {
     const current = getState().selected;
     if (!current) return;
-    const ok = insertPaths(current.id, [path]);
+    const ok = insertPaths(activeTerminal(current).id, [path]);
     if (!ok) notify(translate('terminal.session.terminalClosed'), 'warning');
   }, [notify]);
 
@@ -733,7 +742,7 @@ export default function Workbench() {
   if (explorerCollapsed) classes.push('is-explorer-collapsed');
   if (layout.focus) classes.push('is-focus');
   const attention = sessionsNeedingAttention().length;
-  const disconnected = sessions.filter((session) => session.status === 'disconnected').length;
+  const disconnected = sessions.filter((session) => sessionTerminals(session).some((terminal) => terminal.status === 'disconnected')).length;
   // Resumo do que a coluna de arquivos esconde quando recolhida.
   const gitChanges = selected?.explorer?.git?.changes?.length || 0;
 

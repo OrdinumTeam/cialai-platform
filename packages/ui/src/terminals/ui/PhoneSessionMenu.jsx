@@ -14,6 +14,7 @@ import {
 import { Sheet } from './dialogs.jsx';
 import { SESSION_COLORS, canMoveSession } from '../runtime.js';
 import { SESSION_ICONS } from '../session-icons.js';
+import { activeTerminal } from '../session-terminals.js';
 import { sessionAccentStyle } from '../session-accent.js';
 import { shortPath } from '../files.js';
 import { translate } from '../../shared/i18n.js';
@@ -24,7 +25,9 @@ import { translate } from '../../shared/i18n.js';
 // executada aqui dentro.
 export function menuGroups(session) {
   if (!session) return [];
-  const running = session.status === 'running';
+  // O processo e o do terminal ativo, o mesmo que a tela da sessao mostra.
+  const terminal = activeTerminal(session);
+  const running = terminal.status === 'running';
   return [
     { id: 'identity', items: [
       { kind: 'rename', label: translate('terminal.menu.renameSession'), icon: TextCursorInput },
@@ -44,8 +47,8 @@ export function menuGroups(session) {
         kind: 'launch',
         label: translate('terminal.profiles.launchHere'),
         icon: UserRound,
-        disabled: !running || Boolean(session.activity?.foreground),
-        hint: session.activity?.foreground ? translate('terminal.profiles.launchBusy') : undefined,
+        disabled: !running || Boolean(terminal.activity?.foreground),
+        hint: terminal.activity?.foreground ? translate('terminal.profiles.launchBusy') : undefined,
       },
       { kind: 'directory', label: translate('terminal.menu.changeFolder'), icon: FolderSearch, disabled: !running },
       { kind: 'copy', label: translate('terminal.explorer.copyPath'), icon: Copy },

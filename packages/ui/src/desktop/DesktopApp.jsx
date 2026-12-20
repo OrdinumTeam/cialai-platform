@@ -222,15 +222,15 @@ function DesktopShell() {
     return () => { disposed = true; off?.(); };
   }, []);
 
-  // A barra de IA pede duas coisas a esta janela: abrir a sessão do estúdio
+  // A barra de IA pede duas coisas a esta janela: abrir o terminal do estúdio
   // onde um agente roda, pela tag do PTY, e abrir as Preferências na seção
-  // dela.
+  // dela. A tag é do terminal: a sessão dona é selecionada e a aba, ativada.
   useEffect(() => { ensureNotchSubscribed(); }, []);
   useEffect(() => {
     const offs = [];
     onFocusSession((tag) => {
       navigate('terminais');
-      import('../terminals/runtime.js').then((runtime) => runtime.selectSession?.(tag)).catch(() => {});
+      import('../terminals/runtime.js').then((runtime) => runtime.revealTerminal?.(tag)).catch(() => {});
     }).then((off) => offs.push(off)).catch(() => {});
     onOpenSettings(() => openPreferences('notch')).then((off) => offs.push(off)).catch(() => {});
     return () => offs.forEach((off) => off && off());
