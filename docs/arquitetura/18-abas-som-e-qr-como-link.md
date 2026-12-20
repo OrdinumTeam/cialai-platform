@@ -360,7 +360,7 @@ O QR é desenhado hoje com 280 px. Na versão 22 isso dá perto de 2,6 px por m�
 | Outro app registra o mesmo link | Link verificado só abre o app dono do domínio. No iPhone e no Android 12 em diante isso é do sistema | No Android 8 a 11, que o app ainda aceita, o sistema pode mostrar uma lista de apps. O segredo é de uso único e só um aparelho vence o pareamento |
 | Link de pareamento enviado por mensagem para enganar | Tela de confirmação obrigatória, com o nome do computador e a origem do pedido | A pessoa ainda pode confirmar. O texto da tela precisa dizer para continuar só diante da tela do computador |
 | Site alterado por um invasor | Página estática, sem terceiros, com política de conteúdo. Quem tem o app nunca carrega a página | Para quem ainda não tem o app, o site passa a fazer parte da base de confiança. Antes desta decisão, nenhum servidor fazia |
-| Payload no histórico do navegador | O fragmento é tirado da barra na hora. O código gira a cada 90 s e expira em 600 s | Menos de dez minutos de validade |
+| Payload no histórico do navegador | O fragmento é tirado da barra na hora. O código gira a cada 90 s e expira em 600 s. A aprovação por código no computador nasce ligada | Tirar da barra não tira do histórico: a revisão de 20/12/2026 achou o endereço completo no histórico e nos arquivos de sessão do Chromium, e na Performance API do Chromium e do WebKit. O segredo expira em dez minutos, mas o endereço onion, os IPs, o nome e a chave pública do computador ficam no navegador de quem abriu a página sem o app, e seguem para a conta dele se a sincronização de histórico estiver ligada. Quem tem o app não passa pelo navegador |
 | Leitor de QR de terceiros que envia o endereço lido para o próprio servidor | Fora do alcance do Cialai. Vale o uso único, o prazo e a aprovação por código no computador | Um leitor assim vê o payload. A câmera do sistema não faz isso |
 | Página de erro com Google Analytics | Remoção do fragmento antes do script, e conferência de que `p.html` existe a cada publicação | Nenhum, se a conferência rodar |
 
@@ -398,7 +398,7 @@ Cada um tem uma recomendação. Nenhum bloqueia o passo 1.
 | Ponto | Recomendação | Alternativa |
 | --- | --- | --- |
 | Atalho direto para sessão nova | Não criar agora. ⌘T abre o menu, e Nova sessão está nele com uma letra | Dar ⌘N à sessão nova e mover Novo arquivo temporário, o que muda um atalho que já existe |
-| Aprovação por código no pareamento | Passar a ser o padrão, porque o link torna mais fácil o payload cair fora do app | Manter opcional, como está no `SECURITY.md` |
+| Aprovação por código no pareamento | Decidido em 20/12/2026: nasce ligada, com migração única para quem nunca escolheu. Afeta só o pareamento do celular, não o do Broto | |
 | Som no celular | Nascer desligado | Nascer ligado como no computador |
 | Terminais de um Broto num card só | Deixar para depois da 0.8.0 | Entrar em ABA-9 |
 | Sino do terminal com som | Não entrar na 0.8.0 | Uma quarta opção em Avisos, desligada por padrão |
