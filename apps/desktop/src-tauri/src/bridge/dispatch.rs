@@ -194,12 +194,16 @@ pub(super) fn dispatch(
             } else {
                 let cwd: String = arg(&args, "cwd")?;
                 let tag: Option<String> = arg(&args, "tag")?;
+                // Sessao dona da aba, opcional como no computador. O
+                // gerenciador confere o formato antes de abrir o shell.
+                let session: Option<String> = arg(&args, "session")?;
                 terminals.spawn_for(
                     &cwd,
                     arg(&args, "cols")?,
                     arg(&args, "rows")?,
                     CursorPosition::from_client(arg(&args, "cursorRow")?, arg(&args, "cursorCol")?),
                     tag.as_deref().unwrap_or(""),
+                    session.as_deref(),
                     conn.key(),
                     channel,
                 )?

@@ -118,6 +118,13 @@ pub struct TerminalInfo {
     /// Identificador estavel da sessao, dado pelo frontend, para religar a
     /// sessao certa depois de uma recarga do webview.
     pub tag: String,
+    /// Sessao dona deste terminal, quando ela tem mais de uma aba. Nasce com
+    /// o PTY, pelo argumento `session` do `pty_spawn`, para nenhum cliente
+    /// ver um terminal sem dono antes da primeira apresentacao. Uma vez
+    /// definida, nao muda. Ausente, o terminal e a propria sessao, como no
+    /// Broto e nos clientes anteriores as abas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
     pub cwd: String,
     pub shell: String,
     pub shell_flavor: ShellFlavor,
@@ -160,11 +167,85 @@ pub struct TerminalPresentation {
     #[serde(default)]
     pub icon: Option<String>,
     pub pinned: bool,
+    /// Posicao do card na lista de sessoes.
     pub order: u32,
+    /// Sessao dona do terminal, pela regra de [`journal::valid_tag`]. Os
+    /// campos de aba sao opcionais na entrada, para clientes anteriores as
+    /// abas; na saida `session` vai sempre, `null` quando o terminal e a
+    /// propria sessao. Ausente na entrada, o Rust mantem a sessao que ja
+    /// conhece. No Broto so vale a propria tag: terminal de outro aparelho
+    /// nunca entra numa sessao local.
+    #[serde(default)]
+    pub session: Option<String>,
+    /// Posicao da aba dentro da sessao, de 0 a [`TAB_ORDER_MAX`]. O nome nao
+    /// e `order` porque `order` ja e a posicao do card.
+    #[serde(default)]
+    pub tab_order: u16,
+    /// Titulo da aba, ate [`TITLE_MAX_CHARS`] caracteres, sem caractere de
+    /// controle e sem marca de direcao de texto. Como o icone, aceita ausente
+    /// ou `null` na entrada e sai sempre, `null` quando a aba nao tem titulo
+    /// proprio. E texto e nunca decide estado, cor ou icone.
+    #[serde(default)]
+    pub title: Option<String>,
     /// Contador que so cresce, atribuido pelo Rust a cada gravacao. O cliente
     /// nunca o escolhe: um campo ausente na entrada vira zero e e substituido.
     #[serde(default)]
     pub revision: u64,
+}
+
+/// Maior posicao de aba aceita. Folga acima do limite de PTYs de qualquer
+/// sistema suportado, e pequena o bastante para caber num `u16`.
+pub const TAB_ORDER_MAX: u16 = 9_999;
+/// Maior titulo de aba, em caracteres.
+pub const TITLE_MAX_CHARS: usize = 80;
+
+/// Marcas que mudam a direcao do texto: LRM, RLM, ALM, os embutidos e
+/// sobreposicoes de U+202A a U+202E e os isolados de U+2066 a U+2069. Num
+/// titulo, servem para disfarcar o que a aba mostra.
+fn is_direction_mark(character: char) -> bool {
+    matches!(
+        character,
+        '\u{200E}' | '\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// Campos da apresentacao que valem igual para terminal local e do Broto. A
+/// sessao dona depende do terminal e e conferida por quem grava.
+fn presentation_fields_valid(presentation: &TerminalPresentation) -> bool {
+    presentation.name.chars().count() <= 120
+        && presentation.subtitle.chars().count() <= 240
+        && presentation.order <= 100_000
+        && presentation.tab_order <= TAB_ORDER_MAX
+        && !presentation
+            .name
+            .chars()
+            .chain(presentation.subtitle.chars())
+            .any(char::is_control)
+        && presentation.title.as_ref().is_none_or(|title| {
+            title.chars().count() <= TITLE_MAX_CHARS
+                && !title
+                    .chars()
+                    .any(|character| character.is_control() || is_direction_mark(character))
+        })
+        && presentation.color.as_ref().is_none_or(|color| {
+            color.len() <= 32
+                && color
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '#' || c == '-')
+        })
+        && presentation.icon.as_ref().is_none_or(|icon| {
+            !icon.is_empty()
+                && icon.len() <= 32
+                && icon
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        })
+}
+
+/// Sessao pedida para um terminal local: so o formato de tag, que exclui as
+/// tags `broto:...` pelos dois-pontos.
+fn valid_session(session: Option<&str>) -> bool {
+    session.is_none_or(journal::valid_tag)
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -916,6 +997,7 @@ impl TerminalManager {
         self
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn(
         &self,
         cwd: &str,
@@ -923,6 +1005,7 @@ impl TerminalManager {
         rows: u16,
         cursor: CursorPosition,
         tag: &str,
+        session: Option<&str>,
         channel: Channel,
     ) -> Result<TerminalInfo, String> {
         self.spawn_configured(
@@ -931,6 +1014,7 @@ impl TerminalManager {
             rows,
             cursor,
             tag,
+            session,
             SubscriberKey::Webview,
             channel,
         )
@@ -944,10 +1028,11 @@ impl TerminalManager {
         rows: u16,
         cursor: CursorPosition,
         tag: &str,
+        session: Option<&str>,
         key: SubscriberKey,
         channel: Channel,
     ) -> Result<TerminalInfo, String> {
-        self.spawn_configured(cwd, cols, rows, cursor, tag, key, channel)
+        self.spawn_configured(cwd, cols, rows, cursor, tag, session, key, channel)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -958,14 +1043,20 @@ impl TerminalManager {
         rows: u16,
         cursor: CursorPosition,
         tag: &str,
+        session: Option<&str>,
         key: SubscriberKey,
         channel: Channel,
     ) -> Result<TerminalInfo, String> {
         let prefs = self.prefs.get();
         let shell = platform::default_shell(&prefs);
-        self.spawn_for_with_spec(cwd, cols, rows, cursor, tag, key, channel, &shell, &prefs)
+        self.spawn_owned_with_spec(
+            cwd, cols, rows, cursor, tag, session, key, channel, &shell, &prefs,
+        )
     }
 
+    /// Terminal sem sessao dona, como antes das abas. So os testes abrem
+    /// assim; os comandos passam pela sessao pedida.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     fn spawn_for_with_spec(
         &self,
@@ -979,6 +1070,30 @@ impl TerminalManager {
         shell: &ShellSpec,
         prefs: &Preferences,
     ) -> Result<TerminalInfo, String> {
+        self.spawn_owned_with_spec(
+            cwd, cols, rows, cursor, tag, None, key, channel, shell, prefs,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_owned_with_spec(
+        &self,
+        cwd: &str,
+        cols: u16,
+        rows: u16,
+        cursor: CursorPosition,
+        tag: &str,
+        session: Option<&str>,
+        key: SubscriberKey,
+        channel: Channel,
+        shell: &ShellSpec,
+        prefs: &Preferences,
+    ) -> Result<TerminalInfo, String> {
+        // A sessao dona chega de cliente nao confiavel, o celular inclusive,
+        // e e conferida antes de qualquer processo nascer.
+        if !valid_session(session) {
+            return Err(tf("native.error.argumentInvalid", &[("name", &"session")]));
+        }
         // Pasta sempre explicita: no AppImage a pasta herdada e `$APPDIR/usr`.
         let Some(dir) = platform::child_env::pty_cwd(
             cwd,
@@ -1093,6 +1208,7 @@ impl TerminalManager {
             broto_name: None,
             id,
             tag: tag.to_string(),
+            session: session.map(str::to_string),
             cwd: cwd.clone(),
             shell: shell.path.clone(),
             shell_flavor: shell.flavor,
@@ -1568,8 +1684,14 @@ impl TerminalManager {
         Ok(view)
     }
 
-    /// Grava a apresentacao e devolve a revisao atribuida.
+    /// Grava a apresentacao e devolve a revisao atribuida. Os campos sao
+    /// conferidos aqui para qualquer cliente, o celular pela ponte inclusive,
+    /// e para terminal local e do Broto. Valor invalido e recusado inteiro,
+    /// sem gravar e sem consumir revisao.
     pub fn presentation(&self, id: u32, presentation: TerminalPresentation) -> Result<u64, String> {
+        if !presentation_fields_valid(&presentation) {
+            return Err(t("native.error.presentationInvalid"));
+        }
         if id >= broto::FIRST_ID {
             return self
                 .broto
@@ -1577,43 +1699,32 @@ impl TerminalManager {
                 .ok_or_else(closed_error)?
                 .presentation(id, presentation);
         }
-        if presentation.name.chars().count() > 120
-            || presentation.subtitle.chars().count() > 240
-            || presentation
-                .color
-                .as_ref()
-                .is_some_and(|color| color.len() > 32)
-            || presentation.order > 100_000
-            || presentation
-                .name
-                .chars()
-                .chain(presentation.subtitle.chars())
-                .any(char::is_control)
-            || presentation.color.as_ref().is_some_and(|color| {
-                !color
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '#' || c == '-')
-            })
-            || presentation.icon.as_ref().is_some_and(|icon| {
-                icon.is_empty()
-                    || icon.len() > 32
-                    || !icon
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-            })
-        {
+        if !valid_session(presentation.session.as_deref()) {
             return Err(t("native.error.presentationInvalid"));
         }
         let mut guard = self.lock();
-        let session = guard.sessions.get_mut(&id).ok_or_else(closed_error)?;
-        let revision = session
+        let entry = guard.sessions.get_mut(&id).ok_or_else(closed_error)?;
+        // A sessao dona nao muda depois de definida: ausente na entrada fica a
+        // conhecida, e outra e recusada.
+        let owner = match (
+            entry.info.session.as_deref(),
+            presentation.session.as_deref(),
+        ) {
+            (Some(known), Some(asked)) if known != asked => {
+                return Err(t("native.error.presentationInvalid"));
+            }
+            (known, asked) => asked.or(known).map(str::to_string),
+        };
+        let revision = entry
             .info
             .presentation
             .as_ref()
             .map(|current| current.revision)
             .unwrap_or(0)
             .saturating_add(1);
-        session.info.presentation = Some(TerminalPresentation {
+        entry.info.session = owner.clone();
+        entry.info.presentation = Some(TerminalPresentation {
+            session: owner,
             revision,
             ..presentation
         });
@@ -5278,6 +5389,9 @@ echo 'recovered-fixture'
             icon: None,
             pinned: false,
             order: 0,
+            session: None,
+            tab_order: 0,
+            title: None,
             // O cliente nunca escolhe a revisao; o valor enviado e ignorado.
             revision: 999,
         };
@@ -5333,6 +5447,363 @@ echo 'recovered-fixture'
 
         manager.kill(info.id).ok();
         let _ = rx;
+    }
+
+    fn tab_presentation(
+        session: Option<&str>,
+        tab_order: u16,
+        title: Option<&str>,
+    ) -> TerminalPresentation {
+        TerminalPresentation {
+            name: "Projeto".into(),
+            subtitle: String::new(),
+            color: None,
+            icon: None,
+            pinned: false,
+            order: 0,
+            session: session.map(str::to_string),
+            tab_order,
+            title: title.map(str::to_string),
+            revision: 0,
+        }
+    }
+
+    /// Cliente anterior as abas manda so os campos de sempre e continua
+    /// funcionando. Os campos novos tem tipo fixo no fio, em camelCase, e
+    /// `order` continua sendo a posicao do card.
+    #[test]
+    fn tab_fields_are_optional_for_old_clients_and_typed_on_the_wire() {
+        use serde_json::{Value, json};
+        let old =
+            json!({"name":"Codex", "subtitle":"Projeto", "color":null, "pinned":false, "order":2});
+        let parsed = serde_json::from_value::<TerminalPresentation>(old).unwrap();
+        assert_eq!(parsed.session, None);
+        assert_eq!(parsed.tab_order, 0);
+        assert_eq!(parsed.title, None);
+        assert!(presentation_fields_valid(&parsed));
+        let wire = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(wire["session"], Value::Null);
+        assert_eq!(wire["tabOrder"], json!(0));
+        assert_eq!(wire["title"], Value::Null);
+        assert_eq!(wire["order"], json!(2));
+
+        let tab = json!({"name":"Codex", "subtitle":"", "color":null, "pinned":false, "order":2,
+            "session":"s_sessao", "tabOrder":1, "title":"Revisão"});
+        let parsed = serde_json::from_value::<TerminalPresentation>(tab.clone()).unwrap();
+        assert_eq!(parsed.session.as_deref(), Some("s_sessao"));
+        assert_eq!(parsed.tab_order, 1);
+        assert_eq!(parsed.title.as_deref(), Some("Revisão"));
+        let mut untitled = tab.clone();
+        untitled["session"] = Value::Null;
+        untitled["title"] = Value::Null;
+        assert!(serde_json::from_value::<TerminalPresentation>(untitled).is_ok());
+        for (field, wrong) in [
+            ("session", json!(4)),
+            ("session", json!(["s_sessao"])),
+            ("tabOrder", json!(-1)),
+            ("tabOrder", json!(70_000)),
+            ("tabOrder", json!(1.5)),
+            ("tabOrder", json!("1")),
+            ("title", json!(7)),
+        ] {
+            let mut malformed = tab.clone();
+            malformed[field] = wrong;
+            assert!(
+                serde_json::from_value::<TerminalPresentation>(malformed).is_err(),
+                "{field}"
+            );
+        }
+        let mut snake = tab;
+        snake["tab_order"] = json!(1);
+        assert!(serde_json::from_value::<TerminalPresentation>(snake).is_err());
+    }
+
+    /// Titulo, posicao da aba e sessao dona sao conferidos no Rust, para
+    /// qualquer cliente. Invalido e recusado inteiro, nao truncado, e nao
+    /// consome revisao.
+    #[test]
+    fn tab_fields_are_validated_before_the_presentation_is_written() {
+        let manager = TerminalManager::with_notifier(Arc::new(|_| {}));
+        struct Cleanup(TerminalManager);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                self.0.kill_all_blocking();
+            }
+        }
+        let _cleanup = Cleanup(manager.clone());
+        let shell = pty::TestShell::isolated();
+        let info = spawn_test_shell(
+            &manager,
+            &shell,
+            "t_validacao",
+            SubscriberKey::Webview,
+            Channel::new(|_| Ok(())),
+        );
+        let invalid = Err(t("native.error.presentationInvalid"));
+        let mut revision = 0;
+        let mut accept = |presentation: TerminalPresentation, case: &str| {
+            revision += 1;
+            assert_eq!(
+                manager.presentation(info.id, presentation),
+                Ok(revision),
+                "{case}"
+            );
+        };
+
+        let at_limit = "a".repeat(TITLE_MAX_CHARS);
+        let accented = "é".repeat(TITLE_MAX_CHARS);
+        for title in [
+            None,
+            Some(""),
+            Some("Revisão do código"),
+            Some("Codex 🚀 👨‍👩‍👧"),
+            Some(at_limit.as_str()),
+            Some(accented.as_str()),
+        ] {
+            accept(tab_presentation(None, 0, title), &format!("{title:?}"));
+        }
+        accept(tab_presentation(None, TAB_ORDER_MAX, None), "teto da aba");
+
+        let long = "a".repeat(TITLE_MAX_CHARS + 1);
+        let mut wrong_titles = vec![
+            long,
+            "com\u{7}sino".into(),
+            "linha\nnova".into(),
+            "com\ttab".into(),
+            "\u{1b}[31mvermelho".into(),
+            "fim\u{7f}".into(),
+        ];
+        for mark in [
+            '\u{200E}', '\u{200F}', '\u{061C}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}',
+            '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+        ] {
+            wrong_titles.push(format!("abc{mark}fed"));
+        }
+        for title in &wrong_titles {
+            assert_eq!(
+                manager.presentation(info.id, tab_presentation(None, 0, Some(title.as_str()))),
+                invalid,
+                "{title:?}"
+            );
+        }
+        for tab_order in [TAB_ORDER_MAX + 1, u16::MAX] {
+            assert_eq!(
+                manager.presentation(info.id, tab_presentation(None, tab_order, None)),
+                invalid,
+                "{tab_order}"
+            );
+        }
+        let long_session = "s".repeat(81);
+        for session in [
+            "",
+            "broto:alpha:ia",
+            "s sessao",
+            "../s",
+            "ação",
+            long_session.as_str(),
+        ] {
+            assert_eq!(
+                manager.presentation(info.id, tab_presentation(Some(session), 0, None)),
+                invalid,
+                "{session}"
+            );
+        }
+        assert!(valid_session(None));
+        assert!(valid_session(Some("t_mtvmbuj4c40nxp")));
+        assert!(valid_session(Some(&"s".repeat(80))));
+
+        // O primeiro dono e gravado; depois, ausente mantem e outro e recusado.
+        accept(tab_presentation(Some("s_sessao"), 1, None), "primeiro dono");
+        accept(tab_presentation(None, 1, None), "ausente mantem");
+        assert_eq!(
+            manager.presentation(info.id, tab_presentation(Some("s_outra"), 1, None)),
+            invalid
+        );
+        accept(
+            tab_presentation(Some("s_sessao"), 2, Some("Aba")),
+            "mesmo dono",
+        );
+        let listed = manager
+            .list()
+            .into_iter()
+            .find(|item| item.id == info.id)
+            .expect("terminal na lista");
+        assert_eq!(listed.session.as_deref(), Some("s_sessao"));
+        let presentation = listed.presentation.expect("apresentacao gravada");
+        assert_eq!(presentation.session.as_deref(), Some("s_sessao"));
+        assert_eq!(
+            (presentation.tab_order, presentation.title.as_deref()),
+            (2, Some("Aba"))
+        );
+        assert_eq!(
+            presentation.revision, revision,
+            "recusa nao consome revisao"
+        );
+    }
+
+    /// A sessao dona nasce com o PTY: a lista ja mostra o dono antes de
+    /// qualquer apresentacao, e sessao fora da regra nao abre shell nenhum.
+    #[test]
+    fn the_owner_session_is_born_with_the_pty() {
+        let dir = std::env::temp_dir().join(format!("oc-terminal-tabs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let manager = TerminalManager::with_notifier(Arc::new(|_| {})).with_journal(dir.clone());
+        struct Cleanup(TerminalManager, PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                self.0.kill_all_blocking();
+                let _ = std::fs::remove_dir_all(&self.1);
+            }
+        }
+        let _cleanup = Cleanup(manager.clone(), dir);
+        let shell = pty::TestShell::isolated();
+        let prefs = manager.prefs.get();
+        let open = |tag: &str, session: Option<&str>| {
+            manager.spawn_owned_with_spec(
+                shell.cwd(),
+                80,
+                24,
+                CursorPosition::default(),
+                tag,
+                session,
+                SubscriberKey::Webview,
+                Channel::new(|_| Ok(())),
+                shell.spec(),
+                &prefs,
+            )
+        };
+        let first = open("s_dono", Some("s_dono")).expect("primeira aba");
+        let second = open("t_segunda", Some("s_dono")).expect("segunda aba");
+        assert_eq!(first.session.as_deref(), Some("s_dono"));
+        assert_eq!(second.session.as_deref(), Some("s_dono"));
+        let listed = manager.list();
+        let owned = listed
+            .iter()
+            .find(|item| item.tag == "t_segunda")
+            .expect("segunda aba na lista");
+        assert_eq!(owned.session.as_deref(), Some("s_dono"));
+        assert!(
+            owned.presentation.is_none(),
+            "dono visivel antes da apresentacao"
+        );
+        let wire = serde_json::to_value(&second).unwrap();
+        assert_eq!(
+            (wire["tag"].as_str(), wire["session"].as_str()),
+            (Some("t_segunda"), Some("s_dono"))
+        );
+        // Sem sessao, como clientes antigos: o campo nem vai no fio.
+        let alone = open("s_sozinha", None).expect("sessao sem abas");
+        assert_eq!(alone.session, None);
+        assert!(
+            serde_json::to_value(&alone)
+                .unwrap()
+                .get("session")
+                .is_none()
+        );
+
+        // Sessao fora da regra e recusada antes de qualquer shell nascer.
+        let live = manager.live_count();
+        let long_session = "s".repeat(81);
+        for wrong in [
+            "",
+            "broto:alpha:ia",
+            "s dono",
+            "../s",
+            long_session.as_str(),
+        ] {
+            let error = open("t_recusada", Some(wrong)).unwrap_err();
+            assert!(error.contains("session"), "{wrong}: {error}");
+        }
+        assert_eq!(manager.live_count(), live, "nenhum shell nasceu");
+        assert!(manager.saved("t_recusada").is_none());
+
+        // Historico e por tag: a segunda aba tem o seu, e o `prune` de uma
+        // pagina que so conhece o id da sessao nao apaga aba viva.
+        assert!(manager.saved("s_dono").is_some());
+        assert!(manager.saved("t_segunda").is_some());
+        manager.prune(&["s_dono".to_string()]);
+        assert!(manager.saved("t_segunda").is_some());
+    }
+
+    /// A retomada confere a tag do PTY, nao a sessao: a segunda aba, cuja tag
+    /// e diferente do id da sessao, so aceita a propria tag.
+    #[test]
+    fn resuming_a_second_tab_checks_its_own_tag_not_the_session() {
+        let manager = TerminalManager::with_notifier(Arc::new(|_| {}));
+        struct Cleanup(TerminalManager);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                self.0.kill_all_blocking();
+            }
+        }
+        let _cleanup = Cleanup(manager.clone());
+        let shell = pty::TestShell::isolated();
+        let prefs = manager.prefs.get();
+        let open = |tag: &str| {
+            manager
+                .spawn_owned_with_spec(
+                    shell.cwd(),
+                    80,
+                    24,
+                    CursorPosition::default(),
+                    tag,
+                    Some("s_sessao"),
+                    SubscriberKey::Webview,
+                    Channel::new(|_| Ok(())),
+                    shell.spec(),
+                    &prefs,
+                )
+                .expect("spawn")
+        };
+        let first = open("s_sessao");
+        let second = open("t_segunda");
+        let changed = "A sessão mudou durante a recuperação.";
+        for (id, tag) in [
+            (second.id, "s_sessao"),
+            (first.id, "t_segunda"),
+            (second.id, ""),
+        ] {
+            assert_eq!(
+                manager.resume_agent(id, tag, "conversa", false),
+                Err(changed.to_string()),
+                "{tag}"
+            );
+        }
+        // Com a propria tag a conferencia passa e so para por falta de
+        // conversa salva.
+        for (id, tag) in [(first.id, "s_sessao"), (second.id, "t_segunda")] {
+            assert_eq!(
+                manager.resume_agent(id, tag, "conversa", false),
+                Err("Não há conversa pendente para retomar.".to_string()),
+                "{tag}"
+            );
+        }
+    }
+
+    /// Os campos sao conferidos antes de a chamada seguir para o Broto: o
+    /// celular nao grava titulo forjado num terminal de outro aparelho.
+    #[test]
+    fn broto_presentations_pass_the_same_field_checks() {
+        let manager = TerminalManager::with_notifier(Arc::new(|_| {}));
+        let valid = tab_presentation(None, 0, Some("Alpha"));
+        // Sem Broto ligado, um pedido valido segue e acha a sessao fechada.
+        assert_eq!(
+            manager.presentation(broto::FIRST_ID, valid.clone()),
+            Err(closed_error())
+        );
+        for invalid in [
+            tab_presentation(None, 0, Some("a\u{202E}b")),
+            tab_presentation(None, TAB_ORDER_MAX + 1, None),
+            TerminalPresentation {
+                name: "x\u{7}".into(),
+                ..valid.clone()
+            },
+        ] {
+            assert_eq!(
+                manager.presentation(broto::FIRST_ID, invalid),
+                Err(t("native.error.presentationInvalid"))
+            );
+        }
     }
 
     #[test]
@@ -5873,6 +6344,7 @@ echo 'recovered-fixture'
                 24,
                 CursorPosition::default(),
                 "t2",
+                None,
                 sink,
             )
             .unwrap_err();

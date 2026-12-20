@@ -17,6 +17,14 @@ pub struct Preferences {
     pub dev_browser: DevBrowserPreferences,
     pub window: WindowPreferences,
     pub network: NetworkPreferences,
+    /// Versao do bloco de rede. Arquivo sem o campo e de antes de a aprovacao
+    /// por codigo virar o padrao; `upgrade_network` liga a aprovacao uma vez.
+    /// Fica fora do bloco `network`, que a interface monta do zero, e so o
+    /// Rust o muda: `set_preferences` preserva o valor conhecido.
+    #[serde(default = "legacy_network_revision")]
+    pub network_revision: u32,
+    /// Som dos terminais quando terminam fora da vista, pela decisao 084.
+    pub alerts: AlertsPreferences,
     /// Barra de IA: visibilidade, perfis, limiares e avisos. Gravado pelos
     /// comandos `notch_*`; `set_preferences` preserva o bloco.
     pub notch: crate::notch::prefs::NotchPreferences,
@@ -73,6 +81,8 @@ impl Default for Preferences {
             dev_browser: DevBrowserPreferences::default(),
             window: WindowPreferences::default(),
             network: NetworkPreferences::default(),
+            network_revision: NETWORK_REVISION,
+            alerts: AlertsPreferences::default(),
             notch: crate::notch::prefs::NotchPreferences::default(),
             agents: AgentPreferences::default(),
         }
@@ -132,6 +142,8 @@ const FALLBACK_DESKTOP_NAME: &str = "Cialai";
 /// Rede do computador. A conexao sobe sozinha ao abrir o Cialai; so ficam o
 /// nome mostrado no celular, a aprovacao por codigo e a vigilia. Os campos do
 /// Headscale de versoes anteriores sao ignorados na leitura e somem ao salvar.
+/// A aprovacao por codigo vale so para o pareamento do celular: o do Broto tem
+/// fluxo proprio e nao a consulta.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", from = "StoredNetworkPreferences")]
 pub struct NetworkPreferences {
@@ -146,12 +158,30 @@ impl Default for NetworkPreferences {
     }
 }
 
-#[derive(Default, Deserialize)]
+/// Versao atual do bloco de rede: aprovacao por codigo ligada por padrao, pela
+/// decisao 083, porque o QR em link facilita o payload cair fora do app.
+pub const NETWORK_REVISION: u32 = 1;
+
+fn legacy_network_revision() -> u32 {
+    0
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct StoredNetworkPreferences {
     desktop_name: Option<String>,
     require_approval: bool,
     keep_awake_while_paired: bool,
+}
+
+impl Default for StoredNetworkPreferences {
+    fn default() -> Self {
+        Self {
+            desktop_name: None,
+            require_approval: true,
+            keep_awake_while_paired: false,
+        }
+    }
 }
 
 impl From<StoredNetworkPreferences> for NetworkPreferences {
@@ -163,6 +193,77 @@ impl From<StoredNetworkPreferences> for NetworkPreferences {
             keep_awake_while_paired: stored.keep_awake_while_paired,
         }
     }
+}
+
+/// Maior volume do aviso sonoro.
+pub const ALERT_VOLUME_MAX: u8 = 100;
+const DEFAULT_ALERT_VOLUME: u8 = 70;
+
+/// Aviso sonoro dos terminais. A pagina decide quando tocar e gera o som; o
+/// Rust so guarda a escolha. `sound` e o interruptor geral e os tres seguintes
+/// ligam cada tipo. Tudo nasce ligado, com volume 70.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "StoredAlertsPreferences")]
+pub struct AlertsPreferences {
+    pub sound: bool,
+    /// Terminal pede aprovacao.
+    pub approval: bool,
+    /// Resposta entregue ou trabalho comum terminado.
+    pub delivered: bool,
+    /// Erro ou saida com codigo diferente de zero.
+    pub error: bool,
+    /// De 0 a [`ALERT_VOLUME_MAX`], por cima do volume do sistema.
+    pub volume: u8,
+}
+
+impl Default for AlertsPreferences {
+    fn default() -> Self {
+        StoredAlertsPreferences::default().into()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct StoredAlertsPreferences {
+    sound: bool,
+    approval: bool,
+    delivered: bool,
+    error: bool,
+    volume: f64,
+}
+
+impl Default for StoredAlertsPreferences {
+    fn default() -> Self {
+        Self {
+            sound: true,
+            approval: true,
+            delivered: true,
+            error: true,
+            volume: f64::from(DEFAULT_ALERT_VOLUME),
+        }
+    }
+}
+
+impl From<StoredAlertsPreferences> for AlertsPreferences {
+    fn from(stored: StoredAlertsPreferences) -> Self {
+        Self {
+            sound: stored.sound,
+            approval: stored.approval,
+            delivered: stored.delivered,
+            error: stored.error,
+            volume: clean_alert_volume(stored.volume),
+        }
+    }
+}
+
+/// Volume inteiro de 0 a 100. Fora da faixa vai para a ponta mais proxima,
+/// como o nome do computador e os limiares da Barra de IA sao corrigidos em
+/// vez de recusados.
+pub fn clean_alert_volume(value: f64) -> u8 {
+    if !value.is_finite() {
+        return DEFAULT_ALERT_VOLUME;
+    }
+    value.round().clamp(0.0, f64::from(ALERT_VOLUME_MAX)) as u8
 }
 
 /// Nome sem espacos nas pontas, sem caracteres de controle e com no maximo
@@ -262,11 +363,24 @@ impl Preferences {
     }
 
     /// Le o arquivo gravado; conteudo invalido volta ao padrao. Faixas da
-    /// Barra de IA gravadas antes do padrao atual sobem de versao aqui.
+    /// Barra de IA e o bloco de rede gravados antes do padrao atual sobem de
+    /// versao aqui.
     pub fn parse(raw: &str) -> Self {
         let mut prefs: Self = serde_json::from_str(raw).unwrap_or_default();
         prefs.notch.upgrade_limits();
+        prefs.upgrade_network();
         prefs
+    }
+
+    /// Arquivo de antes da aprovacao por codigo virar o padrao: o falso
+    /// gravado ali era o padrao, nao uma escolha, entao a aprovacao liga uma
+    /// vez. A versao fica marcada, e quem desligar depois continua desligado.
+    pub fn upgrade_network(&mut self) {
+        if self.network_revision >= NETWORK_REVISION {
+            return;
+        }
+        self.network.require_approval = true;
+        self.network_revision = NETWORK_REVISION;
     }
 
     pub fn save(&self, app: &AppHandle) -> Result<(), String> {
@@ -356,7 +470,12 @@ mod tests {
         let value = serde_json::to_value(Preferences::default()).unwrap();
         assert_eq!(value["projectRoots"], json!(["~/Projects"]));
         assert_eq!(value["devBrowser"]["chromiumPath"], Value::Null);
-        assert_eq!(value["network"]["requireApproval"], false);
+        assert_eq!(value["network"]["requireApproval"], true);
+        assert_eq!(value["networkRevision"], NETWORK_REVISION);
+        assert!(
+            value["network"].get("networkRevision").is_none(),
+            "a versao fica fora do bloco que a interface monta"
+        );
         assert_eq!(value["notch"]["visibility"], "open");
         assert_eq!(value["notch"]["hideDefaultWhenDuplicate"], true);
         assert_eq!(value["notch"]["alerts"]["threshold"], false);
@@ -380,6 +499,149 @@ mod tests {
             (kept.notch.watch_limit, kept.notch.critical_limit),
             (0.3, 0.9)
         );
+    }
+
+    /// Aprovacao por codigo virou o padrao. Quem tinha o falso antigo, que era
+    /// so o padrao, passa a ter a aprovacao uma vez; quem desligar depois da
+    /// troca fica desligado.
+    #[test]
+    fn approval_turns_on_once_for_files_from_before_it_was_the_default() {
+        let fresh = Preferences::default();
+        assert!(
+            fresh.network.require_approval,
+            "instalacao nova nasce com aprovacao"
+        );
+        assert_eq!(fresh.network_revision, NETWORK_REVISION);
+        assert!(Preferences::parse("{").network.require_approval);
+
+        // Arquivo antigo com falso: liga uma vez e marca a versao.
+        let old = Preferences::parse(
+            r#"{"appearance":"dark","network":{"desktopName":"Mac","requireApproval":false,"keepAwakeWhilePaired":true}}"#,
+        );
+        assert!(old.network.require_approval);
+        assert_eq!(old.network_revision, NETWORK_REVISION);
+        assert_eq!(old.network.desktop_name, "Mac");
+        assert!(old.network.keep_awake_while_paired, "o resto do bloco fica");
+        assert_eq!(old.appearance, "dark");
+
+        // Arquivo ja migrado com falso: a pessoa desligou, e fica desligado.
+        let chosen = Preferences::parse(
+            r#"{"networkRevision":1,"network":{"desktopName":"Mac","requireApproval":false,"keepAwakeWhilePaired":false}}"#,
+        );
+        assert!(!chosen.network.require_approval);
+        assert_eq!(chosen.network_revision, NETWORK_REVISION);
+        // E continua desligado depois de gravar e abrir de novo.
+        let reopened = Preferences::parse(&serde_json::to_string(&chosen).unwrap());
+        assert!(!reopened.network.require_approval);
+
+        // Arquivo com verdadeiro, antigo ou ja migrado: continua verdadeiro.
+        for raw in [
+            r#"{"network":{"requireApproval":true}}"#,
+            r#"{"networkRevision":1,"network":{"requireApproval":true}}"#,
+        ] {
+            let kept = Preferences::parse(raw);
+            assert!(kept.network.require_approval, "{raw}");
+            assert_eq!(kept.network_revision, NETWORK_REVISION, "{raw}");
+        }
+
+        // Arquivo sem bloco de rede tambem e antigo e sai com a aprovacao.
+        let without_block = Preferences::parse(r#"{"appearance":"light"}"#);
+        assert!(without_block.network.require_approval);
+        assert_eq!(without_block.network_revision, NETWORK_REVISION);
+    }
+
+    /// A interface monta o bloco de rede do zero e nao conhece a versao. O
+    /// rascunho dela chega sem o campo, e por isso `set_preferences` leva a
+    /// versao do estado atual: sem isso, desligar a aprovacao gravaria um
+    /// arquivo que a proxima abertura religaria.
+    #[test]
+    fn turning_approval_off_survives_the_interface_round_trip() {
+        let previous = Preferences::parse(r#"{"network":{"requireApproval":false}}"#);
+        assert!(previous.network.require_approval);
+        let mut draft: Preferences = serde_json::from_value(json!({
+            "appearance": "system",
+            "network": {"desktopName": "Mac", "requireApproval": false, "keepAwakeWhilePaired": false}
+        }))
+        .unwrap();
+        assert_eq!(
+            draft.network_revision, 0,
+            "o rascunho da interface nao traz a versao"
+        );
+        assert!(
+            Preferences::parse(&serde_json::to_string(&draft).unwrap())
+                .network
+                .require_approval,
+            "gravado sem a versao, a proxima abertura religaria"
+        );
+        // O que `set_preferences` faz antes de gravar.
+        draft.network_revision = previous.network_revision;
+        let saved = Preferences::parse(&serde_json::to_string(&draft).unwrap());
+        assert!(!saved.network.require_approval);
+    }
+
+    #[test]
+    fn sound_alerts_default_on_at_seventy_and_match_the_contract() {
+        let alerts = Preferences::default().alerts;
+        assert_eq!(
+            alerts,
+            AlertsPreferences {
+                sound: true,
+                approval: true,
+                delivered: true,
+                error: true,
+                volume: 70,
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(Preferences::default()).unwrap()["alerts"],
+            json!({"sound": true, "approval": true, "delivered": true, "error": true, "volume": 70})
+        );
+        // Arquivo antigo, sem o bloco, abre com o padrao.
+        assert_eq!(
+            Preferences::parse(r#"{"appearance":"dark"}"#).alerts,
+            AlertsPreferences::default()
+        );
+        // Campo ausente recebe o padrao dele; os presentes ficam.
+        let partial: Preferences =
+            serde_json::from_value(json!({"alerts": {"sound": false, "error": false}})).unwrap();
+        assert!(!partial.alerts.sound);
+        assert!(!partial.alerts.error);
+        assert!(partial.alerts.approval && partial.alerts.delivered);
+        assert_eq!(partial.alerts.volume, 70);
+        // Ida e volta sem perda.
+        let round = Preferences::parse(&serde_json::to_string(&partial).unwrap());
+        assert_eq!(round.alerts, partial.alerts);
+    }
+
+    #[test]
+    fn sound_volume_out_of_range_is_corrected_and_wrong_types_are_refused() {
+        for (volume, expected) in [
+            (json!(0), 0),
+            (json!(100), 100),
+            (json!(55), 55),
+            (json!(33.6), 34),
+            (json!(150), 100),
+            (json!(-5), 0),
+            (json!(1e9), 100),
+        ] {
+            let prefs: Preferences =
+                serde_json::from_value(json!({"alerts": {"volume": volume}})).unwrap();
+            assert_eq!(prefs.alerts.volume, expected, "{volume}");
+        }
+        assert_eq!(clean_alert_volume(f64::NAN), 70);
+        assert_eq!(clean_alert_volume(f64::INFINITY), 70);
+        // Tipo errado nao vira padrao em silencio: o `set_preferences` recusa.
+        for alerts in [
+            json!({"volume": "alto"}),
+            json!({"sound": "sim"}),
+            json!({"approval": 1}),
+            json!("ligado"),
+        ] {
+            assert!(
+                serde_json::from_value::<Preferences>(json!({ "alerts": alerts })).is_err(),
+                "{alerts}"
+            );
+        }
     }
 
     #[test]
@@ -448,7 +710,7 @@ mod tests {
         ] {
             let prefs: Preferences = serde_json::from_value(json!({ "network": network })).unwrap();
             assert_eq!(prefs.network.desktop_name, name);
-            assert!(!prefs.network.require_approval);
+            assert!(prefs.network.require_approval);
             assert!(!prefs.network.keep_awake_while_paired);
         }
         assert_eq!(Preferences::parse("{").network.desktop_name, name);

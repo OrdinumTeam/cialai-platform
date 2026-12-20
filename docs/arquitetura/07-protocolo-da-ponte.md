@@ -104,15 +104,38 @@ Recebe um caminho absoluto opcional e devolve o caminho normalizado, o pai quand
 
 Os quatro comandos `agent_*` e `pty_launch_agent` estão descritos em `docs/arquitetura/15-barra-de-ia.md`, seção Conta ativa de cada agente. O que vale repetir aqui: o cliente manda o id do perfil e mais nada. Nenhuma variável de ambiente e nenhum caminho de pasta sobem pela ponte; o servidor resolve a pasta a partir da própria pasta pessoal, confere os marcadores e decide o ambiente do shell.
 
+### `pty_spawn`
+
+Argumentos: `cwd`, `cols`, `rows`, `cursorRow` e `cursorCol` opcionais, `tag` opcional, `session` opcional e o canal em `onOutput`. `session` é o id da sessão dona quando o terminal é uma aba, pela decisão 082, e segue a regra de tag do histórico: letras, números, sublinhado e hífen, de 1 a 80 caracteres. Ele é conferido antes de o shell nascer; fora da regra, a chamada falha com `native.error.argumentInvalid` e nenhum processo é criado. A resposta e cada item de `pty_list` trazem `session` no nível de cima, ao lado de `tag`, desde a criação, então nenhum cliente vê uma aba sem dono entre o `pty_spawn` e a primeira apresentação. Sem `session`, o campo não vai no fio e o terminal é a própria sessão, como num Broto ou num cliente anterior às abas.
+
+Histórico, métricas, retomada, `pty_prune` e `pty_forget` continuam pela tag. A primeira aba de uma sessão usa o id da sessão como tag e as seguintes têm tag própria; `pty_resume_agent` confere a tag do PTY, nunca a sessão, e `pty_prune` nunca apaga o histórico de um PTY vivo.
+
 ### `pty_presentation`
 
-O Rust é a fonte de verdade de nome, subtítulo, cor, fixação e ordem de um card. Cada gravação recebe uma `revision` atribuída pelo servidor, e o cliente nunca a escolhe. Quem lê adota a apresentação quando a revisão recebida é maior que a conhecida, então computador e celular convergem sem um apagar o nome dado pelo outro. Renomear não toca no processo da sessão.
+O Rust é a fonte de verdade de nome, subtítulo, cor, ícone, fixação e ordem de um card, e também da sessão dona, da posição e do título de cada aba. Cada gravação recebe uma `revision` atribuída pelo servidor, e o cliente nunca a escolhe. Quem lê adota a apresentação quando a revisão recebida é maior que a conhecida, então computador e celular convergem sem um apagar o nome dado pelo outro. Renomear não toca no processo da sessão.
+
+| Campo | Regra |
+| --- | --- |
+| `name` | Texto de até 120 caracteres, sem caractere de controle |
+| `subtitle` | Texto de até 240 caracteres, sem caractere de controle |
+| `color` | `null` ou até 32 caracteres entre letras, números, `#` e hífen |
+| `icon` | Opcional na entrada. `null` ou id do registro da interface, até 32 caracteres entre minúsculas, números e hífen |
+| `pinned` | Booleano |
+| `order` | Posição do card na lista de sessões, inteiro de 0 a 100000 |
+| `session` | Opcional na entrada. `null` ou o id da sessão dona, pela regra de tag do `pty_spawn` |
+| `tabOrder` | Opcional na entrada, padrão 0. Posição da aba dentro da sessão, inteiro de 0 a 9999 |
+| `title` | Opcional na entrada. `null` ou o título da aba, até 80 caracteres, sem caractere de controle e sem marca de direção de texto: U+200E, U+200F, U+061C, U+202A a U+202E e U+2066 a U+2069 |
+| `revision` | Atribuída pelo servidor; o valor enviado é ignorado |
+
+A posição da aba se chama `tabOrder` porque `order` já é a posição do card. A estrutura recusa campo desconhecido, e os campos de aba são opcionais na entrada, então um cliente anterior às abas continua funcionando igual. Na saída, `icon`, `session` e `title` vão sempre, `null` quando ausentes. Valor fora da regra recusa a apresentação inteira com `native.error.presentationInvalid`, sem gravar e sem consumir revisão; nada é truncado, então a página limpa o título que um programa escreve antes de publicar. A conferência é a mesma para o webview e para a ponte, e vale também para terminal de Broto. O título é texto e nunca decide estado, cor ou ícone.
+
+A sessão dona de um terminal local, uma vez definida no `pty_spawn` ou na primeira apresentação que a traz, não muda: apresentação sem `session` mantém a conhecida, e outra sessão é recusada. Terminal de Broto continua sendo a própria sessão e só aceita `session` ausente ou igual à própria tag, então terminal de outro aparelho nunca entra numa sessão local. As tags `broto:...` têm dois-pontos, que a regra de tag recusa, e por isso um terminal local também nunca aponta para uma sessão de Broto. Abrir aba é `pty_spawn`, fechar é `pty_kill` com `pty_forget`, renomear e reordenar é `pty_presentation`: a lista permitida da ponte não ganha comando.
 
 `vpn_*`, `meetings_*` e `stack_*` deixam de existir. `sensitive.js` na página continua rejeitando comandos remotos fora da lista antes de pedir biometria ou enviar a chamada; a recusa na ponte independe da página.
 
 ## Extensão `terminal-mobile-v1`
 
-`pty_list` inclui `presentation` e `view`. Os dois lados publicam por `pty_presentation` e adotam a apresentação recebida quando a `revision` dela é maior que a conhecida, então renomear pelo celular não é desfeito pelo próximo `persist` do computador. `presentation` traz nome, subtítulo, cor, fixação, ordem e a revisão atribuída pelo servidor.
+`pty_list` inclui `presentation`, `view` e, quando o terminal é uma aba, `session`. Os dois lados publicam por `pty_presentation` e adotam a apresentação recebida quando a `revision` dela é maior que a conhecida, então renomear pelo celular não é desfeito pelo próximo `persist` do computador. `presentation` traz nome, subtítulo, cor, ícone, fixação, ordem do card, sessão dona, posição e título da aba e a revisão atribuída pelo servidor, com as regras da seção `pty_presentation`.
 
 | Comando | Argumentos | Resposta |
 | --- | --- | --- |
@@ -122,7 +145,7 @@ O Rust é a fonte de verdade de nome, subtítulo, cor, fixação e ordem de um c
 | `pty_files_list` | `id`, `path` relativo opcional | `{path, entries[{name, path, kind, size}], truncated}` |
 | `pty_file_read` | `id`, `path` relativo | `{path, content, size}` |
 
-A concessão remota dura 15 s; a página renova a cada 5 s. `leaseId` identifica a tomada de controle e `revision` ordena mudanças. A identidade real é a conexão assinante. Perder a assinatura, desconectar ou expirar devolve a última medida local. Resize passivo do desktop não toma o controle. A raiz das leituras é derivada pelo Rust do diretório registrado na criação da sessão e precisa estar dentro das raízes de projetos configuradas; cada pasta é limitada a 200 itens e cada prévia a 128 KiB de texto UTF-8; ocultos, nomes de credenciais, chaves, links simbólicos e caminhos que escapam da raiz são bloqueados.
+A concessão remota dura 45 s, o `VIEW_LEASE` de `terminal.rs`; a página renova a cada 5 s. O prazo era de 15 s e subiu porque, pela reserva, uma renovação pode levar bem mais que 5 s, e a posse caía e voltava, fazendo o terminal do celular piscar. `leaseId` identifica a tomada de controle e `revision` ordena mudanças. A identidade real é a conexão assinante. Perder a assinatura, desconectar ou expirar devolve a última medida local. Resize passivo do desktop não toma o controle. A raiz das leituras é derivada pelo Rust do diretório registrado na criação da sessão e precisa estar dentro das raízes de projetos configuradas; cada pasta é limitada a 200 itens e cada prévia a 128 KiB de texto UTF-8; ocultos, nomes de credenciais, chaves, links simbólicos e caminhos que escapam da raiz são bloqueados.
 
 ## Eventos encaminhados
 

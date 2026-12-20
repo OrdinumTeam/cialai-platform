@@ -134,6 +134,7 @@ impl BrotoTerminals {
                 info: TerminalInfo {
                     id,
                     tag: format!("broto:{device}:ia"),
+                    session: None,
                     cwd: String::new(),
                     shell: "broto-ai".into(),
                     shell_flavor: platform::default_shell(&Preferences::default()).flavor,
@@ -243,6 +244,7 @@ impl BrotoTerminals {
                         info: TerminalInfo {
                             id,
                             tag: format!("broto:{device}:{remote}"),
+                            session: None,
                             cwd: item["dir"].as_str().unwrap_or("").into(),
                             shell: "broto".into(),
                             shell_flavor: platform::default_shell(&Preferences::default()).flavor,
@@ -484,6 +486,10 @@ impl BrotoTerminals {
         view.revision += 1;
         Ok(view.clone())
     }
+    /// Os campos ja chegam conferidos pelo gerenciador. Aqui fica a regra da
+    /// sessao dona: um terminal de outro aparelho segue sendo a propria
+    /// sessao, entao so aceita nenhuma ou a propria tag, e nunca e enxertado
+    /// numa sessao local.
     pub(super) fn presentation(
         &self,
         id: u32,
@@ -491,6 +497,13 @@ impl BrotoTerminals {
     ) -> Result<u64, String> {
         let mut guard = lock(&self.sessions);
         let session = guard.get_mut(&id).ok_or_else(closed_error)?;
+        if presentation
+            .session
+            .as_deref()
+            .is_some_and(|owner| owner != session.info.tag)
+        {
+            return Err(t("native.error.presentationInvalid"));
+        }
         presentation.revision = session
             .info
             .presentation
@@ -727,6 +740,52 @@ mod tests {
             assert_eq!(info.id, same.id);
             assert!(info.broto_name.is_some());
         }
+    }
+    /// Terminal de outro aparelho segue sendo a propria sessao: aceita
+    /// nenhuma sessao dona ou a propria tag, e nunca uma sessao local.
+    #[test]
+    fn a_broto_terminal_is_never_grafted_into_a_local_session() {
+        let (manager, _) = fixture();
+        let alpha = manager
+            .list()
+            .into_iter()
+            .find(|info| info.device_id.as_deref() == Some("alpha"))
+            .unwrap();
+        let card = |session: Option<&str>| TerminalPresentation {
+            name: "Alpha".into(),
+            subtitle: String::new(),
+            color: None,
+            icon: None,
+            pinned: false,
+            order: 0,
+            session: session.map(str::to_string),
+            tab_order: 0,
+            title: None,
+            revision: 0,
+        };
+        assert_eq!(manager.presentation(alpha.id, card(None)), Ok(1));
+        assert_eq!(
+            manager.presentation(alpha.id, card(Some(alpha.tag.as_str()))),
+            Ok(2)
+        );
+        for other in ["s_local", "t_aba", "broto:beta:1", ""] {
+            assert_eq!(
+                manager.presentation(alpha.id, card(Some(other))),
+                Err(t("native.error.presentationInvalid")),
+                "{other}"
+            );
+        }
+        assert_eq!(
+            manager.presentation(alpha.id, card(None)),
+            Ok(3),
+            "recusa nao consome revisao"
+        );
+        let listed = manager
+            .list()
+            .into_iter()
+            .find(|info| info.id == alpha.id)
+            .unwrap();
+        assert_eq!(listed.session, None, "o Broto nao ganha sessao dona");
     }
     #[test]
     fn writes_and_kills_route_to_the_correct_device_with_binary_bytes() {
