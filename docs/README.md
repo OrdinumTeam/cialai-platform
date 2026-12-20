@@ -45,6 +45,7 @@ Os números dos documentos são identificadores estáveis, como os das tarefas: 
 | 14 | [Diferenças por plataforma](./arquitetura/14-diferencas-por-plataforma.md) | Como preparar e validar o desktop e quais comportamentos mudam entre macOS, Linux e Windows |
 | 15 | [Barra de IA](./arquitetura/15-barra-de-ia.md) | O painel com um anel por conta de Claude Code e Codex: de onde vem o uso do plano e a atividade das sessões, o contrato com a interface e o que muda por sistema |
 | 16 | [Grafo da documentação](./arquitetura/16-grafo-da-documentacao.md) | A aba que mostra os Markdown do projeto num grafo de forças: varredura, poda, layout, interação, atualização e limites |
+| 18 | [Abas na sessão, som de aviso e QR como link](./arquitetura/18-abas-som-e-qr-como-link.md) | Especificação de execução das decisões 082, 083 e 084 para a 0.8.0: modelo, migração, atalhos, orçamentos de desempenho, ameaças e testes |
 
 ## Engenharia
 
