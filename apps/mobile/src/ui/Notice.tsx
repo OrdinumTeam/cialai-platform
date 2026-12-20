@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import type { ReactNode } from 'react';
 
 import { useTokens } from '../theme';
@@ -15,11 +15,20 @@ type Props = {
 };
 
 // Aviso discreto em caixa de fundo suave, como "A troca vale para novas sessões".
+//
+// No Android, `accessible` torna a caixa focável pelo teclado, e fora do modo
+// de toque o sistema dá a ela o primeiro foco, com o realce cinza de cantos
+// retos por cima do cartão. O aviso não é interativo: lá ele só agrupa a
+// leitura para o TalkBack, sem entrar no foco do teclado.
+const groupedReading = (whole: boolean) => Platform.OS === 'android'
+  ? { screenReaderFocusable: whole }
+  : { accessible: whole };
+
 export function Notice({ title, detail, icon, tone = 'primary', children }: Props) {
   const { colors } = useTokens();
   const { fg, bg } = toneColors(colors, tone);
   return (
-    <View accessible={!children} style={[styles.box, { backgroundColor: bg }]}>
+    <View {...groupedReading(!children)} style={[styles.box, { backgroundColor: bg }]}>
       {icon ? <Icon color={fg} name={icon} size={20} /> : null}
       <View style={styles.body}>
         {title ? <Text style={[typography.callout, styles.title, { color: tone === 'neutral' ? colors.text : fg }]}>{title}</Text> : null}

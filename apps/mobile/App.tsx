@@ -854,10 +854,20 @@ function AppContent() {
       return;
     }
     linkBusy.current = true;
-    const allowed = await biometricSession.authorize('session', t('mobile.link.unlockReason')).catch(() => false);
-    if (!allowed || pairingOnScreen()) {
+    const outcome = await biometricSession.check('session', t('mobile.link.unlockReason')).catch(() => 'denied' as const);
+    if (outcome === 'denied') {
       linkBusy.current = false;
-      logApp('info', 'pairing link dropped before the confirmation');
+      logApp('info', 'pairing link dropped: the device check was not confirmed');
+      Alert.alert(t('mobile.link.dropped.title'), t('mobile.link.dropped.detail'));
+      return;
+    }
+    // Sem bloqueio de tela o aparelho não verifica ninguém, e o leitor interno
+    // vai à confirmação sem biometria. O link segue igual, ainda parando na
+    // confirmação; o Broto ainda passa pela verificação da página.
+    if (outcome === 'no-lock') logApp('info', 'pairing link on a device without a screen lock');
+    if (pairingOnScreen()) {
+      linkBusy.current = false;
+      logApp('info', 'pairing link ignored: a pairing is already in progress');
       return;
     }
     if (pending.link.kind === 'desktop') {

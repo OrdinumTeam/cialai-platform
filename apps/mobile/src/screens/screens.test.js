@@ -179,7 +179,7 @@ test('Pair points a Broto QR to the computer menu instead of pairing with it', a
     tree = create(<Pair device={{ name: 'iPhone', model: 'iPhone16,1', platform: 'ios', app: '1.0.0' }} onPaired={async () => {}} />);
   });
   await act(async () => { tree.root.findByType('CameraView').props.onBarcodeScanned({ data: 'CIALAIQ1.QUJD' }); });
-  expect(text(tree)).toMatch(/Este QR é de um Broto\. Para ligar um Broto, abra Computadores/);
+  expect(text(tree)).toMatch(/Este código é de um Broto\. Para ligar um Broto, abra Computadores/);
   expect(mockInspect).not.toHaveBeenCalled();
   await act(async () => tree.unmount());
 });
@@ -213,7 +213,7 @@ test('Pair reads the link form of the QR from the camera and from Colar código 
   await act(async () => {
     tree.root.findByType('CameraView').props.onBarcodeScanned({ data: `https://cialai.com.br/b#CIALAIQ1.${'A'.repeat(40)}` });
   });
-  expect(text(tree)).toMatch(/Este QR é de um Broto/);
+  expect(text(tree)).toMatch(/Este código é de um Broto/);
   expect(mockInspect).toHaveBeenCalledTimes(2);
   expect(mockPair).not.toHaveBeenCalled();
   await act(async () => tree.unmount());

@@ -1,6 +1,6 @@
 import { beforeEach, expect, jest, test } from '@jest/globals';
 import { act, create } from 'react-test-renderer';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { setLocale } from '../i18n';
@@ -334,6 +334,26 @@ test('cards render their content and menus', async () => {
   await act(async () => { labelled(tree, 'Opções do notebook').props.onPress(); });
   expect(onMore).toHaveBeenCalledTimes(1);
   await act(async () => tree.unmount());
+});
+
+// No Android, `accessible` deixa a caixa focável pelo teclado e o sistema
+// desenha por cima o realce cinza de cantos retos. Lá o aviso só agrupa a
+// leitura do TalkBack; no iPhone continua agrupado para o VoiceOver.
+test.each([
+  ['android', { screenReaderFocusable: true }, 'accessible'],
+  ['ios', { accessible: true }, 'screenReaderFocusable']
+])('Notice on %s groups the reading without joining the keyboard focus', async (os, expected, absent) => {
+  const previous = Platform.OS;
+  Object.defineProperty(Platform, 'OS', { value: os, configurable: true });
+  try {
+    const tree = await render(<Notice detail="Continue só diante da tela." icon="circle-alert" title="Pedido vindo de um link" tone="warning" />);
+    const box = tree.root.findAllByType(View).find(node => node.props.style?.[0]?.borderRadius !== undefined);
+    expect(box.props).toMatchObject(expected);
+    expect(box.props[absent]).toBeUndefined();
+    await act(async () => tree.unmount());
+  } finally {
+    Object.defineProperty(Platform, 'OS', { value: previous, configurable: true });
+  }
 });
 
 // Na faixa que rola, a opção e o nome não encolhem: antes o nome sumia e o chip virava uma bolha vazia.

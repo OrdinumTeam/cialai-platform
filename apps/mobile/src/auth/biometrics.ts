@@ -4,7 +4,10 @@ import type { AppStateStatus } from 'react-native';
 import { t } from '../i18n';
 
 export type AuthLevel = 'session' | 'action';
-export type Authenticate = (reason: string) => Promise<boolean>;
+// Resposta da verificação do aparelho. `no-lock`: o aparelho não tem como
+// verificar ninguém, porque não há bloqueio de tela nem biometria disponível.
+export type AuthOutcome = 'granted' | 'denied' | 'no-lock';
+export type Authenticate = (reason: string) => Promise<AuthOutcome>;
 
 // Quando a biometria é pedida, escolha dos ajustes: sempre, como o desenho
 // original, só ao abrir o computador, ou nunca.
@@ -18,7 +21,11 @@ export function normalizeBiometricPolicy(value: unknown): BiometricPolicy {
 
 export const SESSION_BACKGROUND_TTL_MS = 5 * 60 * 1_000;
 
-export async function authenticateWithDevice(reason: string): Promise<boolean> {
+// Erros em que o sistema nem chega a perguntar. Cancelar, errar, bloqueio por
+// tentativas e qualquer erro desconhecido contam como recusa.
+const NO_LOCK_ERRORS: ReadonlySet<string> = new Set(['not_enrolled', 'passcode_not_set', 'not_available']);
+
+export async function authenticateWithDevice(reason: string): Promise<AuthOutcome> {
   try {
     const result = await LocalAuthentication.authenticateAsync({
       promptMessage: reason,
@@ -26,9 +33,10 @@ export async function authenticateWithDevice(reason: string): Promise<boolean> {
       fallbackLabel: t('mobile.biometric.fallback'),
       disableDeviceFallback: false
     });
-    return result.success;
+    if (result.success) return 'granted';
+    return NO_LOCK_ERRORS.has(result.error) ? 'no-lock' : 'denied';
   } catch {
-    return false;
+    return 'denied';
   }
 }
 
@@ -76,11 +84,19 @@ export class BiometricSession {
     return true;
   }
 
-  authorize(level: AuthLevel, reason: string): Promise<boolean> {
+  // Para a página, só `granted` libera: sem bloqueio de tela as ações
+  // sensíveis continuam barradas, como sempre foram.
+  async authorize(level: AuthLevel, reason: string): Promise<boolean> {
+    return (await this.check(level, reason)) === 'granted';
+  }
+
+  // A mesma verificação, dizendo por que não liberou. `no-lock` nunca abre a
+  // sessão: quem decide o que fazer sem bloqueio de tela é quem pergunta.
+  check(level: AuthLevel, reason: string): Promise<AuthOutcome> {
     // Desligada: nada pergunta, e a sessão conta como aberta para a página.
     if (this.policy === 'off') {
       this.unlocked = true;
-      return Promise.resolve(true);
+      return Promise.resolve('granted');
     }
     // Só ao abrir: cada ação vale como abertura, confirmada uma vez por
     // sessão e de novo depois do tempo em segundo plano.
@@ -89,14 +105,15 @@ export class BiometricSession {
     return new Promise(resolve => {
       this.queue = this.queue
         .then(async () => {
-          if (requestedAtEpoch !== this.epoch) return resolve(false);
-          if (effective === 'session' && this.unlocked) return resolve(true);
-          const ok = await this.authenticate(reason);
-          const current = requestedAtEpoch === this.epoch;
-          if (ok && current && effective === 'session') this.unlocked = true;
-          resolve(ok && current);
+          if (requestedAtEpoch !== this.epoch) return resolve('denied');
+          if (effective === 'session' && this.unlocked) return resolve('granted');
+          const outcome = await this.authenticate(reason);
+          // Bloqueado durante a pergunta: a resposta já não vale.
+          if (requestedAtEpoch !== this.epoch) return resolve('denied');
+          if (outcome === 'granted' && effective === 'session') this.unlocked = true;
+          resolve(outcome);
         })
-        .catch(() => resolve(false));
+        .catch(() => resolve('denied'));
     });
   }
 }

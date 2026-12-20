@@ -857,6 +857,12 @@ async function deliverLink(url) {
   await act(async () => { linkHandler()({ url }); });
   await flush();
 }
+// Alerta mudo e limpo, mesmo se um teste anterior falhou antes de restaurar.
+function spyAlert() {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  alert.mockClear();
+  return alert;
+}
 // Nada do texto do link fica em log, armazenamento ou na loja de computadores.
 function expectNoTrace(secret) {
   const tail = secret.slice(secret.indexOf('.') + 1);
@@ -875,6 +881,7 @@ beforeEach(() => {
 });
 
 test('a phone pairing link asks for the biometrics first and stops at the confirmation with the link warning', async () => {
+  const alert = spyAlert();
   Linking.getInitialURL.mockResolvedValueOnce(PAIR_LINK);
   const tree = await render({ home: true });
   expect(mockAuthenticate).toHaveBeenCalledTimes(1);
@@ -894,19 +901,72 @@ test('a phone pairing link asks for the biometrics first and stops at the confir
   expect(tunnelModule().inspectPairPayload).toHaveBeenCalledTimes(1);
   expect(tunnelModule().pair).not.toHaveBeenCalled();
   expect(text(tree)).toMatch(/Vincular a Estúdio\?/);
+  expect(alert).not.toHaveBeenCalled();
   expectNoTrace(LINK_DESKTOP);
+  alert.mockRestore();
   await act(async () => tree.unmount());
 });
 
-test('a pairing link that fails the biometrics never reaches the confirmation', async () => {
-  mockAuthenticate.mockResolvedValue({ success: false });
+// Com a biometria configurada, cancelar ou errar descarta o link com um aviso
+// curto, sem chegar à confirmação.
+test.each([
+  ['cancelled', { success: false, error: 'user_cancel' }],
+  ['failed', { success: false, error: 'authentication_failed' }],
+  ['locked out', { success: false, error: 'lockout' }],
+  ['without a reason', { success: false }]
+])('a pairing link whose biometrics are %s is discarded with a short message', async (_name, result) => {
+  const alert = spyAlert();
+  mockAuthenticate.mockResolvedValue(result);
   const tree = await render({ home: true });
   await deliverLink(PAIR_LINK);
   expect(mockAuthenticate).toHaveBeenCalledTimes(1);
   expect(tree.root.findAllByType(Pair)).toHaveLength(0);
   expect(tunnelModule().inspectPairPayload).not.toHaveBeenCalled();
   expect(text(tree)).toMatch(/Mac de Foco/);
+  expect(alert).toHaveBeenCalledTimes(1);
+  expect(alert.mock.calls[0]).toEqual(['Pedido descartado', 'O desbloqueio não foi confirmado. Para continuar, leia o QR de novo.']);
   expectNoTrace(LINK_DESKTOP);
+  // Descartado, o link não volta: um QR lido de novo é atendido do zero.
+  mockAuthenticate.mockResolvedValue({ success: true });
+  await deliverLink(`https://cialai.com.br/p#CIALAI2.${'Z'.repeat(80)}`);
+  expect(text(tree)).toMatch(/Pedido vindo de um link/);
+  expect(tunnelModule().pair).not.toHaveBeenCalled();
+  alert.mockRestore();
+  await act(async () => tree.unmount());
+});
+
+// Sem bloqueio de tela o leitor interno vai à confirmação sem biometria; o
+// link segue o mesmo caminho, nunca mais frouxo: para na confirmação com o
+// aviso do link e espera o toque em Vincular.
+test.each([
+  ['Android without a screen lock', { success: false, error: 'not_enrolled' }],
+  ['iPhone without a passcode', { success: false, error: 'passcode_not_set' }],
+  ['biometrics unavailable', { success: false, error: 'not_available' }]
+])('on %s a pairing link follows the in app reader to the confirmation', async (_name, result) => {
+  const alert = spyAlert();
+  mockAuthenticate.mockResolvedValue(result);
+  const tree = await render({ home: true });
+  await deliverLink(PAIR_LINK);
+  expect(mockAuthenticate).toHaveBeenCalledTimes(1);
+  expect(tunnelModule().inspectPairPayload).toHaveBeenCalledWith(LINK_DESKTOP);
+  expect(text(tree)).toMatch(/Vincular a Estúdio\?/);
+  expect(text(tree)).toMatch(/Pedido vindo de um link/);
+  expect(alert).not.toHaveBeenCalled();
+  await advance(30_000);
+  expect(tunnelModule().pair).not.toHaveBeenCalled();
+  expectNoTrace(LINK_DESKTOP);
+  alert.mockRestore();
+  await act(async () => tree.unmount());
+});
+
+test('on a device without a screen lock a Broto link still stops at its confirmation', async () => {
+  mockAuthenticate.mockResolvedValue({ success: false, error: 'not_enrolled' });
+  const tree = await render({ home: true });
+  await deliverLink(BROTO_LINK);
+  expect(text(tree)).toMatch(/Ligar um Broto\?/);
+  expect(text(tree)).toMatch(/Pedido vindo de um link/);
+  expect(mockTunnel.connect).not.toHaveBeenCalled();
+  expect(tree.root.findAll(node => node.props.intent?.kind === 'broto-qr')).toHaveLength(0);
   await act(async () => tree.unmount());
 });
 
