@@ -108,7 +108,31 @@ describe('pairing address guard', () => {
     'https://cialai.com.br//p#x',
     'https://cialai.com.br/%70#x',
     'https://cialai.com.br/p/#x',
-    'https://cialai.com.br/p.html#x'
+    'https://cialai.com.br/p.html#x',
+    // Host com porcentagem, maiúsculas, ponto final e subdomínio.
+    'https://cialai%2Ecom%2Ebr/p#x',
+    'https://%63ialai.com.br/b',
+    'https://cialai.com.br%2Fp#x',
+    'https://example.com%40cialai.com.br/p',
+    'HTTPS://CIALAI.COM.BR/B#x',
+    'https://Cialai.Com.Br/p',
+    'https://cialai.com.br../p#x',
+    'https://www.cialai.com.br/p#x',
+    'https://WWW.CIALAI.COM.BR./B',
+    'https://m.www.cialai.com.br/b',
+    // Outras grafias que o navegador lê como o mesmo caminho.
+    'https:cialai.com.br/p',
+    'https:\\\\cialai.com.br\\p',
+    'https://cialai.com.br/x/../p',
+    'https://cialai.com.br/%2e%2e/p',
+    'https://cialai.com.br/%2570#x',
+    'https://cialai.com.br/%E0%A4%A',
+    'https://cialai.com.br/p;x',
+    'https://cialai.com.br/\tp#x',
+    ' https://cialai.com.br/p ',
+    'https://\uFF43ialai\uFF0Ecom\uFF0Ebr/p',
+    'https://cialai\u3002com\u3002br/p',
+    'https://cialai.com.br/\uFF50'
   ])('flags the pairing address %s', value => {
     expect(isPairLinkAddress(value)).toBe(true);
   });
@@ -119,7 +143,13 @@ describe('pairing address guard', () => {
     'https://cialai.com.br/blog',
     'https://cialai.com.br/privacidade#p',
     'https://example.com/p#CIALAI2.abc',
-    'https://evilcialai.com.br/p'
+    'https://evilcialai.com.br/p',
+    'https://cialai.com.br.evil.com/p',
+    'https://www.cialai.com.br/blog',
+    'https://cialai.com.br/pt/p',
+    'https://cialai.com.br/?p#b',
+    'https://cialai.com.br/#CIALAI2.abc',
+    'cialai://pair'
   ])('lets other addresses through %s', value => {
     expect(isPairLinkAddress(value)).toBe(false);
   });

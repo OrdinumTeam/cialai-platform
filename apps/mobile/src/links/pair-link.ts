@@ -44,8 +44,44 @@ export function pairCodeFromText(value: string): string {
 
 // Endereço de pareamento no site, em qualquer grafia. A casca não entrega um
 // destes ao sistema, nem quando a página pede: o app nunca abre o endereço.
-const PAIR_ADDRESS = /^https?:\/\/(?:[^/?#]*@)?cialai\.com\.br\.?(?::\d*)?\/+(?:p|b|%70|%62)(?:\.html)?(?:[/?#;]|$)/i;
+// O sistema e o navegador podem ler como o mesmo endereço maiúsculas, ponto
+// final, subdomínio, barra invertida, porcentagem, letras e pontos de largura
+// total e `..` no caminho. Na dúvida, conta como endereço de pareamento.
+const DOT_VARIANTS = /[\u3002\uFF0E\uFF61]/g;
+
+// Decodifica até ficar estável; codificação quebrada ou funda demais é dúvida.
+function decodedFully(text: string): string | null {
+  let current = text;
+  for (let round = 0; round < 4; round += 1) {
+    const next = decodeURIComponent(current);
+    if (next === current) return current;
+    current = next;
+  }
+  return null;
+}
+
+function looksLikePairAddress(value: string): boolean {
+  const text = value.replace(/[\t\n\r]/g, '').trim();
+  const scheme = /^https?:/i.exec(text);
+  if (!scheme) return false;
+  const rest = text.slice(scheme[0].length).replace(/\\/g, '/');
+  const [, authority = '', path = ''] = /^\/*([^/?#]*)([^?#]*)/.exec(rest) ?? [];
+  const host = authority.slice(authority.lastIndexOf('@') + 1).replace(/:\d*$/, '');
+  // Nenhum link externo legítimo escreve o host com porcentagem.
+  if (host.includes('%')) return true;
+  const name = host.normalize('NFKC').replace(DOT_VARIANTS, '.').toLowerCase().replace(/\.+$/, '');
+  if (name !== PAIR_LINK_HOST && !name.endsWith(`.${PAIR_LINK_HOST}`)) return false;
+  const decoded = decodedFully(path);
+  if (decoded === null) return true;
+  const segments = decoded.replace(/\\/g, '/').normalize('NFKC').toLowerCase().split('/').filter(Boolean);
+  if (segments.some(segment => segment === '.' || segment === '..')) return true;
+  return /^[pb](?:[.;]|$)/.test(segments[0] ?? '');
+}
 
 export function isPairLinkAddress(value: string): boolean {
-  return PAIR_ADDRESS.test(value.trim());
+  try {
+    return looksLikePairAddress(value);
+  } catch {
+    return true;
+  }
 }

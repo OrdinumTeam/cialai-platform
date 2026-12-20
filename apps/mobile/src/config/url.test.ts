@@ -52,5 +52,10 @@ describe('local proxy URL policy', () => {
     expect(isSafeExternalUrl(`https://cialai.com.br/p#CIALAI2.${'A'.repeat(40)}`)).toBe(false);
     expect(isSafeExternalUrl(`https://cialai.com.br/b#CIALAIQ1.${'A'.repeat(40)}`)).toBe(false);
     expect(isSafeExternalUrl('https://CIALAI.com.br/P')).toBe(false);
+    // Host codificado, ponto final e subdomínio: na dúvida, a casca recusa.
+    expect(isSafeExternalUrl(`https://cialai%2Ecom%2Ebr/p#CIALAI2.${'A'.repeat(40)}`)).toBe(false);
+    expect(isSafeExternalUrl('https://cialai.com.br./b')).toBe(false);
+    expect(isSafeExternalUrl('https://www.cialai.com.br/p')).toBe(false);
+    expect(isSafeExternalUrl('https://www.cialai.com.br/blog')).toBe(true);
   });
 });
