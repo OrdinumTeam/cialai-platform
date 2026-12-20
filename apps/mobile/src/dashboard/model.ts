@@ -172,17 +172,26 @@ export function baseName(path: string): string {
 }
 
 const ENDED_STATUSES = new Set(['exited', 'error']);
+const LIVE_STATUSES = new Set(['running', 'starting']);
+
+// Estado de cada aba. Com várias, o `status` da sessão é só o da mais
+// urgente: uma aba com erro não encerra a sessão enquanto outra roda.
+const tabStatuses = (session: DashboardSession) => session.terminals?.map(terminal => terminal.status) ?? [session.status];
+export const sessionEnded = (session: DashboardSession) => tabStatuses(session).every(status => ENDED_STATUSES.has(status));
+export const sessionLive = (session: DashboardSession) => tabStatuses(session).some(status => LIVE_STATUSES.has(status));
+// Quantas abas a sessão tem; sem `terminals`, uma.
+export const tabCount = (session: DashboardSession) => session.terminals?.length ?? 1;
 
 // Sessões abertas dentro da pasta do projeto, inclusive em subpastas, com a
 // barra do Windows também. As que terminaram não contam como abertas.
 export function sessionsIn(snapshot: DashboardMessage | null, path: string): DashboardSession[] {
   const root = path.replace(/[\\/]+$/, '');
-  return (snapshot?.sessions ?? []).filter(session => !ENDED_STATUSES.has(session.status) &&
+  return (snapshot?.sessions ?? []).filter(session => !sessionEnded(session) &&
     (session.cwd === root || session.cwd.startsWith(`${root}/`) || session.cwd.startsWith(`${root}\\`)));
 }
 
 export function liveSessions(snapshot: DashboardMessage | null): DashboardSession[] {
-  return (snapshot?.sessions ?? []).filter(session => session.status === 'running' || session.status === 'starting');
+  return (snapshot?.sessions ?? []).filter(sessionLive);
 }
 
 // Rosa do Cialai, o tom da sessão sem cor: os valores de `DEFAULT_ACCENT` em

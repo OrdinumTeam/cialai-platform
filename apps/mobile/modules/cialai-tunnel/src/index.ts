@@ -70,11 +70,13 @@ export type TunnelEventKind = 'state' | 'path' | 'tor' | 'proxy' | 'pair' | 'log
 export type TunnelEvent = { kind: TunnelEventKind; payload: unknown };
 
 // Aviso de sessão desenhado pelo Android, com a imagem da sessão em PNG base64.
+// `alert` é o canal com som, que só existe depois de a pessoa ligar o som.
+// `terminalId` é a aba que o toque abre, numa sessão com várias.
 export type NativeNotice = {
-  tag: string; channel: 'activity' | 'attention'; channelName: string; title: string; body: string;
-  subtitle?: string; color?: string; image?: string; desktopId?: string; sessionId?: string;
+  tag: string; channel: 'activity' | 'attention' | 'alert'; channelName: string; title: string; body: string;
+  subtitle?: string; color?: string; image?: string; desktopId?: string; sessionId?: string; terminalId?: string;
 };
-export type NoticeOpened = { desktopId: string; sessionId: string };
+export type NoticeOpened = { desktopId: string; sessionId: string; terminalId?: string };
 // Textos do aviso fixo da conexão em segundo plano; `{computer}` no título vira o nome do computador.
 export type KeepAliveText = { title: string; body: string; action: string; channel: string };
 

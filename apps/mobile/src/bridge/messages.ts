@@ -38,11 +38,25 @@ export type SessionTurn = { state: TurnState; waitingFor: string | null };
 // não manda e eles ficam nulos; fora do formato também, sem recusar o retrato.
 // `badge` é a chave da imagem da sessão em `DashboardMessage.badges`, que a
 // página desenha para os avisos; sem imagem, nulo.
+//
+// Sessão com mais de um terminal leva também `terminals`, uma aba por item na
+// ordem da fileira, e `terminalId`, a tag da aba cujo estado os campos da
+// sessão levam: a mais urgente. Desktop 0.7.x não manda os dois, e a sessão
+// é um terminal só, como antes.
 export type DashboardSession = {
   id: string; name: string; cwd: string; status: string; agent: AgentId | null;
   color: string | null; tone: SessionTone | null; icon: string | null;
   attention: SessionAttention | null; turn: SessionTurn | null; viewed: boolean;
   badge: string | null;
+  terminalId?: string; terminals?: DashboardTerminal[];
+};
+// Estado de uma aba na ordem de urgência do computador.
+export type TerminalState = 'approval' | 'error' | 'working' | 'running' | 'fresh' | 'idle';
+// Uma aba. `attention.message` vem sem o nome da aba, que está em `title`;
+// `viewed` é o desta aba, e olhar outra aba da sessão não conta.
+export type DashboardTerminal = {
+  id: string; title: string; status: string; agent: AgentId | null; state: TerminalState;
+  attention: SessionAttention | null; turn: SessionTurn | null; viewed: boolean; active: boolean;
 };
 // Retrato que a página manda para o Início: o formato sai de
 // packages/ui/src/mobile/dashboard-snapshot.js.
@@ -70,8 +84,10 @@ export type ShellMessage = {
   theme?: 'system' | 'light' | 'dark';
 };
 // Pedido do Início ao abrir o terminal; a página o atende uma vez por id.
+// `terminalId` leva a aba do aviso tocado; a página confere a tag e, sem
+// ela ou com uma desconhecida, abre a sessão na aba em que estava.
 export type ShellIntent =
-  | { id: string; kind: 'session'; sessionId: string }
+  | { id: string; kind: 'session'; sessionId: string; terminalId?: string }
   | { id: string; kind: 'new-session'; cwd?: string }
   | { id: string; kind: 'profiles' }
   | { id: string; kind: 'pick-project' }
@@ -94,15 +110,23 @@ export function isBrotoQrPayload(value: unknown): value is string {
     && BASE64URL.test(value.slice(BROTO_QR_PREFIX.length));
 }
 
+// Tag de terminal: a regra de `valid_tag` do journal.rs e de `validTag` em
+// packages/ui/src/terminals/session-store.js.
+const TERMINAL_TAG = /^[A-Za-z0-9_-]{1,80}$/;
+export function isTerminalTag(value: unknown): value is string {
+  return typeof value === 'string' && TERMINAL_TAG.test(value);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-const DASHBOARD_LIMITS = { accounts: 20, windows: 8, projects: 400, sessions: 100, recent: 10, text: 512 } as const;
+const DASHBOARD_LIMITS = { accounts: 20, windows: 8, projects: 400, sessions: 100, recent: 10, text: 512, terminals: 16 } as const;
 const READING_STATES: readonly ReadingState[] = ['ok', 'stale', 'needsLogin', 'error', 'unmetered', 'unavailable', 'reading'];
 const WEEKLY_STATES: readonly WeeklyState[] = ['available', 'none', 'unknown'];
 const ATTENTION_KINDS: readonly AttentionKind[] = ['bell', 'notify', 'finished'];
 const TURN_STATES: readonly TurnState[] = ['busy', 'waiting', 'done', 'idle'];
+const TERMINAL_STATES: readonly TerminalState[] = ['approval', 'error', 'working', 'running', 'fresh', 'idle'];
 const ATTENTION_TEXT_MAX = 160;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const SLUG = /^[a-z0-9-]{1,32}$/;
@@ -211,6 +235,50 @@ function parseProject(value: unknown): DashboardProject | null {
   return name === null || path === null || root === null ? null : { name, path, root };
 }
 
+// Os campos de uma aba conferidos à risca: nulo ou no formato, sem meio-termo.
+function strictAttention(value: unknown): SessionAttention | null | undefined {
+  if (value === null) return null;
+  const attention = attentionOf(value);
+  return attention && isRecord(value) && typeof value.message === 'string' && value.message.length <= ATTENTION_TEXT_MAX
+    ? attention : undefined;
+}
+
+function strictTurn(value: unknown): SessionTurn | null | undefined {
+  if (value === null) return null;
+  const turn = turnOf(value);
+  if (!turn || !isRecord(value)) return undefined;
+  return value.waitingFor === null || (typeof value.waitingFor === 'string' && value.waitingFor.length <= 40) ? turn : undefined;
+}
+
+function parseTerminal(value: unknown): DashboardTerminal | null {
+  if (!isRecord(value)) return null;
+  const id = text(value.id, true);
+  const title = text(value.title);
+  const status = text(value.status);
+  const attention = strictAttention(value.attention);
+  const turn = strictTurn(value.turn);
+  if (id === null || title === null || status === null || attention === undefined || turn === undefined ||
+      (value.agent !== null && !agentOf(value.agent)) || !TERMINAL_STATES.includes(value.state as TerminalState) ||
+      typeof value.viewed !== 'boolean' || typeof value.active !== 'boolean') return null;
+  return { id, title, status, agent: agentOf(value.agent), state: value.state as TerminalState, attention, turn,
+    viewed: value.viewed, active: value.active };
+}
+
+// As abas chegam juntas com a tag da aba resumida, de 2 a 16, sem tag
+// repetida e com no máximo uma ativa. A aba resumida pode estar além das 16
+// que a página manda. Fora disso só os dois campos caem: a sessão continua no
+// retrato como um terminal, com o resumo que já veio.
+function terminalsOf(value: Record<string, unknown>): Pick<DashboardSession, 'terminalId' | 'terminals'> {
+  if (value.terminals === undefined && value.terminalId === undefined) return {};
+  const terminals = Array.isArray(value.terminals) && value.terminals.length >= 2
+    ? list(value.terminals, DASHBOARD_LIMITS.terminals, parseTerminal) : null;
+  const terminalId = text(value.terminalId, true);
+  if (!terminals || terminalId === null) return {};
+  const ids = new Set(terminals.map(terminal => terminal.id));
+  if (ids.size !== terminals.length || terminals.filter(terminal => terminal.active).length > 1) return {};
+  return { terminalId, terminals };
+}
+
 function parseSession(value: unknown): DashboardSession | null {
   if (!isRecord(value)) return null;
   const id = text(value.id, true);
@@ -222,7 +290,8 @@ function parseSession(value: unknown): DashboardSession | null {
     id, name, cwd, status, agent: agentOf(value.agent),
     color: slug(value.color), tone: toneOf(value.tone), icon: slug(value.icon),
     attention: attentionOf(value.attention), turn: turnOf(value.turn), viewed: value.viewed === true,
-    badge: typeof value.badge === 'string' && BADGE_KEY.test(value.badge) ? value.badge : null
+    badge: typeof value.badge === 'string' && BADGE_KEY.test(value.badge) ? value.badge : null,
+    ...terminalsOf(value)
   };
 }
 

@@ -7,7 +7,7 @@ import type { LogLevel, TunnelStatus } from 'cialai-tunnel';
 import { BIOMETRIC_POLICIES, type BiometricPolicy } from '../auth/biometrics';
 import { APP_LICENSE, licensesFor } from '../config/licenses';
 import { useI18n } from '../i18n';
-import type { NotificationPermission } from '../notifications/notify';
+import type { NoticeSound, NotificationPermission } from '../notifications/notify';
 import { DEFAULT_NOTIFICATION_PREFS, type NotificationPrefs } from '../notifications/watch';
 import { formatDiagnosticTime, useDiagnosticLog } from '../state/diagnostics';
 import { THEME_MODES, useTokens, type ThemeMode } from '../theme';
@@ -51,6 +51,8 @@ type Props = {
   biometricPolicy?: BiometricPolicy;
   notificationPrefs?: NotificationPrefs;
   notificationAccess?: NotificationPermission;
+  // Se o aparelho deixa o aviso tocar; no iPhone é o interruptor Sons do app.
+  notificationSound?: NoticeSound;
   onBack: () => void;
   onLogLevel: (level: LogLevel) => void;
   onThemeMode?: (mode: ThemeMode) => void;
@@ -94,7 +96,7 @@ function InfoRow({ label, value }: { label: string; value: string }) {
 
 export function Settings({
   desktopCount, tunnelStatus, appVersion, coreVersion, logLevel, themeMode = 'system', biometricPolicy = 'always',
-  notificationPrefs = DEFAULT_NOTIFICATION_PREFS, notificationAccess = 'undetermined',
+  notificationPrefs = DEFAULT_NOTIFICATION_PREFS, notificationAccess = 'undetermined', notificationSound = 'on',
   onBack, onLogLevel, onThemeMode, onBiometricPolicy, onNotification, onRefreshStatus
 }: Props) {
   const { colors } = useTokens();
@@ -106,6 +108,9 @@ export function Settings({
   const none = t('mobile.settings.diagnostics.none');
   const unavailable = t('mobile.settings.coreState.unavailable');
   const blocked = notificationAccess === 'denied';
+  // Som ligado no app e desligado nos ajustes do iPhone: a tela explica e leva aos ajustes.
+  const soundMuted = Platform.OS === 'ios' && notificationPrefs.sound && notificationAccess === 'granted' && notificationSound === 'off';
+  const openSystem = () => void Linking.openSettings().catch(() => undefined);
 
   const rows: { label: string; value: string }[] = [
     { label: 'mobile.settings.diagnostics.core', value: tunnelStatus ? t(CORE_STATE_KEYS[tunnelStatus.state]) : unavailable },
@@ -148,11 +153,19 @@ export function Settings({
             <View style={[styles.divider, { backgroundColor: colors.border }]} />
             <Toggle icon="gauge" label={t('mobile.settings.notifications.usage')} onChange={value => onNotification?.('usage', value)}
               value={notificationPrefs.usage && !blocked} />
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+            <Toggle icon="volume" label={t('mobile.settings.notifications.sound')} onChange={value => onNotification?.('sound', value)}
+              value={notificationPrefs.sound && !blocked} />
           </Card>
+          <Text style={[typography.caption, { color: colors.textSecondary }]}>{t('mobile.settings.notifications.soundHint')}</Text>
           {blocked ? (
             <Notice detail={t('mobile.settings.notifications.blocked')} icon="circle-alert" tone="warning">
-              <SecondaryButton label={t('mobile.settings.notifications.openSystem')} onPress={() => void Linking.openSettings().catch(() => undefined)}
-                variant="neutral" />
+              <SecondaryButton label={t('mobile.settings.notifications.openSystem')} onPress={openSystem} variant="neutral" />
+            </Notice>
+          ) : null}
+          {soundMuted ? (
+            <Notice detail={t('mobile.settings.notifications.soundOff')} icon="volume" tone="warning">
+              <SecondaryButton label={t('mobile.settings.notifications.openSystem')} onPress={openSystem} variant="neutral" />
             </Notice>
           ) : null}
           <Text style={[typography.caption, { color: colors.textSecondary }]}>{t(Platform.OS === 'android' ? 'mobile.settings.notifications.hintAndroid' : 'mobile.settings.notifications.hint')}</Text>

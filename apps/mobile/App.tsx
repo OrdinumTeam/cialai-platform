@@ -52,7 +52,9 @@ import { checkControlHealth, HEALTH_RECHECK_TIMEOUT_MS } from './src/network/hea
 import { RequestGate } from './src/network/request-gate';
 import type { DashboardMessage, ShellIntent } from './src/bridge/messages';
 import { addFavorite, dashboardFor, forgetDashboard, recordSnapshot } from './src/dashboard/store';
-import { notificationPermission, onNoticeOpened, presentNotices, requestNotificationPermission, type NotificationPermission } from './src/notifications/notify';
+import {
+  noticeSound, notificationPermission, onNoticeOpened, presentNotices, requestNotificationPermission, type NoticeSound, type NotificationPermission
+} from './src/notifications/notify';
 import { NOTIFICATION_STORAGE_KEY, noticesFor, parseNotificationPrefs, type NoticeTarget, type NotificationPrefs } from './src/notifications/watch';
 import { Agents } from './src/screens/Agents';
 import { BrotoLink } from './src/screens/BrotoLink';
@@ -139,6 +141,7 @@ function AppContent() {
   const [logLevel, setLogLevel] = useState<LogLevel>('info');
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(() => parseNotificationPrefs(null));
   const [notificationAccess, setNotificationAccess] = useState<NotificationPermission>('undetermined');
+  const [notificationSound, setNotificationSound] = useState<NoticeSound>('on');
   const notificationPrefsRef = useRef(notificationPrefs);
   const [themeMode, setThemeMode] = useState<ThemeMode>('system');
   const [projectsView, setProjectsView] = useState<ProjectsView>('grid');
@@ -801,7 +804,8 @@ function AppContent() {
       return;
     }
     pendingNotice.current = null;
-    openWithIntent(desktop, { kind: 'session', sessionId: target.sessionId });
+    // Com a aba do aviso, a página abre nela; a tag já veio conferida.
+    openWithIntent(desktop, { kind: 'session', sessionId: target.sessionId, ...(target.terminalId ? { terminalId: target.terminalId } : {}) });
   }, [openWithIntent, storeState]);
   useEffect(() => onNoticeOpened(openNotice), [openNotice]);
   // Textos do aviso fixo do Android que segura a conexão em segundo plano, no
@@ -920,7 +924,7 @@ function AppContent() {
     if (prefs.attention || prefs.sessions || prefs.usage) {
       const name = findDesktop(storeRef.current, desktopId)?.name ?? t('desktop.fallback');
       const notices = noticesFor(dashboardFor(desktopId).snapshot, snapshot, desktopId, name, prefs, t);
-      if (notices.length) void presentNotices(notices);
+      if (notices.length) void presentNotices(notices, prefs.sound);
     }
     recordSnapshot(desktopId, snapshot);
   }, [t]);
@@ -949,11 +953,16 @@ function AppContent() {
     setNativeLogLevel(next);
     SecureStore.setItemAsync(LOG_LEVEL_STORAGE_KEY, next).catch(() => undefined);
   }, []);
-  // Ligar um aviso pede a permissão do sistema antes; negada, o aviso fica desligado.
+  // Ligar um aviso pede a permissão do sistema antes; negada, o aviso fica
+  // desligado. O som pede a permissão com som e lê o que o aparelho deixou:
+  // no iPhone, quem autorizou avisos sem som pode precisar ligar Sons nos
+  // ajustes, e a tela explica. Sem o som ligado, o pedido é o de sempre.
   const changeNotification = useCallback(async (kind: keyof NotificationPrefs, enabled: boolean) => {
     if (enabled) {
-      const access = await requestNotificationPermission();
+      const sound = kind === 'sound' || notificationPrefsRef.current.sound;
+      const access = await requestNotificationPermission(sound);
       setNotificationAccess(access);
+      if (sound) setNotificationSound(await noticeSound());
       if (access !== 'granted') return;
     }
     const next = { ...notificationPrefsRef.current, [kind]: enabled };
@@ -966,6 +975,7 @@ function AppContent() {
     if (screen.kind !== 'settings') return;
     let cancelled = false;
     void notificationPermission().then(access => { if (!cancelled) setNotificationAccess(access); });
+    void noticeSound().then(sound => { if (!cancelled) setNotificationSound(sound); });
     return () => { cancelled = true; };
   }, [screen.kind]);
   const changeBiometricPolicy = useCallback((policy: BiometricPolicy) => {
@@ -1014,7 +1024,8 @@ function AppContent() {
   } else if (screen.kind === 'settings') {
     content = <Settings appVersion={appVersion} coreVersion={nativeCoreVersion} desktopCount={store.desktops.length}
       biometricPolicy={biometricPolicy} logLevel={logLevel} onBack={() => dispatch({ type: 'show-home' })} onBiometricPolicy={changeBiometricPolicy}
-      notificationAccess={notificationAccess} notificationPrefs={notificationPrefs} onLogLevel={changeLogLevel} onNotification={changeNotification}
+      notificationAccess={notificationAccess} notificationPrefs={notificationPrefs} notificationSound={notificationSound}
+      onLogLevel={changeLogLevel} onNotification={changeNotification}
       onRefreshStatus={() => void refreshStatus()} onThemeMode={changeThemeMode} themeMode={themeMode} tunnelStatus={diagnosticsStatus} />;
   } else if (screen.kind === 'desktops') {
     content = desktopList;

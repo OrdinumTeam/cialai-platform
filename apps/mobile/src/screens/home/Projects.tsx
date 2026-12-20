@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { DashboardMessage, DashboardProject, DashboardSession } from '../../bridge/messages';
-import { projectTint, sessionShade, sessionsIn, shortPath } from '../../dashboard/model';
+import { projectTint, sessionShade, sessionsIn, shortPath, tabCount } from '../../dashboard/model';
 import { useI18n } from '../../i18n';
 import { useTokens } from '../../theme';
 import { BottomSheet, ChoiceRow, Icon, IconButton, PrimaryButton, SearchInput, SecondaryButton, SkeletonLoader, radius, space, typography } from '../../ui';
@@ -121,16 +121,21 @@ type SessionRowProps = { session: DashboardSession; label: string; onPress: () =
 
 // Sessão aberta na pasta, como o card do desktop e da página: barra de 4 px na
 // cor da sessão, o ícone solto no tom dela, sem placa, e a ação com o nome.
-// Sem cor, o rosa do Cialai.
+// Sem cor, o rosa do Cialai. Com mais de uma aba, a contagem discreta antes
+// da seta; a cor e o ícone já seguem a aba mais urgente, que o retrato resume.
 function SessionRow({ session, label, onPress }: SessionRowProps) {
   const { colors, scheme } = useTokens();
+  const { t } = useI18n();
   const shade = sessionShade(session, scheme);
+  const tabs = tabCount(session);
+  const tabsLabel = tabs > 1 ? t('mobile.home.projects.tabs', { count: tabs }) : '';
   return (
-    <Pressable accessibilityLabel={label} accessibilityRole="button" onPress={onPress}
+    <Pressable accessibilityLabel={tabsLabel ? `${label}, ${tabsLabel}` : label} accessibilityRole="button" onPress={onPress}
       style={({ pressed }) => [styles.session, { backgroundColor: pressed ? colors.surfacePressed : colors.surface, borderColor: colors.border }]}>
       <View style={[styles.sessionBar, { backgroundColor: shade.base }]} />
       <SessionIcon color={shade.text} session={session} size={20} />
       <Text numberOfLines={1} style={[typography.headline, styles.flex, { color: colors.text }]}>{label}</Text>
+      {tabsLabel ? <Text numberOfLines={1} style={[typography.caption, { color: colors.textSecondary }]}>{tabsLabel}</Text> : null}
       <Icon color={colors.textTertiary} name="chevron-right" size={18} />
     </Pressable>
   );

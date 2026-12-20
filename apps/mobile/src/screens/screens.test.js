@@ -806,6 +806,22 @@ test('Home projects put favorites first, offer to add them and open sessions in 
   await act(async () => tree.unmount());
 });
 
+// Sessão com várias abas: a linha mostra a contagem, discreta, e continuar
+// abre a sessão, na aba em que ela estava.
+test('a project session with tabs shows how many tabs it has and still opens the session', async () => {
+  const tab = (id, fields = {}) => ({ id, title: id, status: 'running', agent: 'codex', state: 'running', attention: null, turn: null, viewed: false, active: false, ...fields });
+  const tabs = [tab('s1', { active: true }), tab('t_2', { state: 'error', status: 'error' }), tab('t_3')];
+  const dashboard = snapshot({ sessions: [{ id: 's1', name: 'psicoapp', cwd: '/home/pessoa/Projects/psicoapp', status: 'error', agent: 'codex', terminalId: 't_2', terminals: tabs }] });
+  const { tree, handlers } = await renderHome({}, { dashboard });
+  await tap(tree, 'Abrir psicoapp');
+  expect(text(tree)).toContain('3 abas');
+  expect(labelledAll(tree, 'Continuar psicoapp, 3 abas')).toHaveLength(1);
+  expect(text(tree)).not.toMatch(forbiddenPunctuation);
+  await tap(tree, 'Continuar psicoapp, 3 abas');
+  expect(handlers.onIntent).toHaveBeenLastCalledWith(store.desktops[0], { kind: 'session', sessionId: 's1' });
+  await act(async () => tree.unmount());
+});
+
 test('Home offers the community rooms and opens the published address', async () => {
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   const { tree } = await renderHome();
@@ -1098,6 +1114,27 @@ test('Settings turns notifications on, keeps them off when blocked and opens the
   await act(async () => { pressable(tree, 'Abrir ajustes do aparelho').props.onPress(); });
   expect(openSettings).toHaveBeenCalled();
   openSettings.mockRestore();
+  await act(async () => tree.unmount());
+});
+
+test('Settings offers the notice sound turned off, explains it and warns when the iPhone keeps it muted', async () => {
+  const onNotification = jest.fn();
+  const props = { desktopCount: 0, tunnelStatus: null, appVersion: '1.0.0', coreVersion: '1.0.0', logLevel: 'info',
+    onBack: () => {}, onLogLevel: () => {}, onRefreshStatus: () => {}, onNotification };
+  const toggle = (tree, label) => tree.root.findAll(node => node.props.accessibilityRole === 'switch' && node.props.accessibilityLabel === label)[0];
+  let tree;
+  await act(async () => { tree = create(<Settings {...props} />); });
+  expect(toggle(tree, 'Som nos avisos').props.accessibilityState.checked).toBe(false);
+  expect(text(tree)).toContain('Toca o som do aparelho quando um agente pede aprovação, entrega a resposta ou para com erro.');
+  await act(async () => { toggle(tree, 'Som nos avisos').props.onPress(); });
+  expect(onNotification).toHaveBeenCalledWith('sound', true);
+  const prefs = { sessions: false, usage: false, attention: true, sound: true };
+  await act(async () => tree.update(<Settings {...props} notificationAccess="granted" notificationPrefs={prefs} notificationSound="off" />));
+  expect(toggle(tree, 'Som nos avisos').props.accessibilityState.checked).toBe(true);
+  expect(text(tree)).toMatch(/desligado nos ajustes do iPhone/);
+  expect(text(tree)).not.toMatch(forbiddenPunctuation);
+  await act(async () => tree.update(<Settings {...props} notificationAccess="granted" notificationPrefs={prefs} notificationSound="on" />));
+  expect(text(tree)).not.toMatch(/desligado nos ajustes do iPhone/);
   await act(async () => tree.unmount());
 });
 

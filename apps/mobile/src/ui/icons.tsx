@@ -46,6 +46,7 @@ import SunMoon from 'lucide-react-native/icons/sun-moon';
 import Trash from 'lucide-react-native/icons/trash';
 import Unplug from 'lucide-react-native/icons/unplug';
 import UserRound from 'lucide-react-native/icons/user-round';
+import Volume2 from 'lucide-react-native/icons/volume-2';
 import X from 'lucide-react-native/icons/x';
 import Zap from 'lucide-react-native/icons/zap';
 
@@ -102,6 +103,7 @@ export const ICONS = {
   trash: Trash,
   unplug: Unplug,
   user: UserRound,
+  volume: Volume2,
   x: X,
   zap: Zap
 } as const satisfies Record<string, LucideIcon>;

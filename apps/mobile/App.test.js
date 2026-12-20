@@ -585,6 +585,47 @@ test('the biometric policy chosen in settings is remembered', async () => {
   await act(async () => tree.unmount());
 });
 
+// Som nos avisos, ABA-11: nasce desligado, e sem ele o pedido de permissão é
+// o de sempre, sem som. Ligado, o pedido vai com som e a tela diz quando o
+// iPhone segue mudo nos ajustes.
+test('the notice sound starts off, asks for sound only when turned on and points to the settings when the iPhone keeps it muted', async () => {
+  const notifications = require('expo-notifications');
+  notifications.requestPermissionsAsync.mockClear();
+  notifications.requestPermissionsAsync.mockResolvedValue({ granted: true, canAskAgain: true });
+  const openSettings = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
+  const switchOf = (tree, label) => tree.root.findAll(node => node.props.accessibilityRole === 'switch' && node.props.accessibilityLabel === label)[0];
+  try {
+    const tree = await render({ home: true });
+    await press(tree, 'Ajustes');
+    expect(switchOf(tree, 'Som nos avisos').props.accessibilityState.checked).toBe(false);
+    await act(async () => { switchOf(tree, 'Sessões pedindo atenção').props.onPress(); });
+    await flush();
+    expect(notifications.requestPermissionsAsync).toHaveBeenLastCalledWith({ ios: { allowAlert: true, allowBadge: false, allowSound: false } });
+    expect(JSON.parse(mockSecure.get('cialai.notifications'))).toEqual({ sessions: false, usage: false, attention: true, sound: false });
+    expect(notifications.setNotificationChannelAsync.mock.calls.map(([id]) => id)).not.toContain('alert');
+    // O sistema autorizou sem som: ligar o som pede de novo com som e, mudo, a tela explica.
+    notifications.getPermissionsAsync.mockResolvedValue({ granted: true, canAskAgain: true, ios: { allowsSound: false } });
+    await act(async () => { switchOf(tree, 'Som nos avisos').props.onPress(); });
+    await flush();
+    expect(notifications.requestPermissionsAsync).toHaveBeenLastCalledWith({ ios: { allowAlert: true, allowBadge: false, allowSound: true } });
+    expect(JSON.parse(mockSecure.get('cialai.notifications')).sound).toBe(true);
+    expect(switchOf(tree, 'Som nos avisos').props.accessibilityState.checked).toBe(true);
+    expect(text(tree)).toMatch(/desligado nos ajustes do iPhone/);
+    await act(async () => { pressable(tree, 'Abrir ajustes do aparelho').props.onPress(); });
+    expect(openSettings).toHaveBeenCalled();
+    // Com Sons ligado nos ajustes, o aviso some ao voltar à tela.
+    notifications.getPermissionsAsync.mockResolvedValue({ granted: true, canAskAgain: true, ios: { allowsSound: true } });
+    await press(tree, 'Ir para o início');
+    await press(tree, 'Ajustes');
+    expect(text(tree)).not.toMatch(/desligado nos ajustes do iPhone/);
+    await act(async () => tree.unmount());
+  } finally {
+    openSettings.mockRestore();
+    notifications.getPermissionsAsync.mockResolvedValue({ granted: false, canAskAgain: true });
+    notifications.requestPermissionsAsync.mockResolvedValue({ granted: false, canAskAgain: false });
+  }
+});
+
 test('opens on the home without a last computer and the terminal card leads to the list', async () => {
   mockStore.load.mockResolvedValue({ store: { ...stored, lastDesktopId: null }, legacyDiscarded: false });
   const tree = await render({ home: true });
@@ -779,6 +820,28 @@ test('tapping a session notice with the terminal open sends the intent to the lo
   expect(scripts).toMatch(/"type":"intent"/);
   expect(scripts).toMatch(/"kind":"session","sessionId":"s9"/);
   expect(webViewMounts.at(-1)).toBe(node);
+  await act(async () => tree.unmount());
+});
+
+// Toque num aviso de uma aba: o pedido leva a tag, e a página abre aquela aba.
+// Tag fora do formato não segue, e o toque abre só a sessão.
+test('tapping a tab notice asks the page for that tab, and a malformed tag falls back to the session', async () => {
+  const tree = await render();
+  const webView = tree.root.findAll(node => node.props.source?.uri)[0];
+  await act(async () => { webView.props.onLoad(); });
+  const node = webViewMounts.at(-1);
+  const notifications = require('expo-notifications');
+  const listener = notifications.addNotificationResponseReceivedListener.mock.calls.at(-1)[0];
+  const tap = async (target, identifier) => {
+    node.injectJavaScript.mockClear();
+    await act(async () => { listener({ notification: { request: { identifier, content: { data: { target } } }, date: 1 } }); });
+    await flush();
+    return node.injectJavaScript.mock.calls.map(([script]) => script).join('\n');
+  };
+  expect(await tap({ desktopId, sessionId: 's9', terminalId: 't_2' }, 'aba')).toMatch(/"kind":"session","sessionId":"s9","terminalId":"t_2"/);
+  const malformed = await tap({ desktopId, sessionId: 's9', terminalId: '../t 2' }, 'aba-ruim');
+  expect(malformed).toMatch(/"kind":"session","sessionId":"s9"[,}]/);
+  expect(malformed).not.toMatch(/terminalId/);
   await act(async () => tree.unmount());
 });
 

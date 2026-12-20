@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Message contract shared with the Expo shell. Authorization stays in the shell.
 import { translate } from '../shared/i18n.js';
+import { validTag } from '../terminals/session-store.js';
 
 let nextId = 1;
 const pending = new Map();
@@ -115,7 +116,8 @@ export const shellDesktopName = () => {
 // Pedido da casca ao abrir o terminal: retomar uma sessao, abrir uma nova numa
 // pasta, mostrar as contas, escolher uma pasta para virar atalho ou ligar um
 // Broto pelo QR que a camera leu. Vale uma vez por id, mesmo se a pagina
-// recarregar.
+// recarregar. O pedido de sessao que vem do toque num aviso pode levar
+// `terminalId`, a aba do aviso.
 const INTENT_KINDS = ['session', 'new-session', 'profiles', 'pick-project', 'broto-qr'];
 const INTENTS_USED_KEY = 'cialai_shell_intents';
 // Texto do QR do Broto: prefixo, base64url e no maximo 1200 caracteres, como a
@@ -132,6 +134,13 @@ function validIntent(intent) {
   if (!intent || typeof intent !== 'object' || typeof intent.id !== 'string' || !INTENT_KINDS.includes(intent.kind)) return false;
   return intent.kind !== 'broto-qr' || isBrotoQrPayload(intent.payload);
 }
+// A aba do pedido so segue com a tag no formato de `validTag`, o mesmo da
+// casca e do journal.rs. Fora dele, o pedido continua valendo para a sessao.
+function withValidTab(intent) {
+  if (intent.kind !== 'session' || intent.terminalId === undefined || validTag(intent.terminalId)) return intent;
+  const { terminalId: _ignored, ...session } = intent;
+  return session;
+}
 export function takeShellIntent(storage = typeof window !== 'undefined' ? window.localStorage : null) {
   const intent = typeof window !== 'undefined' ? window.__CIALAI_SHELL__?.intent : null;
   if (!validIntent(intent)) return null;
@@ -140,7 +149,15 @@ export function takeShellIntent(storage = typeof window !== 'undefined' ? window
   if (!Array.isArray(used)) used = [];
   if (used.includes(intent.id)) return null;
   try { storage?.setItem(INTENTS_USED_KEY, JSON.stringify([...used, intent.id].slice(-20))); } catch (_error) { /* sem storage */ }
-  return intent;
+  return withValidTab(intent);
+}
+
+// Aba que o pedido de sessao traz, quando ela esta entre `terminals`, as abas
+// da sessao pedida. Tag desconhecida, de outra sessao ou fora do formato
+// devolve null, e a sessao abre na aba em que estava.
+export function intentTerminal(intent, terminals) {
+  if (intent?.kind !== 'session' || !validTag(intent.terminalId) || !Array.isArray(terminals)) return null;
+  return terminals.some((terminal) => terminal?.id === intent.terminalId) ? intent.terminalId : null;
 }
 
 export function requestUrlDownload(url, name) {

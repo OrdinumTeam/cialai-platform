@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, test } from '@jest/globals';
 
-import type { AgentAccount, DashboardMessage, DashboardSession } from '../bridge/messages';
+import type { AgentAccount, DashboardMessage, DashboardSession, DashboardTerminal } from '../bridge/messages';
 import { formatAge, formatDuration, formatReset, formatResetAt } from '../desktops/format';
 import { getLocale, setLocale, t } from '../i18n';
-import { accountLevel, accountWindows, agentAccounts, agentSummary, DEFAULT_SESSION_TONE, homeAccountId, orderDesktops, orderedAccounts, orderProjects, projectSections, projectTint,
-  sessionShade, sessionsIn, shortPath, usageLevel, weeklyView } from './model';
+import { accountLevel, accountWindows, agentAccounts, agentSummary, DEFAULT_SESSION_TONE, homeAccountId, liveSessions, orderDesktops, orderedAccounts, orderProjects, projectSections, projectTint,
+  sessionShade, sessionsIn, shortPath, tabCount, usageLevel, weeklyView } from './model';
 import { addFavorite, dashboardFor, forgetDashboard, loadDashboard, moveFavorite, parseDashboardFile, recordSnapshot, removeFavorite, resetDashboardForTests, toggleFavorite } from './store';
 
 const window = (id: string, usedFraction: number, flags: { headline?: boolean; weekly?: boolean } = {}) =>
@@ -160,6 +160,19 @@ describe('ordering', () => {
       session({ id: 'w3', cwd: 'C:\\Users\\a\\project' })
     ];
     expect(sessionsIn(snapshot([], { sessions: windows }), 'C:\\Users\\a\\proj\\').map(session => session.id)).toEqual(['w1', 'w2']);
+  });
+
+  test('a session with tabs stays open while any tab runs, even with the summarized tab ended', () => {
+    const tab = (id: string, status: string): DashboardTerminal =>
+      ({ id, title: id, status, agent: null, state: 'idle', attention: null, turn: null, viewed: false, active: false });
+    // O resumo leva a aba mais urgente, aqui a que parou com erro.
+    const mixed = session({ id: 'm', cwd: '/p/app', status: 'error', terminalId: 't_2', terminals: [tab('m', 'running'), tab('t_2', 'error')] });
+    const done = session({ id: 'd', cwd: '/p/app', status: 'exited', terminalId: 'd', terminals: [tab('d', 'exited'), tab('t_3', 'error')] });
+    const single = session({ id: 's', cwd: '/p/app' });
+    const sessions = [mixed, done, single];
+    expect(sessionsIn(snapshot([], { sessions }), '/p/app').map(item => item.id)).toEqual(['m', 's']);
+    expect(liveSessions(snapshot([], { sessions })).map(item => item.id)).toEqual(['m', 's']);
+    expect([mixed, done, single].map(tabCount)).toEqual([2, 2, 1]);
   });
 
   test('each project keeps the same tint', () => {

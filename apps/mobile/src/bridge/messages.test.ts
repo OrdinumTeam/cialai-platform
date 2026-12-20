@@ -1,4 +1,4 @@
-import { isBrotoQrPayload, MAX_BADGE_LENGTH, pageMessageScript, parsePageMessage, shellMessageScript } from './messages';
+import { isBrotoQrPayload, isTerminalTag, MAX_BADGE_LENGTH, pageMessageScript, parsePageMessage, shellMessageScript } from './messages';
 
 describe('page bridge messages', () => {
   test('parses bounded auth requests', () => {
@@ -95,6 +95,15 @@ describe('page bridge messages', () => {
     expect(script.endsWith('true;')).toBe(true);
   });
 
+  test('a terminal tag follows the rule of the desktop journal', () => {
+    for (const value of ['s1', 't_mjq2x9abcd', 's_lz3k-9', 'x'.repeat(80)]) expect(isTerminalTag(value)).toBe(true);
+    for (const value of ['', 'x'.repeat(81), 't 1', 't/1', 't.1', '../s1', 'aba\u202e', 'ação', null, 42, undefined]) {
+      expect(isTerminalTag(value)).toBe(false);
+    }
+    const script = pageMessageScript({ type: 'intent', intent: { id: 'n1', kind: 'session', sessionId: 's1', terminalId: 't_2' } });
+    expect(script).toContain('"kind":"session","sessionId":"s1","terminalId":"t_2"');
+  });
+
   test('accepts a picked project folder only with a path inside the limit', () => {
     expect(parsePageMessage('{"type":"project-picked","path":"/p/alfa","name":"alfa"}')).toEqual({ type: 'project-picked', path: '/p/alfa', name: 'alfa' });
     expect(parsePageMessage('{"type":"project-picked","path":"","name":"alfa"}')).toBeNull();
@@ -166,6 +175,66 @@ describe('page bridge messages', () => {
       expect(parsed?.type === 'dashboard' && parsed.sessions[0]).toEqual(older.sessions[0]);
       const long = parsePageMessage(JSON.stringify({ ...valid, sessions: [{ ...valid.sessions[0], attention: { kind: 'notify', at: 5, message: 'x'.repeat(400) } }] }));
       expect(long?.type === 'dashboard' && long.sessions[0]?.attention?.message).toHaveLength(160);
+    });
+
+    // Sessão com várias abas, como monta packages/ui/src/mobile/dashboard-snapshot.js:
+    // os campos da sessão levam a aba mais urgente, e as abas vêm na ordem da fileira.
+    const tab = (id: string, fields: Record<string, unknown> = {}) => ({
+      id, title: `aba ${id}`, status: 'running', agent: 'claude', state: 'running', attention: null, turn: null,
+      viewed: false, active: false, ...fields
+    });
+    const tabs = [
+      tab('s1', { active: true, turn: { state: 'busy', waitingFor: null } }),
+      tab('t_mjq2x9abcd', { state: 'approval', title: 'Revisão', turn: { state: 'waiting', waitingFor: 'permission' },
+        attention: { kind: 'notify', at: 1500, message: 'Pede permissão' } })
+    ];
+    const multi = { ...older.sessions[0], terminalId: 't_mjq2x9abcd', terminals: tabs };
+    const withTabs = (fields: Record<string, unknown>) => parsePageMessage(JSON.stringify({ ...valid, sessions: [{ ...valid.sessions[0], ...fields }] }));
+
+    test('reads the tabs of a session with more than one terminal', () => {
+      const parsed = withTabs({ terminalId: multi.terminalId, terminals: tabs });
+      expect(parsed?.type === 'dashboard' && parsed.sessions[0]).toEqual(multi);
+      // Dezesseis abas ainda cabem.
+      const sixteen = Array.from({ length: 16 }, (_, index) => tab(index ? `t_${index}` : 's1'));
+      const full = withTabs({ terminalId: 's1', terminals: sixteen });
+      expect(full?.type === 'dashboard' && full.sessions[0]?.terminals).toHaveLength(16);
+      // A aba resumida pode ser uma das que passaram das 16.
+      const beyond = withTabs({ terminalId: 't_20', terminals: sixteen });
+      expect(beyond?.type === 'dashboard' && beyond.sessions[0]?.terminalId).toBe('t_20');
+    });
+
+    test('a desktop 0.7.x sends no tabs and each session stays one terminal', () => {
+      const parsed = parsePageMessage(JSON.stringify(valid));
+      expect(parsed?.type === 'dashboard' && parsed.sessions[0]).toEqual(older.sessions[0]);
+      expect(parsed?.type === 'dashboard' && parsed.sessions[0]).not.toHaveProperty('terminals');
+      expect(parsed?.type === 'dashboard' && parsed.sessions[0]).not.toHaveProperty('terminalId');
+    });
+
+    test.each([
+      ['tabs that are not a list', { terminalId: 's1', terminals: {} }],
+      ['a single tab', { terminalId: 's1', terminals: [tabs[0]] }],
+      ['seventeen tabs', { terminalId: 's1', terminals: Array.from({ length: 17 }, (_, index) => tab(index ? `t_${index}` : 's1')) }],
+      ['tabs without the summarized tag', { terminals: tabs }],
+      ['an empty summarized tag', { terminalId: '', terminals: tabs }],
+      ['a summarized tag that is not text', { terminalId: 7, terminals: tabs }],
+      ['a tag without the tabs', { terminalId: 's1' }],
+      ['a repeated tag', { terminalId: 's1', terminals: [tabs[0], tab('s1')] }],
+      ['two active tabs', { terminalId: 's1', terminals: [tabs[0], { ...tabs[1], active: true }] }],
+      ['a tab with an empty tag', { terminalId: 's1', terminals: [tabs[0], tab('')] }],
+      ['a tab tag over the limit', { terminalId: 's1', terminals: [tabs[0], tab('x'.repeat(513))] }],
+      ['a title over the limit', { terminalId: 's1', terminals: [tabs[0], tab('t_2', { title: 'x'.repeat(513) })] }],
+      ['an unknown state', { terminalId: 's1', terminals: [tabs[0], tab('t_2', { state: 'sleeping' })] }],
+      ['the session tone used as state', { terminalId: 's1', terminals: [tabs[0], tab('t_2', { state: undefined, tone: 'approval' })] }],
+      ['an unknown agent', { terminalId: 's1', terminals: [tabs[0], tab('t_2', { agent: 'gemini' })] }],
+      ['an attention out of shape', { terminalId: 's1', terminals: [tabs[0], tab('t_2', { attention: { kind: 'siren', at: 1, message: '' } })] }],
+      ['an attention message over 160', { terminalId: 's1', terminals: [tabs[0], tab('t_2', { attention: { kind: 'bell', at: 1, message: 'x'.repeat(161) } })] }],
+      ['a turn out of shape', { terminalId: 's1', terminals: [tabs[0], tab('t_2', { turn: { state: 'waiting', waitingFor: 'x'.repeat(41) } })] }],
+      ['viewed that is not a boolean', { terminalId: 's1', terminals: [tabs[0], tab('t_2', { viewed: 'yes' })] }],
+      ['a tab that is not an object', { terminalId: 's1', terminals: [tabs[0], 'aba'] }]
+    ])('tabs with %s drop only the tabs and keep the session and the snapshot', (_name, fields) => {
+      const parsed = withTabs(fields);
+      expect(parsed).not.toBeNull();
+      expect(parsed?.type === 'dashboard' && parsed.sessions[0]).toEqual(older.sessions[0]);
     });
 
     test('reads a page without recent folders as an empty list', () => {
