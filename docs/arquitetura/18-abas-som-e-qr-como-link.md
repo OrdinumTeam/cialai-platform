@@ -11,7 +11,7 @@ Os números de linha citados foram conferidos no código da 0.7.3 em 20/12/2026.
 | Abas na sessão | Implementado na 0.8.0 | Homologado no macOS, no Windows e no Linux. No celular, a tela da sessão vem do computador; a casca nativa mostra a contagem de abas e abre a aba certa pelo aviso |
 | Som de aviso | Implementado na 0.8.0 | Provado no macOS por gravação da saída do app. O som do aviso nativo com o celular em segundo plano segue sem prova em aparelho |
 | QR como link | Site, app e desktop implementados; link como padrão desde a 0.8.0 | O diálogo abre no QR em link, porque a câmera do iPhone, diante do QR de texto, oferece buscar o código inteiro no Google. Meu app não reconhece este QR volta ao QR de texto para o app 0.7 ou mais antigo. O QR do Broto abre no link `/b` no código, QRL-5, com a mesma saída, e chega às pessoas com a próxima release do Broto. Os dois QR têm o desenho da marca, com o mascote no centro. A leitura do link pela câmera de um aparelho físico segue sem prova |
-| Medição com muitas abas | Pendente | Sanidade no macOS com cinco sessões paradas: cerca de 1% de CPU. A medição com 9 e 36 terminais contra a 0.7.3 não foi feita |
+| Medição com muitas abas | Medida na 0.8.0 | Cópia isolada no macOS, tudo parado, medida igual nas duas versões: nove terminais gastam o mesmo que na 0.7.3, na frente e atrás. 36 terminais em seis sessões de seis abas ficam abaixo de 2% em cada processo com a janela na frente e somam 0,5% atrás. A página com 36 terminais não chega ao dobro da medida com nove, e abrir e fechar 30 abas no app volta à base. Faltam três sessões de três abas e a 0.7.3 ao lado no cenário com um agente trabalhando fora da tela |
 
 ## As quatro regras desta entrega
 

@@ -10,6 +10,7 @@
 import { existsSync } from 'node:fs';
 import { createServer as createNetServer } from 'node:net';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { checkIdleTabs } from './check-idle-tabs.mjs';
 import { checkWindowToolbar } from './check-window-toolbar.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -66,6 +67,17 @@ export const SCENARIOS = [
     path: '/index.html?prefs=notch&notch=demo:many&dialog-check=1&motion=0&platform=macos',
     viewport: { width: 880, height: 820 },
   },
+  // Doze terminais parados em duas sessões não fazem layout, estilo nem
+  // animação, e abrir e fechar abas não acumula nós, ouvintes nem canais. A
+  // conta é do CDP, no build de produção, com a ponte do Tauri de mentira.
+  {
+    name: 'desktop idle tabs',
+    origin: 'build',
+    path: '/index.html?onboarding=skip&idle-sessions=2&idle-tabs=6&idle-seed=0#terminais',
+    viewport: { width: 1440, height: 900 },
+    init: 'packages/ui/scripts/idle-tabs-bridge.js',
+    idleTabs: { sessions: 2, tabs: 6 },
+  },
 ];
 
 // Arquivos fora da raiz do Vite são servidos pelo prefixo /@fs com o caminho absoluto em barras normais.
@@ -106,6 +118,7 @@ async function runScenario(browser, baseUrl, scenario) {
     if (scenario.resizable) await page.exposeFunction('__cialaiResize', (width, height) => page.setViewportSize({ width, height }));
     await page.goto(`${baseUrl}${scenario.path}`, { waitUntil: 'load' });
     if (scenario.toolbarOs) return await checkWindowToolbar(page, scenario.toolbarOs);
+    if (scenario.idleTabs) return await checkIdleTabs(page, scenario.idleTabs);
     let importing = Promise.resolve();
     if (scenario.script) {
       importing = page.evaluate((source) => import(source).then(() => undefined), viteFsPath(root, scenario.script));
