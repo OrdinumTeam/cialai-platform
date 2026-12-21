@@ -284,3 +284,193 @@ test('aparelho: a pagina do celular le o interruptor do layout e nasce desligada
   assert.equal(typeof mod.previewAlertSound, 'function');
   assert.equal(typeof mod.setAlertPreferences, 'function');
 });
+
+/* ── app do Linux: som pre-renderizado num elemento de midia ─────────── */
+
+// No WebKitGTK um contexto que volta, ou nasce, com a saida dormindo perde o
+// som; la o motor renderiza o desenho fora do tempo real e toca um WAV.
+function fakeClips({ playRejects = false } = {}) {
+  const offline = [];
+  const elements = [];
+  const urls = [];
+  class FakeOfflineAudioContext {
+    constructor(channels, frames, rate) {
+      Object.assign(this, { channels, frames, rate, currentTime: 0, destination: {}, oscillators: [], gains: [] });
+      offline.push(this);
+    }
+    createOscillator() { return FakeAudioContextNodes.oscillator(this); }
+    createGain() { return FakeAudioContextNodes.gain(this); }
+    startRendering() {
+      const data = new Float32Array(this.frames).fill(0.5);
+      data[0] = 2; // fora da faixa: o WAV corta em 1
+      return Promise.resolve({ getChannelData: () => data });
+    }
+  }
+  const createMediaElement = (url) => {
+    const listeners = new Map();
+    const element = {
+      url, volume: 1, src: url, loads: 0,
+      play: () => (playRejects ? Promise.reject(new Error('NotAllowedError')) : Promise.resolve()),
+      addEventListener: (type, listener) => listeners.set(type, listener),
+      removeEventListener: (type) => listeners.delete(type),
+      removeAttribute: (name) => { if (name === 'src') element.src = null; },
+      load: () => { element.loads += 1; },
+      fire: (type) => listeners.get(type)?.(),
+      get listening() { return [...listeners.keys()].sort(); },
+    };
+    elements.push(element);
+    return element;
+  };
+  const createClipUrl = (bytes) => { urls.push(bytes); return `blob:clip-${urls.length}`; };
+  return { FakeOfflineAudioContext, offline, elements, urls, createMediaElement, createClipUrl };
+}
+
+const FakeAudioContextNodes = {
+  oscillator(context) {
+    const oscillator = {
+      frequency: { setValueAtTime: (value) => { oscillator.hz = value; } },
+      connect: () => {}, disconnect: () => {},
+      start: (at) => { oscillator.startAt = at; }, stop: (at) => { oscillator.stopAt = at; },
+    };
+    context.oscillators.push(oscillator);
+    return oscillator;
+  },
+  gain(context) {
+    const values = [];
+    const node = { values, gain: { setValueAtTime: (v) => values.push(v), exponentialRampToValueAtTime: (v) => values.push(v) }, connect: () => {}, disconnect: () => {} };
+    context.gains.push(node);
+    return node;
+  },
+};
+
+async function clipEngine(options = {}) {
+  const mod = await load();
+  const clock = fakeClock();
+  const audio = fakeAudio();
+  const events = fakeEvents();
+  const clips = fakeClips(options);
+  const sound = mod.createAlertSound({
+    getAudioContext: () => audio.FakeAudioContext,
+    getOfflineAudioContext: () => (options.noOffline ? null : clips.FakeOfflineAudioContext),
+    createMediaElement: options.noMedia ? () => null : clips.createMediaElement,
+    createClipUrl: clips.createClipUrl,
+    usePrerendered: options.usePrerendered || (() => true),
+    events,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+  return { mod, clock, audio, events, clips, sound };
+}
+
+test('Linux: toca o desenho renderizado num elemento de midia, sem contexto vivo nem temporizador', async () => {
+  const { mod, clock, audio, clips, sound } = await clipEngine();
+  assert.equal(await sound.play('delivered', 70), true);
+  assert.equal(audio.instances.length, 0, 'nenhum AudioContext de tempo real');
+  assert.equal(sound.state, 'none');
+  const [render] = clips.offline;
+  assert.equal(render.rate, mod.ALERT_CLIP_RATE);
+  assert.equal(render.frames, Math.ceil((mod.alertSoundLengthMs('delivered') / 1000) * mod.ALERT_CLIP_RATE));
+  assert.deepEqual(mainTones(render), [880, 1318.5], 'o mesmo desenho do tempo real');
+  assert.ok(Math.abs(peaks(render)[0] - mod.ALERT_PEAK_GAIN) < 1e-9, 'renderizado no volume 100');
+  const [element] = clips.elements;
+  assert.equal(element.url, 'blob:clip-1');
+  assert.ok(Math.abs(element.volume - 0.7) < 1e-9, 'o volume da preferencia vai no elemento');
+  assert.equal(sound.clipsPlaying, 1);
+  assert.equal(clock.pending, 0, 'nenhum temporizador enquanto toca');
+
+  // Acabou: o elemento solta o fluxo de audio do sistema.
+  element.fire('ended');
+  assert.equal(element.src, null);
+  assert.equal(element.loads, 1);
+  assert.deepEqual(element.listening, []);
+  assert.equal(sound.clipsPlaying, 0);
+
+  // O WAV de cada desenho e feito uma vez so.
+  assert.equal(await sound.play('delivered', 40), true);
+  assert.equal(clips.offline.length, 1);
+  assert.equal(clips.urls.length, 1);
+  assert.equal(clips.elements[1].url, 'blob:clip-1');
+  assert.equal(await sound.play('error', 70), true);
+  assert.equal(clips.offline.length, 2);
+  assert.deepEqual(mainTones(clips.offline[1]), [440, 329.6]);
+  clips.elements[1].fire('error');
+  assert.equal(clips.elements[1].src, null, 'erro de midia tambem solta');
+  assert.equal(await sound.play('delivered', 0), false, 'volume zero nao toca');
+  assert.equal(clips.elements.length, 3);
+});
+
+test('Linux: elemento recusado pula em silencio e espera um gesto', async () => {
+  const { events, clips, sound } = await clipEngine({ playRejects: true });
+  assert.equal(await sound.play('approval', 70), false);
+  assert.equal(clips.elements[0].src, null, 'o elemento recusado e solto');
+  assert.equal(sound.clipsPlaying, 0);
+  assert.deepEqual(events.types, ['keydown', 'pointerdown']);
+  events.fire('pointerdown');
+  assert.deepEqual(events.types, [], 'o gesto tira os ouvintes');
+});
+
+test('Linux sem renderizacao fora do tempo real ou sem elemento de midia: volta ao tempo real', async () => {
+  for (const options of [{ noOffline: true }, { noMedia: true }]) {
+    const { audio, sound } = await clipEngine(options);
+    assert.equal(await sound.play('approval', 70), true);
+    assert.equal(audio.instances.length, 1, JSON.stringify(options));
+    assert.equal(audio.instances[0].oscillators.length, 6);
+  }
+  // Renderizacao que falha sai do cache e tenta de novo no proximo som.
+  const { clips, sound } = await clipEngine();
+  let fail = true;
+  const original = clips.FakeOfflineAudioContext.prototype.startRendering;
+  clips.FakeOfflineAudioContext.prototype.startRendering = function startRendering() {
+    if (fail) { fail = false; return Promise.reject(new Error('falhou')); }
+    return original.call(this);
+  };
+  assert.equal(await sound.play('delivered', 70), true, 'o primeiro cai no tempo real');
+  assert.equal(await sound.play('delivered', 70), true);
+  assert.equal(clips.elements.length, 1, 'o segundo ja sai pelo elemento');
+});
+
+test('o caminho do elemento e so o do app do Linux', async () => {
+  const mod = await load();
+  const original = globalThis.document;
+  const pick = async (dataset) => {
+    globalThis.document = { documentElement: { dataset } };
+    const clips = fakeClips();
+    const audio = fakeAudio();
+    const sound = mod.createAlertSound({
+      getAudioContext: () => audio.FakeAudioContext,
+      getOfflineAudioContext: () => clips.FakeOfflineAudioContext,
+      createMediaElement: clips.createMediaElement,
+      createClipUrl: clips.createClipUrl,
+      events: null,
+      setTimer: () => 0,
+      clearTimer: () => {},
+    });
+    await sound.play('delivered', 70);
+    return clips.elements.length === 1 ? 'midia' : audio.instances.length === 1 ? 'tempo real' : 'nada';
+  };
+  try {
+    assert.equal(await pick({ shell: 'desktop', platform: 'linux' }), 'midia');
+    assert.equal(await pick({ shell: 'desktop', platform: 'macos' }), 'tempo real');
+    assert.equal(await pick({ shell: 'desktop', platform: 'windows' }), 'tempo real');
+    assert.equal(await pick({ platform: 'linux' }), 'tempo real', 'a pagina do celular segue no tempo real');
+  } finally {
+    if (original === undefined) delete globalThis.document;
+    else globalThis.document = original;
+  }
+});
+
+test('WAV de 16 bits, um canal, com cabecalho certo e amostra cortada em 1', async () => {
+  const mod = await load();
+  const bytes = mod.encodeAlertWav(new Float32Array([0, 0.5, -1, 2]), 44100);
+  const text = (from, to) => Buffer.from(bytes.slice(from, to)).toString('latin1');
+  const view = new DataView(bytes.buffer);
+  assert.equal(bytes.length, 44 + 8);
+  assert.equal(text(0, 4), 'RIFF');
+  assert.equal(text(8, 12), 'WAVE');
+  assert.equal(text(36, 40), 'data');
+  assert.equal(view.getUint16(22, true), 1);
+  assert.equal(view.getUint32(24, true), 44100);
+  assert.equal(view.getUint16(34, true), 16);
+  assert.equal(view.getUint32(40, true), 8);
+  assert.deepEqual([0, 1, 2, 3].map((index) => view.getInt16(44 + index * 2, true)), [0, 16384, -32767, 32767]);
+});

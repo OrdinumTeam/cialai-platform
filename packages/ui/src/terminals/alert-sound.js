@@ -13,6 +13,13 @@
 // primeira tecla ou clique. Esses dois ouvintes so existem entre o bloqueio e
 // esse gesto.
 //
+// No app do Linux, o WebKitGTK, um contexto que volta da suspensao, ou que
+// nasce, com a saida do sistema dormindo toca uns 20 ms e congela o relogio
+// por perto de 1 s; o som se perde. La o motor nao mantem contexto vivo: cada
+// desenho e renderizado uma vez fora do tempo real, vira um WAV na memoria e
+// toca num elemento de midia, que sai inteiro da saida dormindo e a solta
+// quando acaba. O `blob:` ja e permitido em `media-src`.
+//
 // `notifyTerminalEvent` e a entrada do runtime: junta a decisao de
 // `alert-decision.js`, as preferencias do aparelho e o motor.
 
@@ -48,6 +55,8 @@ const MIN_PEAK = 0.0002;
 // Cada toque leva a oitava de cima, curta e baixa, como no prototipo.
 const OVERTONE_GAIN = 0.15;
 const GESTURES = Object.freeze(['pointerdown', 'keydown']);
+// Taxa do WAV renderizado para o elemento de midia.
+export const ALERT_CLIP_RATE = 44100;
 
 export function alertSoundLengthMs(kind) {
   const pattern = ALERT_SOUNDS[kind];
@@ -87,8 +96,73 @@ function browserAudioContext() {
   return window.AudioContext || window.webkitAudioContext || null;
 }
 
+function browserOfflineAudioContext() {
+  if (typeof window === 'undefined') return null;
+  return window.OfflineAudioContext || window.webkitOfflineAudioContext || null;
+}
+
+// O app do Linux: casca do computador com a plataforma que o Rust anuncia.
+function linuxDesktop() {
+  if (typeof document === 'undefined') return false;
+  const dataset = document.documentElement?.dataset;
+  return dataset?.shell === 'desktop' && dataset?.platform === 'linux';
+}
+
+function browserMediaElement(url) {
+  return typeof Audio === 'undefined' ? null : new Audio(url);
+}
+
+function browserClipUrl(bytes) {
+  return URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+}
+
+// PCM de 16 bits, um canal.
+export function encodeAlertWav(samples, rate = ALERT_CLIP_RATE) {
+  const bytes = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(bytes);
+  const text = (offset, value) => {
+    for (let index = 0; index < value.length; index += 1) view.setUint8(offset + index, value.charCodeAt(index));
+  };
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + samples.length * 2, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, samples.length * 2, true);
+  for (let index = 0; index < samples.length; index += 1) {
+    const sample = Math.max(-1, Math.min(1, samples[index]));
+    view.setInt16(44 + index * 2, Math.round(sample * 32767), true);
+  }
+  return new Uint8Array(bytes);
+}
+
+// O desenho no volume 100, pelo mesmo `emit` do tempo real. Nulo quando o
+// navegador nao renderiza fora do tempo real.
+async function renderClip(OfflineAudioContextClass, kind) {
+  if (!OfflineAudioContextClass) return null;
+  const frames = Math.ceil((alertSoundLengthMs(kind) / 1000) * ALERT_CLIP_RATE);
+  const context = new OfflineAudioContextClass(1, frames, ALERT_CLIP_RATE);
+  emit(context, ALERT_SOUNDS[kind], ALERT_PEAK_GAIN);
+  const rendering = context.startRendering();
+  const buffer = rendering && typeof rendering.then === 'function'
+    ? await rendering
+    : await new Promise((resolve) => { context.oncomplete = (event) => resolve(event.renderedBuffer); });
+  return encodeAlertWav(buffer.getChannelData(0), ALERT_CLIP_RATE);
+}
+
 export function createAlertSound({
   getAudioContext = browserAudioContext,
+  getOfflineAudioContext = browserOfflineAudioContext,
+  createMediaElement = browserMediaElement,
+  createClipUrl = browserClipUrl,
+  usePrerendered = linuxDesktop,
   events = typeof window !== 'undefined' ? window : null,
   setTimer = (callback, ms) => setTimeout(callback, ms),
   clearTimer = (id) => clearTimeout(id),
@@ -99,6 +173,9 @@ export function createAlertSound({
   let resuming = null;
   let unlockArmed = false;
   let ticket = 0;
+  // Um WAV por desenho, feito no primeiro uso; falha sai do cache.
+  const clips = new Map();
+  let clipsPlaying = 0;
 
   function open() {
     if (context && context.state !== 'closed') return context;
@@ -173,6 +250,50 @@ export function createAlertSound({
     return resuming;
   }
 
+  function clipUrl(kind) {
+    if (!clips.has(kind)) {
+      const pending = renderClip(getOfflineAudioContext(), kind).then((bytes) => (bytes ? createClipUrl(bytes) : null));
+      pending.catch(() => clips.delete(kind));
+      clips.set(kind, pending);
+    }
+    return clips.get(kind);
+  }
+
+  // Devolve se o som saiu, ou nulo quando o caminho do elemento de midia nao
+  // existe aqui e o tempo real deve tentar.
+  async function playClip(kind, level, mine) {
+    let url;
+    try { url = await clipUrl(kind); } catch (_error) { return null; }
+    if (!url) return null;
+    if (mine !== ticket) return false;
+    let element;
+    try { element = createMediaElement(url); } catch (_error) { element = null; }
+    if (!element) return null;
+    let released = false;
+    // Sem `src`, o elemento larga o fluxo de audio do sistema na hora.
+    const release = () => {
+      if (released) return;
+      released = true;
+      clipsPlaying -= 1;
+      element.removeEventListener('ended', release);
+      element.removeEventListener('error', release);
+      try { element.removeAttribute('src'); element.load(); } catch (_error) { /* ja solto */ }
+    };
+    clipsPlaying += 1;
+    element.addEventListener('ended', release);
+    element.addEventListener('error', release);
+    try {
+      element.volume = level / 100;
+      await element.play();
+    } catch (_error) {
+      release();
+      armUnlock();
+      return false;
+    }
+    disarmUnlock();
+    return true;
+  }
+
   // Devolve se o som saiu. Nunca lanca erro: aviso sonoro nao derruba nada.
   async function play(kind, volume) {
     const pattern = ALERT_SOUNDS[kind];
@@ -181,6 +302,11 @@ export function createAlertSound({
     // So o pedido mais recente toca quando o contexto volta; os outros, e
     // qualquer um com o contexto bloqueado, sao pulados.
     const mine = ++ticket;
+    if (usePrerendered()) {
+      const played = await playClip(kind, level, mine);
+      if (played !== null) return played;
+      if (mine !== ticket) return false;
+    }
     if (suspending) {
       await suspending;
       if (mine !== ticket) return false;
@@ -211,6 +337,7 @@ export function createAlertSound({
     get state() { return context ? context.state : 'none'; },
     get listening() { return unlockArmed; },
     get pendingTimer() { return suspendTimer != null; },
+    get clipsPlaying() { return clipsPlaying; },
   };
 }
 
