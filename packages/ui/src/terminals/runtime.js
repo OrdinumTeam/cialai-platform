@@ -398,6 +398,11 @@ function tabPresentation(session, terminal, tabOrder) {
   return fields;
 }
 
+// O PTY e o conteudo de uma apresentacao, sem a epoca da conexao.
+function settledPresentationKey(terminal, presentation) {
+  return `${terminal.ptyId}:${terminal.pid}|${JSON.stringify(presentation)}`;
+}
+
 let persistTimer = null;
 export function persist() {
   if (persistTimer) return;
@@ -422,13 +427,23 @@ export function persist() {
         const identity = terminalIdentity(terminal);
         const signature = JSON.stringify([identity, presentation]);
         if (terminal.publishedPresentation === signature) return;
+        // A reconexao troca a identidade mas nao o PTY: a mesma apresentacao
+        // para o mesmo PTY, ja publicada, adotada ou recusada, nao sai de novo
+        // sozinha. No celular cada publicacao pede autorizacao.
+        const settled = settledPresentationKey(terminal, presentation);
+        if (terminal.settledPresentation === settled) return;
         const request = {};
         terminal.presentationRequest = request;
         invoke('pty_presentation', { id: terminal.ptyId, presentation }).then((revision) => {
           if (terminal.presentationRequest !== request || terminalIdentity(terminal) !== identity) return;
           terminal.publishedPresentation = signature;
+          terminal.settledPresentation = settled;
           if (typeof revision === 'number') terminal.presentationRevision = revision;
-        }).catch(() => {});
+        }).catch(() => {
+          // No celular, recusada com a conexao de pe, pela pessoa que cancelou
+          // a autorizacao ou pelo computador: so um gesto novo tenta de novo.
+          if (!isTauri() && terminal.presentationRequest === request && remote.state().status === 'connected') terminal.settledPresentation = settled;
+        });
       });
     });
   }, 120);
@@ -1263,7 +1278,7 @@ async function reattachSession(terminal, ptyId) {
     terminal.attachedAt = Date.now();
     setStatus(terminal, 'running');
     fitNow(terminal);
-    if (isPhone() && terminal.host) requestControl(terminal).catch(() => {});
+    if (isPhone() && terminal.host && quietHostId !== terminal.id) requestControl(terminal).catch(() => {});
     ensureMetrics();
   } catch (error) {
     if (terminal.spawnToken !== token) return;
@@ -1634,7 +1649,12 @@ export function requestTerminalControl(id) {
   return requestControl(resolveTerminal(id));
 }
 
+// Aba que entrou a vista sem gesto, quando a que estava a vista fechou. Ela
+// nao pede a vista sozinha; o primeiro pedido que chega aqui e de um gesto.
+let quietHostId = null;
+
 async function requestControl(terminal) {
+  if (terminal && quietHostId === terminal.id) quietHostId = null;
   if (!terminal?.host || terminal.status !== 'running' || document.visibilityState === 'hidden') return;
   if (state.demo) { fitNow(terminal); return; }
   if (!supportsPhoneTerminal()) return;
@@ -2492,10 +2512,12 @@ async function syncSharedSessions() {
         const session = sessionOf(terminal);
         if (!session) return;
         const order = state.order.indexOf(session.id);
-        terminal.publishedPresentation = JSON.stringify([terminalIdentity(terminal), {
+        const presentation = {
           name: session.name, subtitle: session.subtitle, color: session.color, icon: session.icon, pinned: session.pinned, order,
           ...tabPresentation(session, terminal, session.terminals.indexOf(terminal)),
-        }]);
+        };
+        terminal.publishedPresentation = JSON.stringify([terminalIdentity(terminal), presentation]);
+        terminal.settledPresentation = settledPresentationKey(terminal, presentation);
       });
       persist();
     }
@@ -2859,7 +2881,9 @@ function retireTerminal(session, terminal) {
   if (session.activeTerminalId === terminal.id) {
     const next = session.terminals[Math.min(index, session.terminals.length - 1)];
     session.activeTerminalId = next.id;
-    if (host) hostTerminalRecord(next, host);
+    // A vizinha entra a vista sem pedir a largura do computador: no celular
+    // isso so acontece por um gesto da pessoa nela.
+    if (host) { quietHostId = next.id; hostTerminalRecord(next, host); }
     onViewedChange();
   }
   refreshSummary(session);
@@ -2911,6 +2935,7 @@ export function hostTerminal(id, element) {
 // fim quando o terminal voltar; a que a pessoa subiu fica onde esta. Com o
 // acerto da volta ainda pendente, vale a medida anterior.
 function parkTerminalRecord(terminal) {
+  if (quietHostId === terminal.id) quietHostId = null;
   if (terminal.host && !terminal.tailRender) terminal.followTail = atTail(terminal.term);
   terminal.tailRender?.dispose();
   terminal.tailRender = null;
@@ -2938,8 +2963,8 @@ function hostTerminalRecord(terminal, element) {
   // Um terminal estacionado que volta à tela reattacha agora, já que o poll
   // de 3 s adiou o reattach dele enquanto estava fora da tela.
   if (!isTauri() && terminal.status === 'disconnected') syncSharedSessions().catch(() => {});
-  if (isPhone()) requestControl(terminal).catch((error) => dispatch({ type: 'error', message: messageOf(error) }));
-  else if (state.selectedId === terminal.sessionId) term.focus();
+  if (isPhone() && quietHostId !== terminal.id) requestControl(terminal).catch((error) => dispatch({ type: 'error', message: messageOf(error) }));
+  else if (!isPhone() && state.selectedId === terminal.sessionId) term.focus();
   // No celular a sessao so fica a vista com a tela do terminal aberta: e aqui
   // que o sinal de atencao sai, e nao ao escolher a sessao na lista.
   if (isPhone()) onViewedChange();

@@ -28,6 +28,20 @@ describe('pairing errors', () => {
     expect(message).not.toContain('segredo');
   });
 
+  // O QR troca a cada 90 s: quem toca em Vincular com o código velho recebe
+  // pair_unknown e não cancelou nada. O texto serve aos dois casos.
+  test.each([
+    ['pt-BR', 'já foi trocado', 'Leia o QR de novo'],
+    ['en', 'already changed', 'Scan the QR code again'],
+    ['es', 'ya cambió', 'Escanea el código QR de nuevo']
+  ])('pair_unknown tells %s readers the code may have changed', async (locale, changed, again) => {
+    await setLocale(locale);
+    const message = pairErrorMessage(new Error('pair_unknown: O pareamento foi cancelado no computador.'));
+    expect(message).toContain(changed);
+    expect(message).toContain(again);
+    expect(message).not.toMatch(/[()–—]| - /);
+  });
+
   test('accepts the Android code and the iOS message chain', () => {
     expect(pairErrorMessage({ code: 'pair_denied', message: 'segredo do payload' })).toContain('recusou');
     expect(pairErrorMessage(new Error("Calling the 'pair' function has failed\n→ Caused by: pair_timeout: sem resposta")))

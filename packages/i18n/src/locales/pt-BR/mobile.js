@@ -200,7 +200,7 @@ export default Object.freeze({
   'mobile.pairError.pairDenied': 'O computador recusou este pareamento.',
   'mobile.pairError.pairExpired': 'Este código expirou. Gere um novo no computador.',
   'mobile.pairError.pairTimeout': 'O computador não respondeu. Tente de novo.',
-  'mobile.pairError.pairUnknown': 'O pareamento foi cancelado no computador.',
+  'mobile.pairError.pairUnknown': 'Este código já foi trocado ou o pareamento foi cancelado no computador. Leia o QR de novo.',
   'mobile.pairError.payloadExpired': 'Este código expirou. Gere um novo no computador.',
   'mobile.pairError.payloadInvalid': 'Este não é um código de pareamento do Cialai.',
   'mobile.pairError.payloadVersion': 'Atualize o Cialai neste celular para usar este código.',

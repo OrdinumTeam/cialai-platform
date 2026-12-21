@@ -200,7 +200,7 @@ export default Object.freeze({
   'mobile.pairError.pairDenied': 'La computadora rechazó esta vinculación.',
   'mobile.pairError.pairExpired': 'Este código venció. Genera uno nuevo en la computadora.',
   'mobile.pairError.pairTimeout': 'La computadora no respondió. Inténtalo de nuevo.',
-  'mobile.pairError.pairUnknown': 'La vinculación se canceló en la computadora.',
+  'mobile.pairError.pairUnknown': 'Este código ya cambió o la vinculación se canceló en la computadora. Escanea el código QR de nuevo.',
   'mobile.pairError.payloadExpired': 'Este código venció. Genera uno nuevo en la computadora.',
   'mobile.pairError.payloadInvalid': 'Este no es un código de vinculación de Cialai.',
   'mobile.pairError.payloadVersion': 'Actualiza Cialai en este teléfono para usar el código.',
