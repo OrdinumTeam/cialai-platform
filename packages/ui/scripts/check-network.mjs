@@ -52,7 +52,7 @@ assert.match(preferences, /<AccessPanel /);
 for (const field of ['desktopName', 'requireApproval', 'keepAwakeWhilePaired']) assert.match(preferences, new RegExp(`network\\.${field}`), `Preferences keep ${field}`);
 
 // Pareamento: QR assim que pair.begin responde, reserva e rotação em 90 s.
-assert.match(pair, /QRCode\.toCanvas\(canvasRef\.current, qrText, \{\s*width: qrSize,/);
+assert.match(pair, /<BrandQr text=\{qrText\} size=\{qrSize\} label=\{translate\('desktop\.pair\.qrLabel'\)\} onError=\{drawFailed\} \/>/);
 // O texto puro segue com os 280 px de sempre; o link, decisão 083, ganha 320.
 assert.match(model, /PAIR_QR_SIZE = Object\.freeze\(\{ text: 280, link: 320 \}\)/);
 assert.match(pair, /const qrSize = PAIR_QR_SIZE\[qrMode\]/);

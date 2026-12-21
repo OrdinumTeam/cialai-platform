@@ -84,7 +84,7 @@ Version 1.0.0 has not been published. Signed installers, native mobile archives,
 * A closed tab can be reopened with its history and its agent conversation while the app stays open
 * The phone page shows the same tabs as pills and swiping the terminal sideways changes tab. The native Projects list and the local notices carry the terminal they refer to
 * A short sound plays when a terminal delivers an answer, asks for approval or fails out of view: in another tab, in another session or with another app in front. Preferences gained an Alerts section with a master switch, one switch per kind, volume and a button to hear each sound. On the phone the sound starts off
-* The mobile apps read the pairing code as a link, `https://cialai.com.br/p#…`, through Universal Links on iOS and App Links on Android, so the system camera opens Cialai on the confirmation screen and sends people without the app to the store. A link never pairs by itself. The desktop pairing dialog keeps the plain QR by default and offers a QR for the phone camera
+* The mobile apps read the pairing code as a link, `https://cialai.com.br/p#…`, through Universal Links on iOS and App Links on Android, so the system camera opens Cialai on the confirmation screen and sends people without the app to the store. A link never pairs by itself. The desktop pairing dialog opens on the QR the camera understands and offers the old QR for an app that has not updated yet
 
 ### Changed
 

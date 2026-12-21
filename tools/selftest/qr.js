@@ -3,8 +3,9 @@
 // diálogo de pareamento desenhou no canvas, sem consultar o estado do React e
 // sem guardar o payload no relatório. Cobre o que a biblioteca `qrcode` gera:
 // símbolo reto e sem rotação, versões 1 a 40, os quatro níveis de correção e
-// os modos numérico, alfanumérico e byte em UTF-8. Não corrige erros, porque a
-// imagem sai do próprio canvas e não de uma câmera.
+// os modos numérico, alfanumérico e byte em UTF-8. Corrige erros pelo
+// Reed-Solomon de cada bloco, porque o QR da marca apaga de propósito os
+// módulos sob o mascote e conta com a correção para devolver o texto.
 
 // Blocos e palavras de correção por bloco, por versão, na ordem L, M, Q e H
 // da norma ISO/IEC 18004.
@@ -112,7 +113,81 @@ function maskBit(mask, row, col) {
   }
 }
 
-// Palavras de dados na ordem original, desfeito o entrelaçamento dos blocos.
+// Corpo de Galois de 256 elementos do QR, polinômio 0x11d.
+const GF_EXP = new Uint8Array(512);
+const GF_LOG = new Uint8Array(256);
+for (let index = 0, value = 1; index < 255; index += 1) {
+  GF_EXP[index] = value;
+  GF_LOG[value] = index;
+  value <<= 1;
+  if (value & 0x100) value ^= 0x11d;
+}
+for (let index = 255; index < 512; index += 1) GF_EXP[index] = GF_EXP[index - 255];
+const gfMul = (a, b) => (a && b ? GF_EXP[GF_LOG[a] + GF_LOG[b]] : 0);
+const gfDiv = (a, b) => (a ? GF_EXP[(GF_LOG[a] + 255 - GF_LOG[b]) % 255] : 0);
+const gfPow = (exponent) => GF_EXP[((exponent % 255) + 255) % 255];
+// Polinômio em ordem crescente avaliado em x.
+const evaluate = (poly, x) => poly.reduceRight((sum, coefficient) => gfMul(sum, x) ^ coefficient, 0);
+
+// Corrige um bloco de palavras, dados e correção, pelo Reed-Solomon do QR,
+// com raízes a partir de alfa elevado a zero. Erra alto quando o bloco tem
+// mais erros do que a correção alcança, em vez de devolver texto inventado.
+export function correctBlock(codewords, ecCount) {
+  const received = Uint8Array.from(codewords);
+  const n = received.length;
+  // A palavra i é o coeficiente de x elevado a n - 1 - i.
+  const syndromes = Array.from({ length: ecCount }, (_, j) => received.reduce((sum, value) => gfMul(sum, gfPow(j)) ^ value, 0));
+  if (syndromes.every((value) => value === 0)) return { codewords: received, errors: 0 };
+  // Berlekamp-Massey: localizador dos erros em ordem crescente.
+  let locator = [1];
+  let previous = [1];
+  let length = 0;
+  let shift = 1;
+  let lastDiscrepancy = 1;
+  for (let step = 0; step < ecCount; step += 1) {
+    let discrepancy = syndromes[step];
+    for (let index = 1; index <= length; index += 1) discrepancy ^= gfMul(locator[index] || 0, syndromes[step - index]);
+    if (discrepancy === 0) { shift += 1; continue; }
+    const factor = gfDiv(discrepancy, lastDiscrepancy);
+    const next = locator.slice();
+    for (let index = 0; index < previous.length; index += 1) next[index + shift] = (next[index + shift] || 0) ^ gfMul(factor, previous[index]);
+    if (2 * length <= step) {
+      previous = locator;
+      length = step + 1 - length;
+      lastDiscrepancy = discrepancy;
+      shift = 1;
+    } else shift += 1;
+    locator = next;
+  }
+  while (locator.length > 1 && locator.at(-1) === 0) locator.pop();
+  const errors = locator.length - 1;
+  if (errors === 0 || 2 * errors > ecCount) throw new Error('o QR tem mais erros do que a correção alcança');
+  // Chien: posições cujo inverso zera o localizador.
+  const positions = [];
+  for (let index = 0; index < n; index += 1) {
+    const power = n - 1 - index;
+    if (evaluate(locator, gfPow(-power)) === 0) positions.push(index);
+  }
+  if (positions.length !== errors) throw new Error('o QR tem mais erros do que a correção alcança');
+  // Forney: valor de cada erro.
+  const evaluator = new Array(ecCount).fill(0);
+  for (let i = 0; i < ecCount; i += 1) for (let j = 0; j < locator.length && i + j < ecCount; j += 1) evaluator[i + j] ^= gfMul(syndromes[i], locator[j]);
+  const derivative = locator.map((value, index) => (index % 2 === 1 ? value : 0)).slice(1);
+  for (const index of positions) {
+    const x = gfPow(n - 1 - index);
+    const inverse = gfPow(-(n - 1 - index));
+    const denominator = evaluate(derivative, inverse);
+    if (denominator === 0) throw new Error('o QR tem mais erros do que a correção alcança');
+    received[index] ^= gfMul(x, gfDiv(evaluate(evaluator, inverse), denominator));
+  }
+  for (let j = 0; j < ecCount; j += 1) {
+    if (received.reduce((sum, value) => gfMul(sum, gfPow(j)) ^ value, 0) !== 0) throw new Error('o QR tem mais erros do que a correção alcança');
+  }
+  return { codewords: received, errors };
+}
+
+// Palavras de dados na ordem original, desfeito o entrelaçamento dos blocos e
+// corrigido cada bloco pela correção dele.
 function dataCodewords(dark, size, version, level, mask) {
   const reserved = functionModules(version);
   const bits = [];
@@ -129,7 +204,8 @@ function dataCodewords(dark, size, version, level, mask) {
   const total = Math.floor(bits.length / 8);
   const codewords = Array.from({ length: total }, (_, index) => bits.slice(index * 8, index * 8 + 8).reduce((value, bit) => (value << 1) | bit, 0));
   const blocks = EC_BLOCKS[level][version - 1];
-  const dataTotal = total - blocks * EC_PER_BLOCK[level][version - 1];
+  const ecPerBlock = EC_PER_BLOCK[level][version - 1];
+  const dataTotal = total - blocks * ecPerBlock;
   const shortBlocks = blocks - (dataTotal % blocks);
   const shortLength = Math.floor(dataTotal / blocks);
   const lengths = Array.from({ length: blocks }, (_, index) => shortLength + (index < shortBlocks ? 0 : 1));
@@ -140,7 +216,16 @@ function dataCodewords(dark, size, version, level, mask) {
       if (index < lengths[block]) parts[block].push(codewords[cursor++]);
     }
   }
-  return parts.flat();
+  for (let index = 0; index < ecPerBlock; index += 1) {
+    for (let block = 0; block < blocks; block += 1) parts[block].push(codewords[cursor++]);
+  }
+  let corrected = 0;
+  const data = parts.map((part, block) => {
+    const result = correctBlock(part, ecPerBlock);
+    corrected += result.errors;
+    return [...result.codewords.slice(0, lengths[block])];
+  });
+  return { data: data.flat(), corrected };
 }
 
 function parseSegments(data, version) {
@@ -182,7 +267,8 @@ export function decodeModules(dark, size) {
   const version = (size - 17) / 4;
   if (!Number.isInteger(version) || version < 1 || version > 40) throw new Error(`tamanho de QR inválido: ${size}`);
   const { level, mask } = readFormat(dark, size);
-  return { text: parseSegments(dataCodewords(dark, size, version, level, mask), version), version, level: LEVELS[level] };
+  const { data, corrected } = dataCodewords(dark, size, version, level, mask);
+  return { text: parseSegments(data, version), version, level: LEVELS[level], corrected };
 }
 
 // Linhas de tempo da linha e da coluna 6, que alternam entre os localizadores

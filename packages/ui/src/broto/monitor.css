@@ -138,8 +138,11 @@ button{font:inherit}
 @keyframes brotoPulse{0%,100%{opacity:1}50%{opacity:.3}}
 .broto-screen--qr{text-align:center}
 .broto-qr{width:fit-content;margin:24px auto 0;padding:8px;border-radius:18px;background:#fff;box-shadow:0 0 0 1px var(--separator)}
-.broto-qr canvas{display:block;width:280px;height:280px;border-radius:12px;background:#fff}
+.broto-qr canvas{display:block;width:280px;height:280px;border-radius:12px;background:#fff;image-rendering:pixelated}
 .broto-qr.is-expired canvas{opacity:.2}
+.broto-qr__link-note{margin-top:6px}
+.broto-btn.broto-qr__mode{display:flex;margin:10px auto 0;height:28px;padding:0 12px;background:transparent;color:var(--label-2);font-size:12.5px}
+.broto-btn.broto-qr__mode:hover{background:var(--surface-2);color:var(--label)}
 .broto-qr__timer{display:flex;justify-content:center;align-items:baseline;gap:8px;margin-top:16px;color:var(--label-2);font-size:12.5px}
 .broto-qr__timer strong{color:var(--label);font:600 15px var(--font-mono);font-variant-numeric:tabular-nums}
 .broto-qr__status{display:flex;justify-content:center;align-items:center;gap:8px;margin-top:6px;color:var(--label-3);font-size:12px}

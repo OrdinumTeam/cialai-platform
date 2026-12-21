@@ -10,7 +10,7 @@ Os números de linha citados foram conferidos no código da 0.7.3 em 20/12/2026.
 | --- | --- | --- |
 | Abas na sessão | Implementado na 0.8.0 | Homologado no macOS, no Windows e no Linux. No celular, a tela da sessão vem do computador; a casca nativa mostra a contagem de abas e abre a aba certa pelo aviso |
 | Som de aviso | Implementado na 0.8.0 | Provado no macOS por gravação da saída do app. O som do aviso nativo com o celular em segundo plano segue sem prova em aparelho |
-| QR como link | Site e app implementados; desktop com o link como opção | O diálogo abre no QR de texto e oferece Ler com a câmera do celular. O link vira padrão numa versão posterior, depois que o app que o entende estiver nas duas lojas. O QR do Broto como link, QRL-5, fica para a próxima versão do Broto. A câmera de um aparelho físico segue sem prova |
+| QR como link | Site, app e desktop implementados; link como padrão desde a 0.8.0 | O diálogo abre no QR em link, porque a câmera do iPhone, diante do QR de texto, oferece buscar o código inteiro no Google. Meu app não reconhece este QR volta ao QR de texto para o app 0.7 ou mais antigo. O QR do Broto abre no link `/b` no código, QRL-5, com a mesma saída, e chega às pessoas com a próxima release do Broto. Os dois QR têm o desenho da marca, com o mascote no centro. A leitura do link pela câmera de um aparelho físico segue sem prova |
 | Medição com muitas abas | Pendente | Sanidade no macOS com cinco sessões paradas: cerca de 1% de CPU. A medição com 9 e 36 terminais contra a 0.7.3 não foi feita |
 
 ## As quatro regras desta entrega
@@ -354,9 +354,21 @@ Regras que não têm exceção:
 
 ### Desktop
 
-`PairingDialog.jsx` só passa a desenhar o link na tarefa QRL-4, depois que a versão do app que entende o link estiver nas duas lojas. O leitor das versões antigas recusa qualquer texto que não comece com `CIALAI2.`. Para a transição, o diálogo ganha a opção Meu app não reconhece este QR, que mostra o QR no formato antigo. O código para copiar continua no formato puro, que é mais curto.
+`PairingDialog.jsx` desenha o link desde a 0.8.0, na tarefa QRL-4, e abre nele por padrão, pela constante `PAIR_QR_DEFAULT` de `tunnel-model.js`. O motivo é a prova do dono do produto com o iPhone em 20/12/2026: diante do QR de texto, a câmera do sistema oferece buscar `CIALAI2.…` no Google, e um toque manda o payload inteiro, com o segredo, o endereço onion e os IPs, para a busca. No link o payload fica no fragmento, que nunca vai ao servidor, e a página `/p` não carrega terceiros.
 
-O QR é desenhado hoje com 280 px. Na versão 22 isso dá perto de 2,6 px por módulo. A prova com a câmera decide se o diálogo precisa de um QR maior.
+O leitor do app 0.7 ou mais antigo recusa qualquer texto que não comece com `CIALAI2.`. Para ele o diálogo oferece Meu app não reconhece este QR, que mostra o QR no formato antigo, com a instrução de ler pelo leitor do app e não pela câmera do sistema. A escolha vale só enquanto o diálogo está aberto: reabrir volta ao link. O código para copiar continua no formato puro, que é mais curto.
+
+O QR em link é desenhado com 320 px e o de texto com os 280 px de sempre. Com o payload no teto, 700 bytes de JSON, os dois dão versão 25 com correção M: 2,6 px por módulo no link e 2,3 px no texto. A prova com a câmera decide se o QR precisa crescer mais.
+
+A janela do Broto segue o mesmo molde desde 20/12/2026, na tarefa QRL-5: abre no link `https://cialai.com.br/b#` seguido do payload `CIALAIQ1.`, explica a câmera e o app 0.8.0, oferece Meu app não reconhece este QR e volta ao link quando a tela é aberta de novo. O lado fica em 280 px nos dois formatos, porque a janela encolhe até 360 px. O código está em `packages/ui/src/broto/qr-mode.js` e a distribuição sai com a próxima release do Broto.
+
+### Desenho da marca
+
+Os dois QR, do pareamento e do Broto, saem de `packages/ui/src/components/brand-qr.js`, que pega a matriz da biblioteca `qrcode` e desenha por conta própria. Módulos de dado em `#241321` sobre branco, quadrados, com um brilho escuro num canto que não toca o centro que o leitor amostra. Olhos com o anel escuro e o miolo em `#d70087`. No centro, o mascote do instalador numa placa branca com cantos em degrau, alinhada à grade: cada pixel do mascote é meio módulo, ou um quarto de módulo em QR pequeno, o que deixa o mascote com perto de 30 por 45 px na tela em qualquer tamanho.
+
+A regra de leitura manda no desenho. O símbolo é o mesmo QR de antes, correção M na menor versão: subir a correção aumentava a versão, e a prova mostrou o zbar sem ler com perspectiva da versão 13 em diante, com ou sem mascote. A placa apaga módulos de dado, então ela só entra quando as palavras tocadas por ela gastam no máximo metade do que o pior bloco corrige sem saber onde está o erro; nos payloads reais isso fica entre 0,2 e 0,4. Abaixo de 200 caracteres o QR pode sair sem mascote. A zona de silêncio continua de dois módulos e o canvas usa `image-rendering: pixelated`. O desenho e o mapa do mascote só carregam com o QR, por import dinâmico.
+
+O leitor do autoteste, `tools/selftest/qr.js`, corrige erros pelo Reed-Solomon de cada bloco e lê o QR da marca de volta do canvas; `tools/check/selftest.mjs` desenha o QR da marca dos dois formatos, do pareamento e do Broto, em toda versão até a 25, e exige o texto exato, a versão de antes e a correção de fato usada. A prova de 20/12/2026 leu as capturas dos dois diálogos com zbarimg, com o Vision da Apple e com o zxing-cpp, na original e reduzida a 60%, sem nenhuma falha.
 
 ### Ameaças
 
@@ -367,6 +379,7 @@ O QR é desenhado hoje com 280 px. Na versão 22 isso dá perto de 2,6 px por m�
 | Site alterado por um invasor | Página estática, sem terceiros, com política de conteúdo. Quem tem o app nunca carrega a página | Para quem ainda não tem o app, o site passa a fazer parte da base de confiança. Antes desta decisão, nenhum servidor fazia |
 | Payload no histórico do navegador | O fragmento é tirado da barra na hora. O código gira a cada 90 s e expira em 600 s. A aprovação por código no computador nasce ligada | Tirar da barra não tira do histórico: a revisão de 20/12/2026 achou o endereço completo no histórico e nos arquivos de sessão do Chromium, e na Performance API do Chromium e do WebKit. O segredo expira em dez minutos, mas o endereço onion, os IPs, o nome e a chave pública do computador ficam no navegador de quem abriu a página sem o app, e seguem para a conta dele se a sincronização de histórico estiver ligada. Quem tem o app não passa pelo navegador |
 | Leitor de QR de terceiros que envia o endereço lido para o próprio servidor | Fora do alcance do Cialai. Vale o uso único, o prazo e a aprovação por código no computador | Um leitor assim vê o payload. A câmera do sistema não faz isso |
+| Câmera do sistema diante do QR de texto | O diálogo abre no link desde a 0.8.0. No modo texto, a instrução manda ler pelo leitor do app e não pela câmera do sistema | Quem volta ao QR de texto para o app antigo e aponta a câmera do iPhone ainda recebe a oferta de buscar o código no Google, e um toque manda o payload para a busca |
 | Página de erro com Google Analytics | Remoção do fragmento antes do script, e conferência de que `p.html` existe a cada publicação | Nenhum, se a conferência rodar |
 
 O `SECURITY.md` e os documentos 05, 06 e 07 passam a descrever essa superfície, na tarefa QRL-7.
@@ -392,9 +405,9 @@ O `SECURITY.md` e os documentos 05, 06 e 07 passam a descrever essa superfície,
 | 5 | ABA-7, ABA-8 e ABA-9, celular e Broto | ABA-11, som do aviso nativo |
 | 6 | ABA-12, segunda medição, comparada com a primeira | QRL-3, app nas lojas |
 | 7 | Release 0.8.0 com as abas e o som | |
-| 8 | QRL-4 a QRL-7, depois que o app com o leitor de link estiver nas lojas | |
+| 8 | QRL-4 a QRL-7. A QRL-4 saiu na própria 0.8.0, com o link como padrão | |
 
-O QR em link no desktop pode sair numa versão seguinte à 0.8.0 sem prejuízo: o app publicado antes já lê os dois formatos.
+O QR em link no desktop saiu na 0.8.0 como padrão, pela atualização de 20/12/2026 da decisão 083. O app 0.7 ou mais antigo lê o QR de texto pela opção do diálogo.
 
 ## Pontos em aberto
 

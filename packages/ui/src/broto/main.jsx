@@ -2,9 +2,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
-import QRCode from 'qrcode';
 import brotoMark from '../assets/broto-mark.png';
+import BrandQr from '../components/BrandQr.jsx';
 import { getLocale, localeReady, translate as t, useI18n } from '../shared/i18n.js';
+import { BROTO_LINK_APP_VERSION, BROTO_QR_DEFAULT, BROTO_QR_SIZE, brotoQrText } from './qr-mode.js';
 import './monitor.css';
 
 const ACTOR_KEYS = { human: 'broto.actor.human', phone: 'broto.actor.phone', ai: 'broto.actor.ai' };
@@ -139,27 +140,28 @@ function ReconnectingScreen({ status, busy, onDisconnect }) {
   </section>;
 }
 
-// O QR que o celular lê, desenhado como no pareamento do celular no Cialai.
-function QrCanvas({ payload, expired }) {
-  const canvas = useRef(null);
+// O QR que o celular lê, no desenho da marca, o mesmo do pareamento do celular.
+function QrCanvas({ text, expired }) {
   const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (!payload || !canvas.current) return;
-    setFailed(false);
-    QRCode.toCanvas(canvas.current, payload, { width: 280, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#241321', light: '#ffffff' } })
-      .catch(() => setFailed(true));
-  }, [payload]);
+  useEffect(() => { setFailed(false); }, [text]);
   if (failed) return <p className="broto-note is-error" role="alert">{t('broto.qr.drawFailed')}</p>;
-  return <div className={`broto-qr${expired ? ' is-expired' : ''}`}><canvas ref={canvas} width="280" height="280" role="img" aria-label={t('broto.qr.label')} /></div>;
+  return <div className={`broto-qr${expired ? ' is-expired' : ''}`}><BrandQr text={text} size={BROTO_QR_SIZE} label={t('broto.qr.label')} onError={() => setFailed(true)} /></div>;
 }
 
+// O QR abre no link e oferece o texto puro ao app antigo. A escolha vale só
+// enquanto esta tela está à vista: voltar a ela abre no link de novo.
 function QrShowScreen({ qr, busy, failed, onCancel }) {
   const now = useNow(true);
   const clock = qrClock(qr.expiresAt, now);
-  return <section className="broto-screen broto-screen--qr" data-broto-qr-stage="showing">
+  const [mode, setMode] = useState(BROTO_QR_DEFAULT);
+  const linkMode = mode === 'link';
+  const expired = clock === '00:00';
+  return <section className="broto-screen broto-screen--qr" data-broto-qr-stage="showing" data-qr-mode={mode}>
     <h1>{t('broto.qr.title')}</h1>
-    <p className="broto-lead">{t('broto.qr.instruction')}</p>
-    <QrCanvas payload={qr.payload} expired={clock === '00:00'} />
+    <p className="broto-lead">{t(linkMode ? 'broto.qr.linkInstruction' : 'broto.qr.instruction')}</p>
+    {linkMode && <p className="broto-note broto-qr__link-note">{t('broto.qr.linkNotice', { version: BROTO_LINK_APP_VERSION })}</p>}
+    <QrCanvas text={brotoQrText(qr.payload, mode)} expired={expired} />
+    {!expired && <button type="button" className="broto-btn broto-qr__mode" data-broto-action="qr-format" onClick={() => setMode(linkMode ? 'text' : 'link')}>{t(linkMode ? 'broto.qr.useText' : 'broto.qr.useLink')}</button>}
     <p className="broto-qr__timer" role="timer"><span>{t('broto.qr.remaining')}</span><strong>{clock}</strong></p>
     <p className="broto-qr__status" role="status"><i aria-hidden="true" />{t('broto.qr.searching')}</p>
     {failed && <p className="broto-note is-error" role="alert">{t('broto.actionFailed')}</p>}

@@ -138,8 +138,8 @@ Estados refletem apenas o conteúdo integrado nesta linha. `Implementado` exige 
 | --- | --- | --- |
 | CON | Preparado | Conectividade automática da prévia 0.2.0 pela decisão CON-D01, conduzida pelas tarefas CON do plano interno de conectividade. Identidade Ed25519, QUIC com TLS 1.3 mútuo, mapeamento de porta, STUN opcional, DNS-SD e serviço onion do Tor passam nas suítes automatizadas e em testes em processo contra a rede Tor real; o roteiro físico em `docs/testes/roteiro-conectividade.md` segue pendente em aparelhos reais e o modo Headscale fica inerte até CON-070 |
 | BRO | Preparado | BRO-001 a BRO-013 com implementação e validação local em 28/10/2026; provas físicas e distribuição pendentes. Checklist e evidências em [Cialai Broto](../broto/08-roteiro.md), sem duplicar tarefas aqui. Continuação BRO-014 a BRO-022 em [IA no comando](../broto/09-ia-no-comando.md), com implementação local validada e aceite BRO-022 pendente. [BRO-023](../broto/09-ia-no-comando.md#bro-023-arquivos-com-os-poderes-da-conta) entregue no Broto 0.1.2 para Windows e Linux, com arquivos conforme os poderes da conta pela decisão 074; testes locais e nativos, assinaturas, instaladores e espelho público aprovados |
-| ABA | Pendente | Vários terminais numa sessão, em abas, pela decisão 082, e som ao terminar fora da vista pela 084; protótipo aprovado em 20/12/2026, sem implementação, alvo 0.8.0. Tarefas em [Frente de abas na sessão](#frente-de-abas-na-sessão) |
-| QRL | Pendente | QR do pareamento como link que abre o app ou leva à loja, pela decisão 083; sem implementação, alvo 0.8.0. Tarefas em [Frente do QR como link](#frente-do-qr-como-link) |
+| ABA | Preparado | Vários terminais numa sessão, em abas, pela decisão 082, e som ao terminar fora da vista pela 084; implementado para a 0.8.0, com o que foi provado em cada sistema na ficha da [0.8.0](../releases/0.8.0.md); prova em aparelho físico pendente. Tarefas em [Frente de abas na sessão](#frente-de-abas-na-sessão) |
+| QRL | Preparado | QR do pareamento e do Broto como link que abre o app ou leva à loja, pela decisão 083; implementado para a 0.8.0, com o link como padrão no computador; leitura pela câmera de um aparelho físico com o app 0.8.0 pendente. Tarefas em [Frente do QR como link](#frente-do-qr-como-link) |
 
 As frentes paralelas alteram a ordem de autoria, mas não dispensam dependências de aceite. Em particular, a documentação e os materiais da Fase 7 podem estar preparados enquanto as Fases 5 e 6 e os testes externos continuam pendentes.
 
@@ -320,17 +320,19 @@ Aceite: a tarefa ABA-2 termina sem diferença visível e com a suíte atual inte
 
 ## Frente do QR como link
 
-Objetivo: ler o QR do pareamento com a câmera do celular abre o app do Cialai, ou leva à loja quando ele não está instalado, pela decisão 083. Alvo: a mesma versão 0.8.0, com o desktop passando a gerar o link só depois que o app que o entende estiver nas lojas. A especificação de execução é a parte 3 do [documento 18](../arquitetura/18-abas-som-e-qr-como-link.md).
+Objetivo: ler o QR do pareamento com a câmera do celular abre o app do Cialai, ou leva à loja quando ele não está instalado, pela decisão 083. Alvo: a mesma versão 0.8.0, com o desktop abrindo no link desde ela. A especificação de execução é a parte 3 do [documento 18](../arquitetura/18-abas-som-e-qr-como-link.md).
 
 | Tarefa | Tamanho | Depende | Documento |
 | --- | --- | --- | --- |
 | QRL-1 Site: páginas `/p` e `/b` em três idiomas com envio à loja pelo sistema, sem Google Analytics nem terceiros, os arquivos `apple-app-site-association` e `assetlinks.json`, páginas de erro sem fragmento e conferência depois de publicar | M | | 18; 12, decisão 083 |
 | QRL-2 App: domínio associado no iOS, filtro de intent com `autoVerify` no Android, leitura do payload no fragmento e entrada no pareamento; leitor interno aceitando texto e link | M | QRL-1 | 12, decisão 083 |
 | QRL-3 Versão do app com QRL-2 publicada nas duas lojas | P | QRL-2 | 10 |
-| QRL-4 Desktop gerando o QR como link, com a opção de mostrar o formato antigo para app que não reconhece | P | QRL-3 | 18; 12, decisão 083 |
-| QRL-5 QR `CIALAIQ1.` do Broto como link no caminho `/b` | P | QRL-4 | 12, decisão 083 |
+| QRL-4 Desktop gerando o QR como link, com a opção de mostrar o formato antigo para app que não reconhece | P | | 18; 12, decisão 083 |
+| QRL-5 QR `CIALAIQ1.` do Broto como link no caminho `/b`; feito no código em 20/12/2026, com a saída para o app antigo, e distribuído com a próxima release do Broto | P | QRL-4 | 18; 12, decisão 083 |
 | QRL-6 Prova com a câmera do iPhone e do Android, com e sem o app instalado, incluindo Android 11 e app antigo diante do QR novo | P | QRL-4 | 18; 12, decisão 083 |
 | QRL-7 `SECURITY.md` e documentos 05, 06 e 07 com a superfície do link e o site na base de confiança | P | QRL-2 | 18 |
+
+Nota em 20/12/2026: a QRL-4 deixou de esperar a QRL-3. O desktop abre no QR em link já na 0.8.0, porque a câmera do iPhone, diante do QR de texto, oferece buscar o código inteiro no Google. Para o app 0.7 ou mais antigo, o diálogo oferece Meu app não reconhece este QR, que volta ao texto puro. Decisão 083.
 
 Aceite: a câmera nativa do iPhone e do Android abre o app e o pareamento termina; sem o app, a página leva à loja certa; uma captura de rede na página do link mostra que nenhuma requisição leva o payload; o link nunca pareia sem a tela de confirmação; o QR antigo em texto continua sendo lido pelo app.
 

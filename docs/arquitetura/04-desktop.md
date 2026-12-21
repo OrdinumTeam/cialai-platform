@@ -316,7 +316,7 @@ O menu não aparece quando a pasta do perfil já vem no ambiente, o que inclui u
 
 ## Telas de rede
 
-Vincular celular: botão visível na barra lateral, no estado vazio da lista de sessões e no fim do onboarding. Abre um diálogo com o QR de 280 px ou mais, o nome do computador, o tempo restante, a instrução "abra o Cialai no celular e leia este código", o estado do túnel e, com aprovação exigida, o código de 4 dígitos. O QR gira a cada 90 s. Fechar cancela. Sucesso mostra "Vinculado: nome do dispositivo" com atalho para Dispositivos.
+Vincular celular: botão visível na barra lateral, no estado vazio da lista de sessões e no fim do onboarding. Abre um diálogo com o QR de 280 px ou mais, o nome do computador, o tempo restante, a instrução de ler o código com a câmera do celular ou com o leitor do app Cialai, o estado do túnel e, com aprovação exigida, o código de 4 dígitos. O QR gira a cada 90 s. Fechar cancela. Sucesso mostra "Vinculado: nome do dispositivo" com atalho para Dispositivos.
 
 Dispositivos: lista com nome, modelo, plataforma, última conexão, estado online e ações renomear, revogar e revogar também na rede. Estado do computador: IP na tailnet, nome no Headscale, DERP em uso, validade da chave da API, botão de diagnóstico que roda `cialai-tunnel doctor`.
 

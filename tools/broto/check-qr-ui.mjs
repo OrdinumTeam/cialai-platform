@@ -9,9 +9,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import QRCode from 'qrcode';
 import { createI18n } from '@cialai/i18n';
 import { chromium } from '../browser/node_modules/playwright/index.mjs';
+import { decodeImage } from '../selftest/qr.js';
+import { BROTO_LINK_PREFIX } from '../../packages/ui/src/broto/qr-mode.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const QR_METHODS = ['broto.qr.begin', 'broto.qr.confirm', 'broto.qr.cancel'];
@@ -84,27 +85,23 @@ const browser = await chromium.launch({ headless: true, executablePath });
 const WINDOW = { width: 620, height: 640 };
 const NARROW = { width: 360, height: 640 };
 
-async function qrBits(page) {
-  return page.evaluate(({ size, margin }) => {
+// Lê o QR da marca do canvas com o leitor do autoteste, que corrige os módulos
+// que o mascote apaga, e diz em que formato a tela está.
+async function readQr(page) {
+  await page.waitForFunction(() => {
     const canvas = document.querySelector('.broto-qr canvas');
-    const scale = canvas.width / (size + margin * 2);
-    const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-    let bits = '';
-    for (let row = 0; row < size; row += 1) {
-      for (let col = 0; col < size; col += 1) {
-        const x = Math.floor((col + margin + 0.5) * scale);
-        const y = Math.floor((row + margin + 0.5) * scale);
-        bits += data[(y * canvas.width + x) * 4] < 128 ? '1' : '0';
-      }
-    }
-    return { bits, width: canvas.width, height: canvas.height };
-  }, { size: (await expectedQr(page)).size, margin: 2 });
+    return canvas && canvas.width > 300 && canvas.dataset.qrVersion;
+  });
+  const image = await page.evaluate(() => {
+    const canvas = document.querySelector('.broto-qr canvas');
+    const { data, width, height } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    const box = canvas.getBoundingClientRect();
+    return { data: Array.from(data), width, height, css: [box.width, box.height], mascot: canvas.dataset.qrMascot, mode: document.querySelector('[data-broto-qr-stage="showing"]').dataset.qrMode };
+  });
+  return { ...decodeImage({ data: Uint8ClampedArray.from(image.data), width: image.width, height: image.height }), css: image.css, mascot: image.mascot, mode: image.mode };
 }
 
-async function expectedQr(page) {
-  const payload = await page.evaluate(() => window.brotoFake.status.qr.payload);
-  return QRCode.create(payload, { errorCorrectionLevel: 'M' }).modules;
-}
+const qrPayload = (page) => page.evaluate(() => window.brotoFake.status.qr.payload);
 
 try {
   for (const [locale, scheme] of [['pt-BR', 'light'], ['en', 'dark'], ['es', 'light']]) {
@@ -167,16 +164,38 @@ try {
     await page.evaluate(() => { window.brotoFake.delay = 0; });
     assert.deepEqual(await lastMethod(), { method: 'broto.qr.begin', params: {} });
 
-    // QR: o desenho é o do texto do serviço, com correção M, 280 px e margem 2.
+    // QR: abre no link /b com o payload do serviço, no desenho da marca de 280
+    // px, e oferece o texto puro ao app antigo. A troca volta e lê de novo.
     assert.equal(await text('.broto-screen--qr h1'), t('broto.qr.title'));
-    assert.equal(await text('.broto-screen--qr .broto-lead'), t('broto.qr.instruction'));
-    const drawn = await qrBits(page);
-    assert.equal(drawn.width, 280);
-    assert.equal(drawn.height, 280);
-    assert.equal(drawn.bits, Array.from((await expectedQr(page)).data, (dark) => (dark ? '1' : '0')).join(''), 'o canvas mostra o QR do texto do serviço');
-    assert.equal(await page.locator('.broto-qr canvas').getAttribute('aria-label'), t('broto.qr.label'));
-    assert.equal(await page.locator('.broto-qr').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)', 'o QR fica em fundo branco também no tema escuro');
+    // O prazo começa cheio; a conferência vem antes das leituras do QR.
     assert.match(await text('[role="timer"] strong'), /^(10:00|09:5\d)$/);
+    assert.equal(await text('.broto-screen--qr .broto-lead'), t('broto.qr.linkInstruction'));
+    assert.equal(await text('.broto-qr__link-note'), t('broto.qr.linkNotice', { version: '0.8.0' }));
+    const payload = await qrPayload(page);
+    const linkRead = await readQr(page);
+    assert.equal(linkRead.mode, 'link');
+    assert.equal(linkRead.text, `${BROTO_LINK_PREFIX}${payload}`, 'o canvas mostra o link do texto do serviço');
+    assert.deepEqual(linkRead.css, [280, 280]);
+    assert.notEqual(linkRead.mascot, 'off', 'o mascote cabe na correção do QR do Broto');
+    assert.equal(await page.locator('.broto-qr canvas').getAttribute('aria-label'), t('broto.qr.label'));
+    assert.equal(await page.locator('.broto-qr__mode').count(), 1);
+    assert.equal(await text('.broto-qr__mode'), t('broto.qr.useText'));
+    assert.ok(!(await page.content()).includes(payload), 'o payload só existe no desenho');
+    await shot('qr-link');
+    await page.locator('.broto-qr__mode').click();
+    await page.locator('[data-broto-qr-stage="showing"][data-qr-mode="text"]').waitFor();
+    await page.waitForFunction(() => document.querySelector('.broto-qr canvas')?.dataset.qrVersion);
+    let textRead = await readQr(page);
+    for (let tries = 0; textRead.text !== payload && tries < 20; tries += 1) textRead = await readQr(page);
+    assert.equal(textRead.text, payload, 'no texto puro o canvas mostra o payload como veio');
+    assert.equal(await text('.broto-screen--qr .broto-lead'), t('broto.qr.instruction'));
+    assert.equal(await page.locator('.broto-qr__link-note').count(), 0);
+    assert.equal(await text('.broto-qr__mode'), t('broto.qr.useLink'));
+    await shot('qr-text');
+    await fits('qr-text');
+    await page.locator('.broto-qr__mode').click();
+    await page.locator('[data-broto-qr-stage="showing"][data-qr-mode="link"]').waitFor();
+    assert.equal(await page.locator('.broto-qr').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)', 'o QR fica em fundo branco também no tema escuro');
     assert.equal(await text('[role="timer"] span'), t('broto.qr.remaining'));
     assert.equal(await text('.broto-qr__status'), t('broto.qr.searching'));
     await shot('qr');
@@ -193,8 +212,15 @@ try {
     assert.deepEqual(await lastMethod(), { method: 'broto.qr.cancel', params: {} });
 
     // Números: campo numérico de quatro dígitos, já focado, e Enter confirma.
+    // Antes, a tela nova abre no link de novo, mesmo depois da troca.
     await page.locator('[data-broto-action="qr"]').click();
     await stage('showing').waitFor();
+    await page.locator('.broto-qr__mode').click();
+    await page.locator('[data-broto-qr-stage="showing"][data-qr-mode="text"]').waitFor();
+    await page.locator('[data-broto-action="qr-cancel"]').click();
+    await page.locator('#pairing').waitFor();
+    await page.locator('[data-broto-action="qr"]').click();
+    await page.locator('[data-broto-qr-stage="showing"][data-qr-mode="link"]').waitFor();
     await setQr({ stage: 'digits' });
     await stage('digits').waitFor();
     const field = page.locator('#qr-digits');
@@ -275,7 +301,7 @@ try {
     for (const method of QR_METHODS) assert.ok(used.includes(method), `o teste não exercitou ${method}`);
 
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ passed: true, locale, scheme, checks: ['allowlist and params', 'connect keeps the code path', 'begin failure', 'busy only on the QR button', 'QR matches the payload', 'countdown to 00:00', 'cancel', 'digits field', 'misses with attempts left', 'approving', 'done returns to the monitor', 'three misses', 'reason texts', 'new QR and back', 'narrow window'], screenshots }));
+    console.log(JSON.stringify({ passed: true, locale, scheme, checks: ['allowlist and params', 'connect keeps the code path', 'begin failure', 'busy only on the QR button', 'brand QR reads as the link and as plain text', 'reopening returns to the link', 'countdown to 00:00', 'cancel', 'digits field', 'misses with attempts left', 'approving', 'done returns to the monitor', 'three misses', 'reason texts', 'new QR and back', 'narrow window'], screenshots }));
     await page.close();
   }
 } finally {

@@ -56,8 +56,9 @@ test('o leitor do app aceita o link montado e devolve o mesmo payload', async ()
 test('o QR desenha o texto puro ou o link, e o padrão é uma constante só', async () => {
   const { PAIR_QR_DEFAULT, PAIR_QR_MODES, PAIR_QR_SIZE, normalizePairQrMode, pairLink, pairQrText } = await loadModel();
   assert.deepEqual([...PAIR_QR_MODES], ['text', 'link']);
-  // Até o app com o leitor de link estar nas duas lojas, o padrão é o texto.
-  assert.equal(PAIR_QR_DEFAULT, 'text');
+  // Desde a 0.8.0 o padrão é o link: a câmera do iPhone oferece buscar no
+  // Google o texto puro. O texto fica como saída para o app antigo.
+  assert.equal(PAIR_QR_DEFAULT, 'link');
   assert.equal(pairQrText(demoPayload, 'text'), demoPayload);
   assert.equal(pairQrText(demoPayload, 'link'), pairLink(demoPayload));
   assert.equal(pairQrText(demoPayload), pairQrText(demoPayload, PAIR_QR_DEFAULT));

@@ -27,9 +27,9 @@ assert(document.querySelector('.mac-tunnel-status'), 'Toolbar network status mis
 window.dispatchEvent(new CustomEvent('cialai:pair-device'));
 const canvas = await until(() => {
   const candidate = document.querySelector('.mac-pair__qr canvas');
-  return candidate?.width >= 280 ? candidate : null;
+  return candidate?.dataset.qrVersion && candidate.getBoundingClientRect().width >= 280 ? candidate : null;
 }, 'pairing QR');
-assert(canvas.width >= 280 && canvas.height >= 280, 'Pairing QR is too small');
+assert(canvas.getBoundingClientRect().width >= 280 && canvas.getBoundingClientRect().height >= 280, 'Pairing QR is too small');
 assert(text('.mac-pair__timers').includes('1:30') || text('.mac-pair__timers').includes('1:29'), 'Ninety second rotation is not visible');
 await until(() => /Conexão de reserva\s*preparando \d+%/.test(text('.mac-pair__reserve')), 'reserve preparing line in the pairing dialog', 4000);
 assert(document.querySelector('.mac-pair__reserve [role="progressbar"]'), 'Reserve progress bar missing');
@@ -38,18 +38,35 @@ assertCopy('pairing while the reserve prepares');
 await until(() => /Conexão de reserva\s*pronta/.test(text('.mac-pair__reserve')), 'reserve ready line in the pairing dialog');
 assert(!document.querySelector('.mac-pair__notice'), 'The reserve notice must leave once the reserve is ready');
 
-// QR em link, decisão 083: abre no texto puro, troca para o link com o QR
-// maior e volta. O endereço do link e o payload só existem no desenho.
+// QR em link, decisão 083: desde a 0.8.0 abre no link com o QR maior, troca
+// para o texto puro do app antigo e volta. A saída para o app antigo fica à
+// vista sem rolar. O endereço do link e o payload só existem no desenho.
+const qrSide = () => { const drawn = document.querySelector('.mac-pair__qr canvas'); return drawn?.dataset.qrVersion ? Math.round(drawn.getBoundingClientRect().width) : 0; };
 const leaks = () => /CIALAI2\.|cialai\.com\.br\/p/.test(document.documentElement.outerHTML) || document.querySelector('.mac-pair a[href]');
-assert(document.querySelector('.mac-pair')?.dataset.qrMode === 'text', 'The pairing dialog must open on the plain text QR');
-assert(!leaks(), 'The pairing payload leaked into the page in text mode');
-button('Ler com a câmera do celular').click();
-await until(() => document.querySelector('.mac-pair')?.dataset.qrMode === 'link' && document.querySelector('.mac-pair__qr canvas')?.width === 320, 'link QR at 320 px');
+const unclipped = (element) => {
+  const box = element.getBoundingClientRect();
+  if (box.top < 0 || box.bottom > window.innerHeight) return false;
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    if (!/auto|scroll|hidden/.test(getComputedStyle(parent).overflowY)) continue;
+    const frame = parent.getBoundingClientRect();
+    if (box.top < frame.top || box.bottom > frame.bottom) return false;
+  }
+  return true;
+};
+await until(() => document.querySelector('.mac-pair')?.dataset.qrMode === 'link' && qrSide() === 320, 'link QR at 320 px on open');
+assert(text('.mac-pair__lead').includes('câmera do celular') && text('.mac-pair__lead').includes('leitor do app'), 'Link mode must serve the system camera and the app reader');
 assert(text('.mac-pair__link-note').includes('0.8.0'), 'Link mode must say which app version opens the link');
+assert(unclipped(button('Meu app não reconhece este QR')), 'The way back for the old app must be visible without scrolling');
 assert(!leaks(), 'The pairing payload leaked into the page in link mode');
 assertCopy('pairing in link mode');
 button('Meu app não reconhece este QR').click();
-await until(() => document.querySelector('.mac-pair')?.dataset.qrMode === 'text' && document.querySelector('.mac-pair__qr canvas')?.width === 280, 'plain text QR back at 280 px');
+await until(() => document.querySelector('.mac-pair')?.dataset.qrMode === 'text' && qrSide() === 280, 'plain text QR at 280 px');
+assert(text('.mac-pair__lead').includes('não pela câmera do sistema'), 'Text mode must keep the system camera away from the plain code');
+assert(!document.querySelector('.mac-pair__link-note'), 'The link note belongs to link mode only');
+assert(!leaks(), 'The pairing payload leaked into the page in text mode');
+assertCopy('pairing in text mode');
+button('Ler com a câmera do celular').click();
+await until(() => document.querySelector('.mac-pair')?.dataset.qrMode === 'link' && qrSide() === 320, 'link QR back at 320 px');
 
 // Ponto de estado: pronto para parear, reserva preparando e acessível, nessa ordem.
 await until(() => (window.__cialaiTunnelStates || []).includes('accessible'), 'accessible state');

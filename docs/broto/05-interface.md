@@ -57,7 +57,7 @@ Ao aprovar, o pedido sai da lista e vira uma linha de Broto, já no nível pedir
 
 Pela decisão 077, o Broto também liga sem código, com um celular já vinculado ao hospedeiro:
 
-1. Na janela do Broto, Ligar pelo celular vem antes do campo de código, com o botão Mostrar QR. O QR vale por 10 minutos, com o tempo que falta embaixo, e a janela diz que procura o computador na rede local e pelo Tor.
+1. Na janela do Broto, Ligar pelo celular vem antes do campo de código, com o botão Mostrar QR. O QR vale por 10 minutos, com o tempo que falta embaixo, e a janela diz que procura o computador na rede local e pelo Tor. Pela decisão 083 o QR abre no link `https://cialai.com.br/b#` seguido do texto `CIALAIQ1.`, que a câmera do celular entrega ao app 0.8.0 ou mais novo, com o desenho da marca do documento 18. Meu app não reconhece este QR volta ao texto puro para o app 0.7 ou mais antigo, com a instrução de ler pelo leitor do app e não pela câmera do sistema; abrir a tela de novo volta ao link.
 2. No celular, em Computadores, os três pontos do computador que vai controlar o Broto trazem Ligar um Broto, que abre a câmera. Um QR que não é de Broto é recusado ali mesmo.
 3. A página do computador abre a folha Ligar um Broto, que espera o Broto chamar. Pelo Tor isso leva um ou dois minutos; na mesma rede, segundos. Sem Tor no computador, a folha avisa que só funciona na mesma rede.
 4. Quando o Broto chega, a folha mostra o nome, o sistema e quatro números grandes, com Recusar e Confirmar, e pede para confirmar só se o nome e o sistema forem os do Broto certo. A janela do Broto pede os mesmos quatro números, com três tentativas.
@@ -146,6 +146,8 @@ A janela do Broto usa um arquivo próprio, `packages/i18n/src/locales/<loc>/brot
 | `broto.disconnect` | Desconectar | Disconnect | Desconectar |
 | `broto.qr.choose` | Ligar pelo celular | Connect from your phone | Conectar desde el teléfono |
 | `broto.qr.show` | Mostrar QR | Show QR code | Mostrar QR |
+| `broto.qr.useText` | Meu app não reconhece este QR | My app does not recognize this QR | Mi app no reconoce este QR |
+| `broto.qr.useLink` | Ler com a câmera do celular | Scan with the phone camera | Leer con la cámara del teléfono |
 | `broto.qr.digits.title` | Confira os números | Check the numbers | Comprueba los números |
 | `broto.qr.approving.title` | Confirme no celular | Confirm on your phone | Confirma en el teléfono |
 

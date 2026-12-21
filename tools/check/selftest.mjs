@@ -72,7 +72,7 @@ const ui = (file) => read(`packages/ui/src/desktop/${file}`);
 assert.match(ui('Toolbar.jsx'), /className=\{`mac-tunnel-status is-\$\{[^`]+`\} onClick=\{onOpenPair\}/);
 assert.match(ui('Sidebar.jsx'), /className=\{`mac-nav-item/);
 const pairing = ui('PairingDialog.jsx');
-for (const contract of [/className=\{`mac-pair__qr/, /<canvas ref=\{canvasRef\}/, /className="mac-pair__reserve"/, /className="mac-pair__notice"/, /<AppModal open=\{open\} title=\{translate\('desktop\.action\.pairPhone'\)\}/]) {
+for (const contract of [/className=\{`mac-pair__qr/, /<BrandQr text=\{qrText\} size=\{qrSize\}/, /className="mac-pair__reserve"/, /className="mac-pair__notice"/, /<AppModal open=\{open\} title=\{translate\('desktop\.action\.pairPhone'\)\}/]) {
   assert.match(pairing, contract, `PairingDialog.jsx sem ${contract}`);
 }
 assert.match(read('packages/ui/src/components/ui.jsx'), /aria-label=\{translate\('shared\.action\.close'\)\}/);
@@ -110,7 +110,6 @@ for (const [locale, dictionary] of Object.entries(dictionaries)) {
 const qr = await import(pathToFileURL(`${root}tools/selftest/qr.js`).href);
 const require = createRequire(`${root}packages/ui/package.json`);
 const QRCode = require('qrcode');
-const renderer = require('qrcode/lib/renderer/utils.js');
 let symbols = 0;
 for (let version = 1; version <= 40; version += 1) {
   for (const level of qr.LEVELS) {
@@ -118,33 +117,40 @@ for (let version = 1; version <= 40; version += 1) {
       let symbol;
       try { symbol = QRCode.create(text, { version, errorCorrectionLevel: level }); } catch (_error) { continue; }
       const decoded = qr.decodeModules((row, col) => Boolean(symbol.modules.get(row, col)), symbol.modules.size);
-      assert.deepEqual(decoded, { text, version, level }, `QR ${version}${level} de ${JSON.stringify(text)}`);
+      assert.deepEqual(decoded, { text, version, level, corrected: 0 }, `QR ${version}${level} de ${JSON.stringify(text)}`);
       symbols += 1;
     }
   }
 }
 assert.ok(symbols > 700, `poucos símbolos conferidos: ${symbols}`);
-// O diálogo desenha o texto do formato escolhido, decisão 083, com o lado de
-// PAIR_QR_SIZE. Margem, correção e cores continuam literais no diálogo, e o
-// texto e o lado vêm do modelo: as duas pontas são conferidas aqui.
-const render = pairing.match(/QRCode\.toCanvas\(canvasRef\.current, qrText, \{\s*width: qrSize,\s*margin: (\d+),\s*errorCorrectionLevel: '([LMQH])',\s*color: \{ dark: '(#[0-9a-f]{6})', light: '(#[0-9a-f]{6})' \},\s*\}\)/);
-assert.ok(render, 'opções do QR do diálogo mudaram; confira o leitor do autoteste');
-const [, margin, errorCorrectionLevel, dark, light] = render;
+// O diálogo desenha o texto do formato escolhido, decisão 083, pelo QR da
+// marca, com o lado de PAIR_QR_SIZE. O desenho é o de `brand-qr.js`, que o
+// roteiro lê do canvas; aqui o mesmo código desenha num raster e o leitor do
+// roteiro lê de volta, corrigindo os módulos que o mascote apaga.
 for (const contract of [
   /const \[qrMode, setQrMode\] = useState\(PAIR_QR_DEFAULT\)/,
   /const qrSize = PAIR_QR_SIZE\[qrMode\]/,
   /const qrText = pairQrText\(pair\?\.payload, qrMode\)/,
-  /<canvas ref=\{canvasRef\} width=\{qrSize\} height=\{qrSize\}/,
+  /<BrandQr text=\{qrText\} size=\{qrSize\} label=\{translate\('desktop\.pair\.qrLabel'\)\} onError=\{drawFailed\} \/>/,
   /<div className="mac-pair" data-qr-mode=\{qrMode\}/,
   /className="btn btn-quiet btn-sm mac-pair__mode"/,
 ]) assert.match(pairing, contract, `PairingDialog.jsx sem ${contract}`);
+const brandComponent = ui('../components/BrandQr.jsx');
+assert.match(brandComponent, /renderBrandQr\(canvas\.current, text, \{ cssSize: size, dpr: window\.devicePixelRatio \|\| 1 \}\)/, 'o componente desenha com o lado de CSS e a densidade da tela');
+assert.match(brandComponent, /import\('\.\/brand-qr\.js'\)/, 'o desenho carrega só com o QR');
 const model = await import(pathToFileURL(`${root}packages/ui/src/desktop/tunnel-model.js`).href);
+const brotoMode = await import(pathToFileURL(`${root}packages/ui/src/broto/qr-mode.js`).href);
+const brand = await import(pathToFileURL(`${root}packages/ui/src/components/brand-qr.js`).href);
 assert.deepEqual([...model.PAIR_QR_MODES], ['text', 'link']);
-assert.ok(model.PAIR_QR_MODES.includes(model.PAIR_QR_DEFAULT), 'o formato padrão do QR é um dos dois');
-// O texto puro segue com os 280 px de sempre; o link é maior.
-assert.equal(model.PAIR_QR_SIZE.text, 280, 'o QR em texto puro mudou de tamanho; confira o leitor do autoteste');
-assert.ok(model.PAIR_QR_SIZE.link >= model.PAIR_QR_SIZE.text);
+// Desde a 0.8.0 o diálogo abre no link, e o roteiro lê primeiro o link a
+// 320 px; o texto puro, saída para o app antigo, segue com os 280 px de sempre.
+assert.equal(model.PAIR_QR_DEFAULT, 'link', 'o formato padrão do QR mudou; confira o roteiro do autoteste');
+assert.deepEqual({ ...model.PAIR_QR_SIZE }, { text: 280, link: 320 }, 'o lado do QR mudou; confira o leitor do autoteste');
 assert.equal(model.PAIR_LINK_PREFIX, 'https://cialai.com.br/p#');
+assert.equal(model.pairQrText('CIALAI2.eyJ2IjoyfQ'), 'https://cialai.com.br/p#CIALAI2.eyJ2IjoyfQ', 'sem formato pedido, o QR leva o link');
+assert.equal(brotoMode.BROTO_QR_DEFAULT, 'link');
+assert.equal(brotoMode.BROTO_LINK_PREFIX, 'https://cialai.com.br/b#');
+assert.equal(brotoMode.brotoQrText('CIALAIQ1.eyJ2IjoxfQ', 'text'), 'CIALAIQ1.eyJ2IjoxfQ');
 // O roteiro tira o prefixo do link do modelo, lê os dois formatos e não
 // aceita um payload diferente nos dois.
 for (const contract of [
@@ -171,35 +177,67 @@ for (const [text, mode] of [
   [sample, 'outro'],
 ]) assert.equal(portable.pairQrPayload(text, mode, model.PAIR_LINK_PREFIX), null, `${mode} ${text.slice(0, 32)}`);
 
-// Payload fictício no formato v2, do tamanho medido no app, um pouco maior e
-// em degraus que passam por toda versão de 10 a 26, desenhado em cada formato
-// com o lado e as opções do diálogo. A escala do canvas é fracionária, e o
-// leitor já errou a versão só em alguns tamanhos.
-const PAIR_QR_SIZES = [120, 732, 980, ...Array.from({ length: 60 }, (_, index) => 160 + index * 15)];
-for (const mode of model.PAIR_QR_MODES) {
-  const width = model.PAIR_QR_SIZE[mode];
-  const versions = new Set();
-  for (const size of PAIR_QR_SIZES) {
-    const payload = `CIALAI2.${Buffer.from(JSON.stringify({ v: 2, fixture: 'x'.repeat(size) })).toString('base64url')}`.slice(0, size);
-    const text = model.pairQrText(payload, mode);
-    const symbol = QRCode.create(text, { errorCorrectionLevel });
-    const options = renderer.getOptions({ width, margin: Number(margin), color: { dark, light } });
-    const side = renderer.getImageWidth(symbol.modules.size, options);
-    // A biblioteca arredonda o lado para baixo: o canvas tem o lado pedido ou 1 px a menos.
-    assert.ok(side === width || side === width - 1, `o canvas em ${mode} deveria ter ${width} px e teve ${side}`);
-    const data = new Uint8ClampedArray(side * side * 4);
-    renderer.qrToImageData(data, symbol, options);
-    const decoded = qr.decodeImage({ data, width: side, height: side });
-    assert.equal(decoded.text, text, `o leitor não leu o canvas em ${mode} de ${size} caracteres na versão ${symbol.version}`);
-    assert.equal(portable.pairQrPayload(decoded.text, mode, model.PAIR_LINK_PREFIX), payload, `o payload não volta do QR em ${mode}`);
-    versions.add(symbol.version);
-  }
-  for (let version = 10; version <= 26; version += 1) assert.ok(versions.has(version), `faltou a versão ${version} do QR em ${mode}`);
+// Raster mínimo para o desenho da marca, com o que `drawBrandQr` usa de um
+// contexto 2D: fillStyle e fillRect.
+function rasterize(brandModel, modulePx) {
+  const side = (brandModel.size + brand.BRAND_QR_MARGIN * 2) * modulePx;
+  const data = new Uint8ClampedArray(side * side * 4);
+  const ctx = {
+    fillStyle: '#000000',
+    fillRect(x, y, width, height) {
+      const [r, g, b] = [1, 3, 5].map((index) => parseInt(this.fillStyle.slice(index, index + 2), 16));
+      for (let row = Math.round(y); row < Math.round(y + height); row += 1) {
+        for (let col = Math.round(x); col < Math.round(x + width); col += 1) data.set([r, g, b, 255], (row * side + col) * 4);
+      }
+    },
+  };
+  brand.drawBrandQr(ctx, brandModel, modulePx);
+  return { data, width: side, height: side };
 }
+
+// Payload fictício em degraus que passam por toda versão até o teto de cada
+// formato, do pareamento e do Broto, desenhado com o lado de cada tela, em
+// densidade 1 e 2. Todo QR tem que voltar exato, na versão e correção do QR
+// de antes, com o mascote e a correção de fato usada nos tamanhos reais, e a
+// placa nunca pode gastar mais que o limite.
+const QR_SIZES = [120, 732, 980, ...Array.from({ length: 30 }, (_, index) => 160 + index * 30)];
+const surfaces = [
+  ...model.PAIR_QR_MODES.map((mode) => ({ name: `pareamento ${mode}`, css: model.PAIR_QR_SIZE[mode], prefix: 'CIALAI2.', text: (payload) => model.pairQrText(payload, mode), payloadOf: (text) => portable.pairQrPayload(text, mode, model.PAIR_LINK_PREFIX) })),
+  ...brotoMode.BROTO_QR_MODES.map((mode) => ({ name: `Broto ${mode}`, css: brotoMode.BROTO_QR_SIZE, prefix: 'CIALAIQ1.', text: (payload) => brotoMode.brotoQrText(payload, mode), payloadOf: (text) => (mode === 'link' ? text.slice(brotoMode.BROTO_LINK_PREFIX.length) : text) })),
+];
+let brandReads = 0;
+for (const surface of surfaces) {
+  for (const size of QR_SIZES) {
+    const payload = `${surface.prefix}${Buffer.from(JSON.stringify({ v: 2, fixture: 'x'.repeat(size) })).toString('base64url')}`.slice(0, size);
+    const text = surface.text(payload);
+    const brandModel = brand.brandQrModel(text);
+    // O payload real tem mais de 200 caracteres: o do Broto perto de 210 e o
+    // do pareamento mais de 600. Abaixo disso o QR pode ficar sem mascote.
+    if (size >= 200) assert.ok(brandModel.plate, `${surface.name}: o mascote não coube no QR de ${size} caracteres`);
+    if (brandModel.plate) assert.ok(brandModel.load <= brand.MASCOT_MAX_LOAD, `${surface.name}: a placa gasta demais da correção`);
+    assert.equal(brandModel.symbol.version, QRCode.create(text, { errorCorrectionLevel: 'M' }).version, `${surface.name}: o QR da marca mudou de versão em relação ao de antes`);
+    for (const dpr of [1, 2]) {
+      const decoded = qr.decodeImage(rasterize(brandModel, brand.brandQrModulePx(brandModel, surface.css, dpr)));
+      assert.equal(decoded.text, text, `${surface.name}: o leitor não leu o QR da marca de ${size} caracteres na versão ${brandModel.version}${brandModel.level}`);
+      assert.equal(surface.payloadOf(decoded.text), payload, `${surface.name}: o payload não volta do QR`);
+      assert.equal(decoded.level, brandModel.level);
+      if (brandModel.plate) assert.ok(decoded.corrected > 0, `${surface.name}: o mascote não apagou nada, então a correção não foi posta à prova`);
+      brandReads += 1;
+    }
+  }
+}
+// O leitor erra alto quando o estrago passa da correção, em vez de inventar.
+const ruined = brand.brandQrModel(model.pairQrText(`CIALAI2.${'x'.repeat(700)}`, 'link'));
+const ruinedImage = rasterize(ruined, 4);
+// Um quarto do QR apagado no miolo, longe dos olhos e das linhas de tempo.
+for (let y = Math.floor(ruinedImage.height * 0.25); y < Math.floor(ruinedImage.height * 0.75); y += 1) {
+  for (let x = Math.floor(ruinedImage.width * 0.25); x < Math.floor(ruinedImage.width * 0.75); x += 1) ruinedImage.data.set([255, 255, 255, 255], (y * ruinedImage.width + x) * 4);
+}
+assert.throws(() => qr.decodeImage(ruinedImage), /mais erros do que a correção alcança/);
 assert.throws(() => qr.decodeImage({ data: new Uint8ClampedArray(16 * 16 * 4).fill(255), width: 16, height: 16 }), /módulos escuros/);
 // Um bloco escuro sem linhas de tempo não vira QR.
 const block = new Uint8ClampedArray(100 * 100 * 4).fill(255);
 for (let y = 25; y < 75; y += 1) for (let x = 25; x < 75; x += 1) block.fill(0, (y * 100 + x) * 4, (y * 100 + x) * 4 + 3);
 assert.throws(() => qr.decodeImage({ data: block, width: 100, height: 100 }), /não parece um QR reto/);
 
-console.log(`PASS selftest contract: isolated app paths, native PTY, files, drag, editor, browser and automatic network with the v2 QR read back from the canvas as plain text and as a link; QR reader matched ${symbols} symbols`);
+console.log(`PASS selftest contract: isolated app paths, native PTY, files, drag, editor, browser and automatic network with the brand QR read back from the canvas with error correction, as plain text and as a link, for pairing and Broto; QR reader matched ${symbols} symbols and ${brandReads} brand QRs`);

@@ -5,12 +5,13 @@ import { getLocale, translate } from './i18n.js';
 export const PAIR_ROTATION_SECONDS = 90;
 export const PAIR_TTL_SECONDS = 600;
 
-// Formato do QR do pareamento, pela decisão 083. `text` é o payload
-// `CIALAI2.` puro, que todo app publicado lê. `link` põe o mesmo payload no
-// fragmento de https://cialai.com.br/p, que a câmera do celular entrega ao
-// app a partir da 0.8.0. Enquanto essa versão não estiver nas duas lojas o
-// diálogo abre no texto; trocar o padrão é mudar só esta constante.
-export const PAIR_QR_DEFAULT = 'text';
+// Formato do QR do pareamento, pela decisão 083. `link` põe o payload
+// `CIALAI2.` no fragmento de https://cialai.com.br/p, que a câmera do celular
+// entrega ao app a partir da 0.8.0 e que nunca vai ao servidor. `text` é o
+// payload puro, que todo app publicado lê. Desde a 0.8.0 o diálogo abre no
+// link: apontada para o texto puro, a câmera do iPhone oferece buscar o código
+// inteiro no Google. O texto fica como saída para o app 0.7 ou mais antigo.
+export const PAIR_QR_DEFAULT = 'link';
 export const PAIR_QR_MODES = Object.freeze(['text', 'link']);
 // Exatamente o que `apps/mobile/src/links/pair-link.ts` aceita: https, host
 // sem www, caminho sem barra no fim e o payload logo depois do `#`.

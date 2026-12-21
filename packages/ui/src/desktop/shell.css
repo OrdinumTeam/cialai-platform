@@ -642,6 +642,7 @@ html[data-shell="desktop"] .mac-prefs__range-value{min-width:38px;font-size:12px
 .mac-pair__qr{position:relative;display:grid;place-items:center;width:calc(var(--pair-qr-size,280px) + 12px);height:calc(var(--pair-qr-size,280px) + 12px);padding:6px;border-radius:18px;background:conic-gradient(var(--mac-accent) var(--pair-progress,360deg),var(--mac-surface-3) 0);transition:background var(--mac-normal) linear}
 .mac-pair__qr::after{content:"";position:absolute;inset:4px;border-radius:15px;background:#fff;z-index:0}
 .mac-pair__qr canvas,.mac-pair__qr-placeholder{position:relative;z-index:1;width:var(--pair-qr-size,280px);height:var(--pair-qr-size,280px);border-radius:12px;background:#fff}
+html[data-shell="desktop"] .mac-pair__qr canvas{image-rendering:pixelated}
 .mac-pair__qr-placeholder{display:grid;place-items:center;color:#786d76;font-size:12px}
 .mac-pair__qr.is-loading{opacity:.72}
 .mac-pair__qr.is-expired{background:var(--mac-surface-3)}

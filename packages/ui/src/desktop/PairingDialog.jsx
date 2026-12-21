@@ -12,16 +12,17 @@
 // `app.log` e o caminho para o diagnóstico avançado, em vez de ficar em
 // "Preparando a conexão…" para sempre.
 //
-// O QR tem dois formatos, pela decisão 083: o texto `CIALAI2.` puro, que todo
-// app publicado lê, e o link https://cialai.com.br/p#, que a câmera do
-// celular entrega ao app. O diálogo abre em PAIR_QR_DEFAULT e oferece o outro;
-// a escolha vale só enquanto ele está aberto. O payload só existe no desenho
-// do QR: nunca em texto, atributo, link clicável ou log.
+// O QR tem dois formatos, pela decisão 083: o link https://cialai.com.br/p#,
+// que a câmera do celular entrega ao app, e o texto `CIALAI2.` puro, que todo
+// app publicado lê. O diálogo abre em PAIR_QR_DEFAULT, o link, e oferece o
+// texto para o app antigo; a escolha vale só enquanto ele está aberto. O
+// payload só existe no desenho do QR: nunca em texto, atributo, link
+// clicável ou log.
 
 import React, { useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
 import { Activity, Camera, Check, Info, QrCode, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
 import { AppModal } from '../components/ui.jsx';
+import BrandQr from '../components/BrandQr.jsx';
 import { invoke, isTauri } from '../lib/native.js';
 import { useTunnel, tunnelErrorMessage } from './TunnelContext.jsx';
 import { DirectValue, ReserveValue } from './AccessPanel.jsx';
@@ -60,7 +61,6 @@ export function useLogDirectory(wanted) {
 
 export default function PairingDialog({ open, onClose, onDevices, onDiagnostics }) {
   const tunnel = useTunnel();
-  const canvasRef = useRef(null);
   const activePairRef = useRef(null);
   const rotationTimerRef = useRef(null);
   const approvalPendingRef = useRef(false);
@@ -84,21 +84,14 @@ export default function PairingDialog({ open, onClose, onDevices, onDiagnostics 
 
   // Diagnóstico avançado em Dispositivos, pelo mesmo evento que as
   // Preferências usam; o diálogo fecha antes para não cobrir a tela.
+  // O desenho do QR falhou: o diálogo mostra o erro no lugar dele.
+  const drawFailed = (renderError) => { setError(tunnelErrorMessage(renderError)); setState('error'); };
+
   const openDiagnostics = () => {
     onClose();
     if (onDiagnostics) onDiagnostics();
     else window.dispatchEvent(new CustomEvent('cialai:network-diagnostics'));
   };
-
-  useEffect(() => {
-    if (!qrText || !canvasRef.current) return;
-    QRCode.toCanvas(canvasRef.current, qrText, {
-      width: qrSize,
-      margin: 2,
-      errorCorrectionLevel: 'M',
-      color: { dark: '#241321', light: '#ffffff' },
-    }).catch((renderError) => { setError(tunnelErrorMessage(renderError)); setState('error'); });
-  }, [qrText, qrSize]);
 
   useEffect(() => {
     if (!open || !pair || !startedAt) return undefined;
@@ -228,7 +221,7 @@ export default function PairingDialog({ open, onClose, onDevices, onDiagnostics 
       </div>
       <div className="mac-pair__visual">
         <div className={`mac-pair__qr${state === 'loading' ? ' is-loading' : ''}${blocked ? ' is-expired' : ''}`} style={{ '--pair-progress': `${Math.max(0, Math.min(1, clock.rotationSeconds / rotationOf(pair))) * 360}deg` }}>
-          {pair?.payload && !blocked ? <canvas ref={canvasRef} width={qrSize} height={qrSize} aria-label={translate('desktop.pair.qrLabel')} /> : <div className="mac-pair__qr-placeholder" role="status">{placeholder}</div>}
+          {pair?.payload && !blocked ? <BrandQr text={qrText} size={qrSize} label={translate('desktop.pair.qrLabel')} onError={drawFailed} /> : <div className="mac-pair__qr-placeholder" role="status">{placeholder}</div>}
         </div>
         {/* Durante o pedido de aprovação o giro espera, e os cronômetros saem
             da frente para o pedido caber sem rolar. */}

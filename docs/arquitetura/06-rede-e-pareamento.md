@@ -387,15 +387,15 @@ Pela decisão 083 o QR do pareamento pode ser um link `https` que abre o app pel
 | Uso | Texto do QR | Quem desenha |
 | --- | --- | --- |
 | Celular | `https://cialai.com.br/p#` seguido do payload `CIALAI2.` | `PairingDialog.jsx`, a partir da 0.8.0 |
-| Broto | `https://cialai.com.br/b#` seguido do payload `CIALAIQ1.` | App do Broto, na tarefa QRL-5, que fica para a próxima release do Broto. Até lá o Broto desenha o texto puro |
+| Broto | `https://cialai.com.br/b#` seguido do payload `CIALAIQ1.` | Janela do Broto, na tarefa QRL-5, feita no código em 20/12/2026 e distribuída com a próxima release do Broto, com a mesma saída para o app antigo |
 
 O link é o prefixo exato seguido do payload como veio: sem `www`, sem barra depois de `p`, sem query e sem codificar o payload. O leitor do app, `apps/mobile/src/links/pair-link.ts`, recusa qualquer outra grafia, e `packages/ui/scripts/tests/pairing-qr-link.test.cjs` passa o link montado pelo computador por esse mesmo leitor. Tudo vai depois do `#`, parte que o navegador não envia em requisição nenhuma, e o app nunca abre nem consulta o endereço.
 
 | Peça | Regra |
 | --- | --- |
-| Formato padrão | `PAIR_QR_DEFAULT` em `packages/ui/src/desktop/tunnel-model.js`. Vale `text` enquanto o app que lê o link não estiver nas duas lojas, porque as versões antigas só aceitam o texto `CIALAI2.`. Com `text` o diálogo oferece Ler com a câmera do celular; com `link` oferece Meu app não reconhece este QR. Trocar o padrão é mudar só a constante |
-| Escolha | Vale só enquanto o diálogo está aberto e não vira preferência |
-| Explicação | No modo link o diálogo diz que a câmera abre o app, que é preciso o app 0.8.0 ou mais novo e que, sem o app, o celular abre a página da loja e o QR precisa ser lido de novo depois de instalar |
+| Formato padrão | `PAIR_QR_DEFAULT` em `packages/ui/src/desktop/tunnel-model.js`, que vale `link` desde a 0.8.0: diante do QR de texto, a câmera do iPhone oferece buscar o código inteiro no Google. O app 0.7 ou mais antigo só aceita o texto `CIALAI2.`, e para ele o diálogo oferece Meu app não reconhece este QR. No modo texto o diálogo oferece Ler com a câmera do celular, que volta ao link |
+| Escolha | Vale só enquanto o diálogo está aberto e não vira preferência: reabrir volta ao link |
+| Explicação | No modo link o diálogo diz que o código se lê com a câmera do celular ou com o leitor do app, que é preciso o app 0.8.0 ou mais novo e que, sem o app, o celular abre a página da loja e o QR precisa ser lido de novo depois de instalar. No modo texto diz para ler pelo leitor do app, não pela câmera do sistema |
 | Tamanho | 280 px no texto, como sempre, e 320 px no link. No teto de 700 bytes de JSON os dois textos dão versão 25 em correção M, com 2,3 px por módulo a 280 px e 2,6 px a 320 px. Com o payload de exemplo os dois ficam na versão 22, e num payload intermediário o prefixo pode subir uma versão |
 | Giro | O mesmo nos dois formatos: código novo a cada 90 s, janela de 600 s, e o link nasce de cada código |
 | Sigilo | O payload só existe no desenho do QR. Não vai para log, texto da página, atributo nem link clicável |
