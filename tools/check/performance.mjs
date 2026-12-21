@@ -38,9 +38,12 @@ const BASELINE = `${root}tools/check/performance-baseline.json`;
 const CPU = 4;
 const REPETICOES = 3;
 const VIEWPORT = { width: 1440, height: 900 };
-// Na comparação cada build abre cinco vezes, alternando, e o tempo deste pode
-// passar o da main em até 25% antes de reprovar.
-const REPETICOES_COMPARACAO = 5;
+// Na comparação cada build abre nove vezes, alternando, e o tempo deste pode
+// passar o da main em até 25% antes de reprovar. Com cinco aberturas, a
+// mediana do mesmo par de builds variou de -9% a +27% entre rodadas, e uma
+// diferença real perto de 10% reprovava uma rodada em cinco. Nove aberturas
+// apertam a medida; a tolerância não muda.
+const REPETICOES_COMPARACAO = 9;
 const TOLERANCIA = 0.25;
 const COMPARADAS = ['interactiveMs', 'longTaskMs'];
 
