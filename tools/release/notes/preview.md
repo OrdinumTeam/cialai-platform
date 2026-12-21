@@ -32,7 +32,7 @@ Earlier versions are listed at https://github.com/OrdinumTeam/cialai-platform/tr
 | Fedora, openSUSE and derivatives | `Cialai_x86_64.rpm` |
 | Other Linux distributions | `Cialai_amd64.AppImage` |
 
-The phone apps follow this version. `Cialai_android_universal.apk` 0.8.0 is attached to this release and is on the website. The Google Play and App Store versions arrive after each store reviews them. The Android app also stops crashing when it comes back from the background too quickly with a computer connected.
+The phone apps follow this version. `Cialai_android_universal.apk` 0.8.0 is attached to this release and is on the website. The Google Play version arrives after the store reviews it, and the iPhone app goes to TestFlight and to App Store review as build 22. The Android app also stops crashing when it comes back from the background too quickly with a computer connected.
 
 ### Install
 
