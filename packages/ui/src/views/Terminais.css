@@ -301,6 +301,12 @@ body.is-row-resizing,body.is-row-resizing *{cursor:row-resize!important}
 .terminais-card__dot--muted{background:var(--mac-label-4)}
 .terminais-card__dot--busy{background:var(--terminais-accent)}
 .terminais-card.has-attention--bell .terminais-card__dot,.terminais-card.has-attention--notify .terminais-card__dot{box-shadow:0 0 0 3px var(--mac-warn-bg);animation:macPulse 1.6s ease-in-out infinite}
+/* No computador a regra geral .dot da casca pesa mais e deixava cinza o ponto
+   de quem espera ou falhou. O ponto acompanha a cor do rotulo: laranja em
+   Aguardando voce e no sino, vermelho no erro; parado segue neutro. */
+html[data-shell="desktop"] :is(.terminais-card__dot--warn,.terminais-work__dot--warn),
+html[data-shell="desktop"] .terminais-card:is(.has-attention--bell,.has-attention--notify) .terminais-card__dot{background:var(--mac-warn)}
+html[data-shell="desktop"] :is(.terminais-card__dot--bad,.terminais-work__dot--bad){background:var(--mac-bad)}
 
 /* barras de atividade: tres traços que respiram. A altura animada refazia o
    layout da página inteira a cada quadro; agora o traço é um recorte fixo de

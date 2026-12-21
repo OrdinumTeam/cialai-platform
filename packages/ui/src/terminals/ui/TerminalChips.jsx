@@ -44,12 +44,21 @@ export function TerminalGlyph({ kind, size = 13, className = '' }) {
 // redesenhar: ícone, estado, título e o nome acessível.
 export function terminalLook(terminal, cwd = '') {
   const kind = tabAgentKind(terminal);
-  const mark = tabState(terminal);
+  const mark = attentionMark(terminal, tabState(terminal));
   const title = tabTitle(terminal, { cwd, agentLabel });
   const status = describe(terminal);
   const attention = terminal.attention && terminal.attention.kind !== 'exited' && terminal.attention.kind !== 'error' ? terminal.attention.message : '';
   const label = [title, status?.label, attention].filter(Boolean).join(', ');
-  return { kind, ...mark, title, label, key: `${kind || ''}|${mark.state}|${title}|${label}` };
+  return { kind, ...mark, title, label, key: `${kind || ''}|${mark.state}|${mark.tone}|${mark.pulse ? 1 : 0}|${title}|${label}` };
+}
+
+// O sino e o aviso por OSC pedem olhar, como no card de sempre: laranja
+// pulsando, e não o verde da resposta nova. Só a cor muda; o estado e a ordem
+// de urgência seguem os da função pura.
+const CALLING = new Set(['bell', 'notify']);
+export function attentionMark(terminal, mark) {
+  if (mark.state !== 'fresh' || !CALLING.has(terminal?.attention?.kind)) return mark;
+  return { ...mark, tone: 'warn', mark: 'dot', pulse: true };
 }
 
 // Redesenha quando um evento que `matches` aceita chega e, nos que pedem

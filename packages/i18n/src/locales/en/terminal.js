@@ -952,7 +952,7 @@ export default Object.freeze({
   'terminal.brotoQr.denied': 'Connection rejected. The Broto was not connected.',
   'terminal.brotoQr.expired': 'The QR code expired. Show a new one on the Broto and scan it again.',
   'terminal.brotoQr.reconnecting': 'The connection to the computer dropped. Trying again.',
-  'terminal.brotoQr.error.invalid': 'This QR code is not from a Broto or is incomplete. Show a new one on the Broto.',
+  'terminal.brotoQr.error.invalid': 'This code is not from a Broto or is incomplete. Show a new QR on the Broto.',
   'terminal.brotoQr.error.used': 'This QR code was already scanned. Show a new one on the Broto.',
   'terminal.brotoQr.error.busy': 'The computer is already connecting other Brotos. Wait for them to finish and try again.',
   'terminal.brotoQr.error.unknown': 'The computer could not find this request. Show a new QR code on the Broto.',

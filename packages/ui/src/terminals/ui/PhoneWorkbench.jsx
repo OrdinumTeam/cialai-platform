@@ -316,6 +316,7 @@ export default function PhoneWorkbench() {
     if (kind === 'pin') { togglePinned(session.id); return; }
     if (kind === 'up') { moveSessionBy(session.id, -1); return; }
     if (kind === 'down') { moveSessionBy(session.id, 1); return; }
+    if (kind === 'tab') { setTabMenuFor(session.id); return; }
     if (kind === 'clone') { const id = openSession(session.cwd); if (id) open(id); return; }
     if (kind === 'directory') { setFolderFor(session); return; }
     if (kind === 'launch') { setLaunchFor(session); return; }
@@ -443,7 +444,7 @@ export default function PhoneWorkbench() {
       </div>}
     </> : pane === 'terminal' ? <>
       {!supported && <p className="phone-terminal__notice" role="status">{translate('terminal.phone.updateDesktop')}</p>}
-      {supported && showTabs && <PhoneTabs session={selected} onActivate={activateTerminal} onAdd={() => setTabMenuFor(selected.id)}
+      {supported && showTabs && tabs.length > 1 && <PhoneTabs session={selected} onActivate={activateTerminal} onAdd={() => setTabMenuFor(selected.id)}
         onActions={(terminal) => setTabActionsFor({ sessionId: selected.id, terminalId: terminal.id })} />}
       {supported && <PhoneTerminal key={selectedTerminal.id} terminal={selectedTerminal} visible={terminalVisible} onPress={press} onSwipe={swipeTab} onTakeControl={() => requestTerminalControl(selectedTerminal.id).catch(error => notify(error.message, 'warning'))} />}
       {supported && showTabs && tabs.length > 1 && <p className="phone-tabs__caption" aria-hidden="true">{translate('terminal.phone.tabCaption', { index: (tabs.indexOf(selectedTerminal) + 1).toLocaleString(getLocale()), count: tabs.length.toLocaleString(getLocale()) })}</p>}

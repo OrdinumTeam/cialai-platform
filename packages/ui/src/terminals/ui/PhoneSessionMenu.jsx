@@ -9,7 +9,7 @@
 // Browser e abrir a pasta no gerenciador de arquivos.
 import React, { useState } from 'react';
 import {
-  ArrowDown, ArrowUp, Check, ChevronLeft, Copy, FolderSearch, Palette, Pin, PinOff, Plus, Power, RotateCcw, Tag, TextCursorInput, UserRound,
+  ArrowDown, ArrowUp, Check, ChevronLeft, Copy, FolderSearch, Palette, Pin, PinOff, Plus, Power, RotateCcw, SquarePlus, Tag, TextCursorInput, UserRound,
 } from 'lucide-react';
 import { Sheet } from './dialogs.jsx';
 import { SESSION_COLORS, canMoveSession } from '../runtime.js';
@@ -40,6 +40,9 @@ export function menuGroups(session) {
       { kind: 'down', label: translate('terminal.menu.moveDown'), icon: ArrowDown, disabled: !canMoveSession(session.id, 1) },
     ] },
     { id: 'folder', items: [
+      // Caminho discreto para a segunda aba: com uma aba só, a tela da sessão
+      // não mostra a fileira de pílulas. Sessão de Broto tem um terminal só.
+      ...(session.deviceId ? [] : [{ kind: 'tab', label: translate('terminal.phone.newTab'), icon: SquarePlus }]),
       { kind: 'clone', label: translate('terminal.menu.newSessionDirectory'), icon: Plus },
       // Um terminal ja aberto nao muda de ambiente: abrir o agente com as
       // variaveis na linha e a unica forma de trocar de conta nele.

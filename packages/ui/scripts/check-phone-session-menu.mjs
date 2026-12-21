@@ -52,8 +52,10 @@ test('o menu traz as dez ações do computador que fazem sentido no celular', ()
   const { menuItems } = load();
   const kinds = [...menuItems(session).map((item) => item.kind)];
   assert.deepEqual(kinds, [
-    'rename', 'subtitle', 'color', 'pin', 'up', 'down', 'clone', 'launch', 'directory', 'copy', 'restart', 'close',
+    'rename', 'subtitle', 'color', 'pin', 'up', 'down', 'tab', 'clone', 'launch', 'directory', 'copy', 'restart', 'close',
   ]);
+  // Nova aba é o caminho da segunda aba; sessão de Broto tem um terminal só.
+  assert.ok(!menuItems({ ...session, deviceId: 'broto-1' }).some((item) => item.kind === 'tab'));
   // O que só existe no computador fica de fora.
   for (const absent of ['browser', 'browser-stop', 'finder']) {
     assert.ok(!kinds.includes(absent), `${absent} não pode aparecer no celular`);
@@ -119,7 +121,7 @@ test('a folha agrupa as ações em quatro blocos, com as destrutivas no fim', ()
   const groups = JSON.parse(JSON.stringify(menuGroups(session).map((group) => ({ id: group.id, items: group.items.map((item) => ({ kind: item.kind, danger: item.danger })) }))));
   assert.deepEqual(groups.map((group) => group.id), ['identity', 'order', 'folder', 'process']);
   assert.deepEqual(groups.map((group) => group.items.map((item) => item.kind)), [
-    ['rename', 'subtitle', 'color'], ['pin', 'up', 'down'], ['clone', 'launch', 'directory', 'copy'], ['restart', 'close'],
+    ['rename', 'subtitle', 'color'], ['pin', 'up', 'down'], ['tab', 'clone', 'launch', 'directory', 'copy'], ['restart', 'close'],
   ]);
   assert.deepEqual(groups.flatMap((group) => group.items.map((item) => item.kind)), [...menuItems(session).map((item) => item.kind)]);
   assert.equal(groups.at(-1).items.find((item) => item.kind === 'close').danger, true);

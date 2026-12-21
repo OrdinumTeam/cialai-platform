@@ -952,7 +952,7 @@ export default Object.freeze({
   'terminal.brotoQr.denied': 'Conexión rechazada. El Broto no se conectó.',
   'terminal.brotoQr.expired': 'El QR venció. Muestra uno nuevo en el Broto y vuelve a leerlo.',
   'terminal.brotoQr.reconnecting': 'La conexión con la computadora se cortó. Intentando de nuevo.',
-  'terminal.brotoQr.error.invalid': 'Este QR no es de un Broto o está incompleto. Muestra uno nuevo en el Broto.',
+  'terminal.brotoQr.error.invalid': 'Este código no es de un Broto o está incompleto. Muestra un QR nuevo en el Broto.',
   'terminal.brotoQr.error.used': 'Este QR ya se leyó. Muestra uno nuevo en el Broto.',
   'terminal.brotoQr.error.busy': 'La computadora ya está conectando otros Brotos. Espera a que terminen y vuelve a intentarlo.',
   'terminal.brotoQr.error.unknown': 'La computadora no encontró esta solicitud. Muestra un QR nuevo en el Broto.',

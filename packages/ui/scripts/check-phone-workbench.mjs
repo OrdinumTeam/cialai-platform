@@ -241,10 +241,10 @@ test('a tela da sessão mostra as abas em pílulas acima do terminal, com o mais
   assert.equal(captured.terminal.terminal.id, 't_2', 'o terminal à vista é o da aba ativa');
 });
 
-test('a sessão de um terminal mostra a pílula dele e o mais, sem legenda; a de um Broto não tem abas', () => {
+test('a sessão de um terminal fica como era, sem pílulas nem legenda; a de um Broto não tem abas', () => {
   const single = renderTabs().html;
-  assert.equal((single.match(/role="tab"/g) || []).length, 1);
-  assert.match(single, /phone-tabs__add/);
+  assert.equal((single.match(/role="tab"/g) || []).length, 0);
+  assert.doesNotMatch(single, /phone-tabs/);
   assert.doesNotMatch(single, /phone-tabs__caption/);
   const broto = renderTabs({ deviceId: 'broto-1' }).html;
   assert.doesNotMatch(broto, /phone-tabs/);
