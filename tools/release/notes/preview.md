@@ -1,6 +1,6 @@
 ## Cialai {{version}} preview
 
-A session now holds several terminals in tabs, in the same folder, each with its own agent. The card shows one chip per terminal and the state of the most urgent one, and Cialai plays a sound when a terminal finishes, asks for approval or fails out of your view. The mobile app now understands the pairing QR read by the system camera.
+A session now holds several terminals in tabs, in the same folder, each with its own agent. The card shows one chip per terminal and the state of the most urgent one, and Cialai plays a sound when a terminal finishes, asks for approval or fails out of your view. The pairing QR is now a link, drawn with the Cialai mascot, that the phone camera opens straight in the app.
 
 **macOS is signed with the Ordinum Developer ID and notarized by Apple.** **The Windows installers are not signed with a code signing certificate yet**, so SmartScreen warns you before the first launch. In app updates are verified with the Cialai updater key on every system.
 
@@ -12,7 +12,8 @@ A session now holds several terminals in tabs, in the same folder, each with its
 * **Reopen a closed tab.** A closed tab comes back with its history and its agent conversation while the app stays open.
 * **Tabs on the phone.** The session screen shows the same tabs as pills, and swiping the terminal sideways changes tab.
 * **Alert sound.** A short sound plays when a terminal delivers an answer, asks for approval or fails in another tab, in another session or with another app in front. What is in view stays silent. Preferences gained an Alerts section with a master switch, one per kind, the volume and a button to hear each sound. On the phone the sound starts off.
-* **A QR the camera understands.** The mobile app also reads the pairing code as a link, so the system camera opens Cialai on the confirmation screen and sends people without the app to the store. A link never pairs by itself. On the computer the pairing dialog opens on the QR the camera understands and offers the old QR for an app that has not updated yet.
+* **A QR the camera understands.** The mobile app also reads the pairing code as a link, so the system camera opens Cialai on the confirmation screen and sends people without the app to the store. A link never pairs by itself. On the computer the pairing dialog opens on the QR the camera understands, drawn with the Cialai pixel mascot in the centre, and offers the old QR for an app that has not updated yet.
+* **Idle terminals do no work.** A session with six idle tabs costs the same as a session with one, and switching sessions no longer resizes the shell that comes back on screen.
 * **Approval by code is on.** Confirming each new phone is on by default, and existing installations get it switched on once. It can be switched off in Preferences.
 * **Going back to 0.7 keeps your sessions.** The new format lives under its own key and the old key keeps a mirror that 0.7 opens. Only the history of the extra tabs is left behind.
 
@@ -31,7 +32,7 @@ Earlier versions are listed at https://github.com/OrdinumTeam/cialai-platform/tr
 | Fedora, openSUSE and derivatives | `Cialai_x86_64.rpm` |
 | Other Linux distributions | `Cialai_amd64.AppImage` |
 
-The phone apps are unchanged in this preview. `Cialai_android_universal.apk` on the website stays at 0.7.0, and the iPhone app stays on build 21, on TestFlight and in App Store review.
+The phone apps follow this version. `Cialai_android_universal.apk` 0.8.0 is attached to this release and is on the website. The Google Play and App Store versions arrive after each store reviews them. The Android app also stops crashing when it comes back from the background too quickly with a computer connected.
 
 ### Install
 

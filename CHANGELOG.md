@@ -85,6 +85,7 @@ Version 1.0.0 has not been published. Signed installers, native mobile archives,
 * The phone page shows the same tabs as pills and swiping the terminal sideways changes tab. The native Projects list and the local notices carry the terminal they refer to
 * A short sound plays when a terminal delivers an answer, asks for approval or fails out of view: in another tab, in another session or with another app in front. Preferences gained an Alerts section with a master switch, one switch per kind, volume and a button to hear each sound. On the phone the sound starts off
 * The mobile apps read the pairing code as a link, `https://cialai.com.br/p#…`, through Universal Links on iOS and App Links on Android, so the system camera opens Cialai on the confirmation screen and sends people without the app to the store. A link never pairs by itself. The desktop pairing dialog opens on the QR the camera understands and offers the old QR for an app that has not updated yet
+* The pairing QR and the Broto QR are drawn by one component with the Cialai pixel mascot in the centre and the finder patterns in the brand colour. It is the same symbol as before, with medium error correction, and the selftest reader now corrects errors with Reed-Solomon and reads the brand QR back
 
 ### Changed
 
@@ -92,11 +93,16 @@ Version 1.0.0 has not been published. Signed installers, native mobile archives,
 * Sessions in the new format are stored under `cialai_terminals_v3`, and `cialai_terminals` keeps a version 2 mirror that 0.7 opens, with reconciliation when 0.7 changes it. Going back to 0.7 keeps the sessions; only the history of the extra tabs is lost
 * The exit of a terminal ended on request, from any client, carries `requested`, so the other clients no longer show it as a failure
 * `pty_spawn` takes an optional `restore`. Only reopening a disconnected terminal or a closed tab asks for the agent conversation; restarting a terminal and changing folder start clean, as before
+* A live shell that comes back on screen receives only the size it settles at. Switching sessions used to send two resizes to the shell every time, with the same final size
+* The first paint loads only the language in use, and the other languages load on demand
 
 ### Fixed
 
 * The history cleanup at start no longer runs after an incomplete read of the stored sessions, which could erase every terminal history
 * The QR reader of the app selftest picked the wrong QR version for some sizes drawn at 280 px
+* The Android app no longer crashes when it goes to the background and comes back quickly with a computer connected. Stopping the connection service before it reached the foreground ended the app
+* The phone no longer repeats the request to authorize a change on the computer after the person cancels it or after the connection drops and returns, and closing the tab in view no longer resizes the terminal on the computer by itself
+* The message for a pairing code that has already rotated no longer says only that pairing was cancelled on the computer
 
 ## 0.7.3 · 2026-12-09
 
