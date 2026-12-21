@@ -1033,6 +1033,7 @@ impl TerminalManager {
         cursor: CursorPosition,
         tag: &str,
         session: Option<&str>,
+        restore: bool,
         channel: Channel,
     ) -> Result<TerminalInfo, String> {
         self.spawn_configured(
@@ -1042,6 +1043,7 @@ impl TerminalManager {
             cursor,
             tag,
             session,
+            restore,
             SubscriberKey::Webview,
             channel,
         )
@@ -1056,10 +1058,11 @@ impl TerminalManager {
         cursor: CursorPosition,
         tag: &str,
         session: Option<&str>,
+        restore: bool,
         key: SubscriberKey,
         channel: Channel,
     ) -> Result<TerminalInfo, String> {
-        self.spawn_configured(cwd, cols, rows, cursor, tag, session, key, channel)
+        self.spawn_configured(cwd, cols, rows, cursor, tag, session, restore, key, channel)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1071,18 +1074,20 @@ impl TerminalManager {
         cursor: CursorPosition,
         tag: &str,
         session: Option<&str>,
+        restore: bool,
         key: SubscriberKey,
         channel: Channel,
     ) -> Result<TerminalInfo, String> {
         let prefs = self.prefs.get();
         let shell = platform::default_shell(&prefs);
         self.spawn_owned_with_spec(
-            cwd, cols, rows, cursor, tag, session, key, channel, &shell, &prefs,
+            cwd, cols, rows, cursor, tag, session, restore, key, channel, &shell, &prefs,
         )
     }
 
-    /// Terminal sem sessao dona, como antes das abas. So os testes abrem
-    /// assim; os comandos passam pela sessao pedida.
+    /// Terminal sem sessao dona, como antes das abas, que retoma o que a tag
+    /// guardou, como a reabertura. So os testes abrem assim; os comandos
+    /// passam pela sessao e pela marca pedidas.
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     fn spawn_for_with_spec(
@@ -1098,7 +1103,7 @@ impl TerminalManager {
         prefs: &Preferences,
     ) -> Result<TerminalInfo, String> {
         self.spawn_owned_with_spec(
-            cwd, cols, rows, cursor, tag, None, key, channel, shell, prefs,
+            cwd, cols, rows, cursor, tag, None, true, key, channel, shell, prefs,
         )
     }
 
@@ -1111,6 +1116,7 @@ impl TerminalManager {
         cursor: CursorPosition,
         tag: &str,
         session: Option<&str>,
+        restore: bool,
         key: SubscriberKey,
         channel: Channel,
         shell: &ShellSpec,
@@ -1317,9 +1323,13 @@ impl TerminalManager {
 
         let manager = self.clone();
         let pump_link = link.clone();
+        // So a reabertura de uma aba que o app perdeu, ou que a pessoa fechou,
+        // herda a conversa guardada. Sem `restore`, como ao reiniciar ou trocar
+        // de pasta, o shell nasce limpo e a conversa velha sai do disco aqui.
         let resume_record = self
             .journal
             .as_ref()
+            .filter(|_| restore)
             .and_then(|store| store.saved_agent(tag));
         self.lock().sessions.insert(
             id,
@@ -2439,7 +2449,19 @@ impl TerminalManager {
     /// a morte foi pedida.
     fn finish(&self, id: u32, code: i32, signal: Option<String>) -> (bool, bool) {
         self.metrics_epoch.fetch_add(1, Ordering::Relaxed);
-        let removed = self.lock().sessions.remove(&id);
+        // Reiniciar abre o shell novo da mesma tag antes de o velho terminar.
+        // O estado guardado passa a ser do novo, e o velho nao o reescreve.
+        let (removed, superseded) = {
+            let mut guard = self.lock();
+            let removed = guard.sessions.remove(&id);
+            let superseded = removed.as_ref().is_some_and(|session| {
+                guard
+                    .sessions
+                    .values()
+                    .any(|other| other.info.tag == session.info.tag)
+            });
+            (removed, superseded)
+        };
         let early = removed
             .as_ref()
             .map(|session| session.spawned_at.elapsed() < EARLY_EXIT_WINDOW)
@@ -2458,7 +2480,7 @@ impl TerminalManager {
             if let Some(store) = self
                 .journal
                 .as_ref()
-                .filter(|_| !self.closing.load(Ordering::SeqCst))
+                .filter(|_| !self.closing.load(Ordering::SeqCst) && !superseded)
             {
                 let (cols, rows) = session
                     .local_size
@@ -2565,11 +2587,13 @@ fn snapshot(
                     .or(retained),
             ),
             || {
+                // Um PTY que esta morrendo a pedido nao grava mais: o `finish`
+                // dele ou o shell novo da mesma tag decidem o estado.
                 !closing.load(Ordering::SeqCst)
-                    && lock(inner)
-                        .sessions
-                        .get(&id)
-                        .is_some_and(|session| session.info.pid == pid)
+                    && lock(inner).sessions.get(&id).is_some_and(|session| {
+                        session.info.pid == pid
+                            && session.exit_cause.load(Ordering::SeqCst) == EXIT_RUNNING
+                    })
             },
         );
         if closing.load(Ordering::SeqCst) {
@@ -5722,6 +5746,7 @@ echo 'recovered-fixture'
                 CursorPosition::default(),
                 tag,
                 session,
+                false,
                 SubscriberKey::Webview,
                 Channel::new(|_| Ok(())),
                 shell.spec(),
@@ -5804,6 +5829,7 @@ echo 'recovered-fixture'
                     CursorPosition::default(),
                     tag,
                     Some("s_sessao"),
+                    false,
                     SubscriberKey::Webview,
                     Channel::new(|_| Ok(())),
                     shell.spec(),
@@ -6401,6 +6427,7 @@ echo 'recovered-fixture'
                 CursorPosition::default(),
                 "t2",
                 None,
+                false,
                 sink,
             )
             .unwrap_err();
@@ -6921,6 +6948,276 @@ echo 'recovered-fixture'
                 "{agent}: shell que saiu sozinho nao deixa retomada"
             );
         }
+    }
+
+    /// Ambiente de um agente falso no shell de uma aba, com o registro da
+    /// conversa que a amostra real reconhece. Nada aqui le registro real.
+    struct AgentFixture {
+        _root: tempfile::TempDir,
+        home: PathBuf,
+        config: PathBuf,
+        agent: &'static str,
+        source: Arc<procs::FakeProcs>,
+        manager: TerminalManager,
+        shell: pty::TestShell,
+    }
+
+    impl AgentFixture {
+        fn new(agent: &'static str) -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path().canonicalize().unwrap();
+            let config = home.join(if agent == resume::CODEX {
+                ".codex"
+            } else {
+                ".claude"
+            });
+            std::fs::create_dir_all(config.join("sessions")).unwrap();
+            std::fs::create_dir_all(home.join("outra")).unwrap();
+            let source = Arc::new(procs::FakeProcs::default());
+            let manager = TerminalManager::with_environment(
+                Arc::new(|_| {}),
+                Arc::new(|_| {}),
+                PrefsState::new(Preferences::default()),
+                home.clone(),
+                source.clone(),
+            )
+            .with_journal(home.join("journal"));
+            Self {
+                _root: root,
+                home,
+                config,
+                agent,
+                source,
+                manager,
+                shell: pty::TestShell::isolated(),
+            }
+        }
+
+        fn open(
+            &self,
+            tag: &str,
+            cwd: &Path,
+            restore: bool,
+        ) -> (TerminalInfo, Receiver<InvokeResponseBody>) {
+            let (tx, rx) = channel::<InvokeResponseBody>();
+            let info = self
+                .manager
+                .spawn_owned_with_spec(
+                    cwd.to_str().unwrap(),
+                    80,
+                    24,
+                    CursorPosition::default(),
+                    tag,
+                    None,
+                    restore,
+                    SubscriberKey::Webview,
+                    Channel::new(move |body| {
+                        let _ = tx.send(body);
+                        Ok(())
+                    }),
+                    self.shell.spec(),
+                    &self.manager.prefs.get(),
+                )
+                .unwrap();
+            (info, rx)
+        }
+
+        /// Poe um agente com a conversa `uuid` no shell e roda a amostra.
+        fn run_agent(&self, info: &TerminalInfo, agent_pid: u32, uuid: &str) {
+            let shell_pid = info.pid.unwrap();
+            self.source.set_children(shell_pid, vec![agent_pid]);
+            self.source.set_info(procs::ProcInfo {
+                pid: shell_pid,
+                ..Default::default()
+            });
+            self.source.set_info(procs::ProcInfo {
+                pid: agent_pid,
+                ppid: shell_pid,
+                start_sec: 100,
+                ..Default::default()
+            });
+            self.source.set_cwd(agent_pid, self.home.to_string_lossy());
+            let program = if self.agent == resume::CODEX {
+                "codex"
+            } else {
+                "claude"
+            };
+            self.source.set_command(
+                agent_pid,
+                CommandLine {
+                    exe: program.into(),
+                    argv: vec![program.into()],
+                    env: Default::default(),
+                },
+            );
+            let (path, record) = if self.agent == resume::CODEX {
+                (
+                    self.config
+                        .join(format!("sessions/rollout-2026-10-16-{uuid}.jsonl")),
+                    serde_json::json!({"type":"session_meta","payload":{"id":uuid,"cwd":self.home}}),
+                )
+            } else {
+                (
+                    self.config.join(format!("sessions/{agent_pid}.json")),
+                    serde_json::json!({"pid":agent_pid,"sessionId":uuid,"cwd":self.home,"startedAt":100000,"kind":"interactive"}),
+                )
+            };
+            std::fs::write(&path, record.to_string()).unwrap();
+            self.source
+                .set_open_files(agent_pid, vec![path.to_string_lossy().into_owned()]);
+            self.sample();
+            let guard = self.manager.lock();
+            assert!(guard.sessions[&info.id].observed_agent.is_some());
+        }
+
+        fn sample(&self) {
+            snapshot(
+                &self.manager.inner,
+                self.manager.journal.as_deref().unwrap(),
+                &self.manager.commands,
+                &self.home,
+                self.source.as_ref(),
+                &self.manager.closing,
+            );
+        }
+
+        fn wait_exit(&self, info: &TerminalInfo, rx: &Receiver<InvokeResponseBody>) {
+            let mut queries = LaterCursorQueries::new("agent_fixture", &self.manager, info.id);
+            let (_, exit) = collect_until_exit(rx, &mut queries);
+            assert_eq!(exit.expect("fim do shell velho")["requested"], true);
+        }
+
+        /// Conversa no plano de retomada que o disco guarda para a tag.
+        fn saved_plan(&self, tag: &str) -> Option<String> {
+            self.manager
+                .saved(tag)
+                .and_then(|saved| saved.resume)
+                .map(|plan| plan.session_id)
+        }
+
+        /// Conversa que o shell vivo aceitaria retomar.
+        fn inherited(&self, info: &TerminalInfo) -> Option<String> {
+            self.manager.lock().sessions[&info.id]
+                .resume_record
+                .as_ref()
+                .map(|record| record.session_id.clone())
+        }
+    }
+
+    impl Drop for AgentFixture {
+        fn drop(&mut self) {
+            self.manager.kill_all_blocking();
+        }
+    }
+
+    // Fechar a aba e reabrir com ⇧⌘T retoma; reiniciar e trocar de pasta abrem
+    // um shell limpo, sem conversa velha no disco nem no shell novo, e so um
+    // agente novo aberto nele volta a ser guardado.
+    #[test]
+    fn reopening_keeps_while_restart_and_folder_change_forget_the_conversation() {
+        for agent in [resume::CLAUDE, resume::CODEX] {
+            let fixture = AgentFixture::new(agent);
+            let home = fixture.home.clone();
+            let ids = [
+                "12345678-1234-4234-8234-123456789abc",
+                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                "11111111-2222-3333-4444-555555555555",
+                "99999999-8888-4777-8666-555555555555",
+            ];
+
+            // Fechar e reabrir: a reabertura pede `restore`.
+            let (closed, rx) = fixture.open("t_fechada", &home, false);
+            fixture.run_agent(&closed, 920_000, ids[0]);
+            fixture.manager.kill(closed.id).unwrap();
+            fixture.wait_exit(&closed, &rx);
+            assert_eq!(fixture.saved_plan("t_fechada").as_deref(), Some(ids[0]));
+            let (reopened, _) = fixture.open("t_fechada", &home, true);
+            assert_eq!(
+                fixture.inherited(&reopened).as_deref(),
+                Some(ids[0]),
+                "{agent}: a aba reaberta retoma"
+            );
+
+            // Reiniciar com o shell velho terminando depois do novo nascer.
+            let (old, old_rx) = fixture.open("t_reiniciada", &home, false);
+            fixture.run_agent(&old, 920_001, ids[1]);
+            let (fresh, _) = fixture.open("t_reiniciada", &home, false);
+            fixture.manager.kill(old.id).unwrap();
+            fixture.wait_exit(&old, &old_rx);
+            assert_eq!(fixture.inherited(&fresh), None, "{agent}: reiniciar");
+            assert_eq!(
+                fixture.saved_plan("t_reiniciada"),
+                None,
+                "{agent}: reiniciar"
+            );
+            fixture.sample();
+            assert_eq!(fixture.saved_plan("t_reiniciada"), None, "{agent}: amostra");
+            // Um agente novo nesse shell volta a ser guardado.
+            fixture.run_agent(&fresh, 920_002, ids[3]);
+            assert_eq!(fixture.saved_plan("t_reiniciada").as_deref(), Some(ids[3]));
+
+            // Reiniciar com o shell velho ja encerrado.
+            let (old, old_rx) = fixture.open("t_depois", &home, false);
+            fixture.run_agent(&old, 920_003, ids[2]);
+            fixture.manager.kill(old.id).unwrap();
+            fixture.wait_exit(&old, &old_rx);
+            let (fresh, _) = fixture.open("t_depois", &home, false);
+            assert_eq!(fixture.inherited(&fresh), None, "{agent}: reiniciar depois");
+            assert_eq!(
+                fixture.saved_plan("t_depois"),
+                None,
+                "{agent}: reiniciar depois"
+            );
+
+            // Trocar de pasta: o shell novo nasce na outra pasta e limpo.
+            let (old, old_rx) = fixture.open("t_pasta", &home, false);
+            fixture.run_agent(&old, 920_004, ids[0]);
+            fixture.manager.kill(old.id).unwrap();
+            fixture.wait_exit(&old, &old_rx);
+            let (moved, _) = fixture.open("t_pasta", &home.join("outra"), false);
+            assert_eq!(fixture.inherited(&moved), None, "{agent}: trocar de pasta");
+            assert_eq!(
+                fixture.saved_plan("t_pasta"),
+                None,
+                "{agent}: trocar de pasta"
+            );
+        }
+    }
+
+    // Aba que o app perdeu ao fechar: reabrir retoma, e reiniciar ou trocar a
+    // pasta dela antes de reabrir esquece a conversa, sem `pty_kill` antes.
+    #[test]
+    fn a_tab_lost_with_the_app_forgets_its_conversation_unless_reopened() {
+        let fixture = AgentFixture::new(resume::CLAUDE);
+        let home = fixture.home.clone();
+        let store = fixture.manager.journal.clone().unwrap();
+        let record = resume::AgentSession {
+            agent: resume::CLAUDE.into(),
+            session_id: "12345678-1234-4234-8234-123456789abc".into(),
+            cwd: None,
+            config_dir: None,
+            profile_name: None,
+            args: vec![],
+            search_path: None,
+        };
+        for tag in ["t_relancada", "t_limpa", "t_movida"] {
+            store.write_meta(
+                &SavedMeta::sample(tag, home.to_str().unwrap(), 80, 24, Some(record.clone())),
+                || true,
+            );
+            assert!(fixture.saved_plan(tag).is_some());
+        }
+        let (relaunched, _) = fixture.open("t_relancada", &home, true);
+        assert_eq!(
+            fixture.inherited(&relaunched).as_deref(),
+            Some(record.session_id.as_str())
+        );
+        let (restarted, _) = fixture.open("t_limpa", &home, false);
+        assert_eq!(fixture.inherited(&restarted), None);
+        assert_eq!(fixture.saved_plan("t_limpa"), None);
+        let (moved, _) = fixture.open("t_movida", &home.join("outra"), false);
+        assert_eq!(fixture.inherited(&moved), None);
+        assert_eq!(fixture.saved_plan("t_movida"), None);
     }
 
     #[test]

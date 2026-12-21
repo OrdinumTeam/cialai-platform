@@ -1168,7 +1168,11 @@ function spawnOwner(terminal) {
   return terminal.id !== sessionId && validTag(sessionId) ? { session: sessionId } : {};
 }
 
-async function spawnSession(terminal) {
+// `restore` so na reabertura de um terminal desconectado, que o app perdeu ou
+// que a pessoa fechou: o Rust entrega ao shell a conversa guardada da tag.
+// Sem ele, como ao reiniciar ou trocar de pasta, o shell nasce limpo e a
+// conversa velha e esquecida.
+async function spawnSession(terminal, { restore = false } = {}) {
   if (terminal.spawning) return;
   const session = sessionOf(terminal);
   invalidateTerminalIdentity(terminal);
@@ -1191,7 +1195,7 @@ async function spawnSession(terminal) {
     terminal.outputChannel = channel;
     terminal.channelId = channel.id;
     const { cols, rows } = spawnSize(terminal);
-    const info = await invoke('pty_spawn', { cwd: session.cwd, cols, rows, ...spawnCursor(terminal.term), tag: terminal.id, ...spawnOwner(terminal), onOutput: channel });
+    const info = await invoke('pty_spawn', { cwd: session.cwd, cols, rows, ...spawnCursor(terminal.term), tag: terminal.id, ...spawnOwner(terminal), ...(restore ? { restore: true } : {}), onOutput: channel });
     // A aba fechou enquanto o shell abria: o PTY que acabou de nascer nao tem
     // mais dono e e encerrado, para a varredura nao trazer a aba de volta.
     if (!isLive(terminal) && info?.id != null) {
@@ -2968,7 +2972,7 @@ export async function reopen(id) {
     if (!isLive(terminal) || terminal.status === 'running' || terminal.spawning) return;
     if (!disconnected) terminal.term.write(`\r\n\x1b[2m${translate('terminal.session.reopened')}\x1b[0m\r\n`);
     terminal.attention = null;
-    await spawnSession(terminal);
+    await spawnSession(terminal, { restore: disconnected });
     if (saved?.resume?.command && terminal.status === 'running') await resumeAgent(terminal, saved.resume);
   } finally {
     terminal.reopening = false;

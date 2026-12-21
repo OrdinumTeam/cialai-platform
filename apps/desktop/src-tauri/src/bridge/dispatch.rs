@@ -197,6 +197,9 @@ pub(super) fn dispatch(
                 // Sessao dona da aba, opcional como no computador. O
                 // gerenciador confere o formato antes de abrir o shell.
                 let session: Option<String> = arg(&args, "session")?;
+                // Herdar a conversa guardada so com `true` explicito; qualquer
+                // outro tipo e recusado, e a ausencia abre o shell limpo.
+                let restore: Option<bool> = arg(&args, "restore")?;
                 terminals.spawn_for(
                     &cwd,
                     arg(&args, "cols")?,
@@ -204,6 +207,7 @@ pub(super) fn dispatch(
                     CursorPosition::from_client(arg(&args, "cursorRow")?, arg(&args, "cursorCol")?),
                     tag.as_deref().unwrap_or(""),
                     session.as_deref(),
+                    restore.unwrap_or(false),
                     conn.key(),
                     channel,
                 )?
@@ -396,6 +400,15 @@ mod tests {
             .is_err()
         );
         assert_eq!(arg::<Option<bool>>(&json!({}), "binary").unwrap(), None);
+        // `restore` do `pty_spawn`: so booleano; a ausencia abre o shell limpo.
+        assert_eq!(arg::<Option<bool>>(&json!({}), "restore").unwrap(), None);
+        assert_eq!(
+            arg::<Option<bool>>(&json!({"restore":true}), "restore").unwrap(),
+            Some(true)
+        );
+        for wrong in [json!("true"), json!(1), json!({}), json!([true])] {
+            assert!(arg::<Option<bool>>(&json!({ "restore": wrong }), "restore").is_err());
+        }
         assert_eq!(
             arg::<ChannelRef>(&json!({"onOutput":{"__channel__":5}}), "onOutput")
                 .unwrap()

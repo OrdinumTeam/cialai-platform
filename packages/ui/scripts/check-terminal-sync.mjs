@@ -342,6 +342,7 @@ test('desktop restores saved history and resumes the agent once the new shell is
   assert.equal(JSON.stringify(s.fixture.calls.find(call => call.cmd === 'pty_prune')?.args), JSON.stringify({ keep: ['lost-session'] }));
   const reopening = s.runtime.reopen('lost-session'); await settle();
   assert.equal(session.status, 'running');
+  assert.equal(s.fixture.calls.find(call => call.cmd === 'pty_spawn').args.restore, true, 'Reopening a lost terminal asks for its saved conversation');
   assert.equal(s.fixture.calls.some(call => call.cmd === 'pty_write'), false, 'Nothing is typed before the shell prints its prompt');
   s.fixture.calls.find(call => call.cmd === 'pty_spawn').args.onOutput.onmessage(new Uint8Array([36, 32]));
   await s.advance(10000); await reopening;
@@ -1136,6 +1137,7 @@ test('fechar aba mata o PTY, guarda na pilha e a lapide segura o evento atrasado
   const tag = s.runtime.openTerminal('mac-session'); await settle();
   const ptyId = s.runtime.getTerminal(tag).ptyId;
   assert.equal(s.runtime.getTerminal(tag).status, 'running');
+  assert.equal('restore' in spawnOf(s, tag), false, 'aba nova nasce limpa');
   // O Rust ainda lista o PTY por um tempo depois do kill.
   const original = s.fixture.invoke.bind(s.fixture);
   s.fixture.invoke = (cmd, args) => (cmd === 'pty_kill' ? (s.fixture.calls.push({ cmd, args }), Promise.resolve()) : original(cmd, args));
@@ -1164,11 +1166,34 @@ test('fechar aba mata o PTY, guarda na pilha e a lapide segura o evento atrasado
   const back = s.runtime.getTerminal(tag);
   assert.equal(back.status, 'running');
   assert.equal(spawnOf(s, tag).session, 'mac-session');
+  assert.equal(spawnOf(s, tag).restore, true, 'reabrir a aba fechada pede a conversa guardada');
   spawnOf(s, tag).onOutput.onmessage(new Uint8Array([36, 32]));
   await s.advance(10000);
   const resume = s.fixture.calls.filter((call) => call.cmd === 'pty_resume_agent' && !call.args.retry).map((call) => call.args);
   same(resume, [{ id: back.ptyId, tag, sessionId: conversation }], 'mesma chamada de retomada do Reabrir, com a tag da aba');
   assert.equal(s.runtime.reopenClosedTerminal('mac-session'), null, 'a pilha esvaziou');
+});
+
+test('reiniciar e trocar de pasta abrem o shell sem restore, com a aba desconectada ou viva', async () => {
+  const conversation = 'ef374958-11c4-4e44-8fce-000000000def';
+  const s = scenario({ saved: [{ id: 'lost-a', cwd: '/fixture/a', name: 'A' }, { id: 'lost-b', cwd: '/fixture/b', name: 'B' }] });
+  s.fixture.saved = Object.fromEntries(['lost-a', 'lost-b'].map((tag) => [tag, { tag, cwd: '/fixture/x', cols: 80, rows: 24, historyBytes: 0,
+    resume: { agent: 'Claude Code', sessionId: conversation, command: 'fixture-only', profileKey: 'claude' } }]));
+  await s.runtime.hydrate(); await settle();
+  assert.equal(s.runtime.getSession('lost-a').status, 'disconnected');
+  assert.equal(s.runtime.getSession('lost-b').status, 'disconnected');
+  await s.runtime.restart('lost-a'); await settle();
+  assert.equal(s.runtime.getSession('lost-a').status, 'running');
+  assert.equal('restore' in spawnOf(s, 'lost-a'), false, 'reiniciar a aba desconectada');
+  await s.runtime.changeDirectory('lost-b', '/fixture/nova'); await settle();
+  assert.equal(spawnOf(s, 'lost-b').cwd, '/fixture/nova');
+  assert.equal('restore' in spawnOf(s, 'lost-b'), false, 'trocar a pasta da aba desconectada');
+  await s.runtime.restart('lost-a'); await settle();
+  await s.runtime.changeDirectory('lost-b', '/fixture/outra'); await settle();
+  const spawns = s.fixture.calls.filter((call) => call.cmd === 'pty_spawn');
+  assert.equal(spawns.length, 4);
+  assert.equal(spawns.some((call) => 'restore' in call.args), false, 'com o shell vivo, o mesmo');
+  assert.equal(s.fixture.calls.some((call) => call.cmd === 'pty_resume_agent'), false);
 });
 
 test('a pilha de abas fechadas guarda ate 10 e esquece o historico da que sai', async () => {

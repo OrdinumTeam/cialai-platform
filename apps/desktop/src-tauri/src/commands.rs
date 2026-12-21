@@ -255,7 +255,10 @@ pub fn window_grow(window: WebviewWindow) -> bool {
 /// sessao chega pelo mesmo canal como JSON `{"type":"exit"}`. `tag` e o
 /// identificador estavel da sessao no frontend. `session`, opcional, e a
 /// sessao dona quando o terminal e uma aba: nasce com o PTY e segue a regra de
-/// tag. Fora da thread principal:
+/// tag. `restore`, opcional, so vale `true` na reabertura de uma aba que o app
+/// perdeu ou que a pessoa fechou: o shell herda a conversa guardada da tag.
+/// Sem ele, como ao reiniciar ou trocar de pasta, a conversa velha e
+/// esquecida. Fora da thread principal:
 /// abrir o shell faz fork e exec e espera o exec numa leitura de pipe, que
 /// pode levar segundos sob pressao de memoria, e reabrir varias sessoes de
 /// uma vez somava essa espera com a janela parada.
@@ -270,6 +273,7 @@ pub fn pty_spawn(
     cursor_col: Option<u16>,
     tag: Option<String>,
     session: Option<String>,
+    restore: Option<bool>,
     on_output: Channel,
 ) -> Result<TerminalInfo, String> {
     terminals.spawn(
@@ -279,6 +283,7 @@ pub fn pty_spawn(
         CursorPosition::from_client(cursor_row, cursor_col),
         tag.as_deref().unwrap_or(""),
         session.as_deref(),
+        restore.unwrap_or(false),
         on_output,
     )
 }
