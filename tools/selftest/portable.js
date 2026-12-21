@@ -54,6 +54,18 @@ export const NETWORK_READY_STATES = Object.freeze(['pairable', 'accessible']);
 export const NETWORK_FIELDS = Object.freeze(['desktopName', 'keepAwakeWhilePaired', 'requireApproval']);
 export const PAIR_QR_PREFIX = 'CIALAI2.';
 export const PAIR_QR_MS = 20000;
+const PAIR_QR_PAYLOAD = new RegExp(`^${PAIR_QR_PREFIX.replace('.', '\\.')}[A-Za-z0-9_-]+$`);
+
+// Payload `CIALAI2.` lido do QR no formato do diálogo, ou nulo quando o texto
+// não tem a forma exata: no texto puro é o próprio payload, em base64url; no
+// link, pela decisão 083, é o prefixo de `tunnel-model.js` seguido do payload.
+export function pairQrPayload(text, mode, linkPrefix) {
+  const value = String(text ?? '');
+  let payload = value;
+  if (mode === 'link') payload = linkPrefix && value.startsWith(linkPrefix) ? value.slice(linkPrefix.length) : '';
+  else if (mode !== 'text') payload = '';
+  return PAIR_QR_PAYLOAD.test(payload) ? payload : null;
+}
 // Ids de diagnostics.run no contrato v2 do sidecar.
 export const DIAGNOSTIC_CHECKS = 11;
 export const DIAGNOSTICS_MS = 30000;

@@ -13,6 +13,7 @@ import { fs, shellQuote } from '../../packages/ui/src/terminals/files.js';
 import { invoke } from '../../packages/ui/src/lib/native.js';
 import { platform } from '../../packages/ui/src/lib/platform.js';
 import { translate } from '../../packages/ui/src/desktop/i18n.js';
+import { PAIR_LINK_PREFIX, PAIR_QR_MODES } from '../../packages/ui/src/desktop/tunnel-model.js';
 import {
   DIAGNOSTIC_CHECKS,
   DIAGNOSTICS_MS,
@@ -24,6 +25,7 @@ import {
   noiseFixtures,
   PAIR_QR_MS,
   PAIR_QR_PREFIX,
+  pairQrPayload,
   progressPattern,
   PTY_ATTEMPTS,
   PTY_MARKER,
@@ -415,8 +417,31 @@ async function run() {
       if (!dialog?.textContent.includes(translate('desktop.action.pairPhone'))) throw new Error('o QR não está no diálogo Vincular celular');
       const box = canvas.getBoundingClientRect();
       if (box.width < 200 || box.height < 200 || getComputedStyle(canvas).visibility !== 'visible') throw new Error('o QR não ficou visível no diálogo');
-      const qr = await until(() => readQr(canvas), 'um QR legível no canvas', PAIR_QR_MS);
-      if (!qr.text.startsWith(PAIR_QR_PREFIX)) throw new Error(`o texto do QR não começa com ${PAIR_QR_PREFIX}`);
+      // O diálogo abre no formato padrão e oferece o outro. O roteiro lê o QR
+      // no formato em que ele abriu, troca, volta e confere que os dois levam
+      // o mesmo payload. Um giro no meio troca o código, então vale o payload
+      // lido antes ou depois da troca, nunca um terceiro.
+      const qrMode = () => dialog.querySelector('.mac-pair')?.dataset.qrMode;
+      const opened = qrMode();
+      if (!PAIR_QR_MODES.includes(opened)) throw new Error('o diálogo não diz o formato do QR');
+      const other = PAIR_QR_MODES.find((mode) => mode !== opened);
+      const readMode = (mode) => until(() => {
+        const current = dialog.querySelector('.mac-pair__qr canvas');
+        const read = qrMode() === mode && current ? readQr(current) : null;
+        return read && pairQrPayload(read.text, mode, PAIR_LINK_PREFIX) ? read : null;
+      }, `um QR legível no formato ${mode}`, PAIR_QR_MS);
+      const switchTo = async (mode) => {
+        const button = await until(() => dialog.querySelector('.mac-pair__mode'), 'a troca de formato do QR', PAIR_QR_MS);
+        button.click();
+        return readMode(mode);
+      };
+      const qr = await readMode(opened);
+      const switched = await switchTo(other);
+      const back = await switchTo(opened);
+      const before = pairQrPayload(qr.text, opened, PAIR_LINK_PREFIX);
+      const after = pairQrPayload(back.text, opened, PAIR_LINK_PREFIX);
+      const crossed = pairQrPayload(switched.text, other, PAIR_LINK_PREFIX);
+      if (crossed !== before && crossed !== after) throw new Error(`o QR em ${other} não leva o mesmo payload do QR em ${opened}`);
       const reserveTitle = translate('desktop.access.reserve');
       const row = [...dialog.querySelectorAll('.mac-pair__reserve > div')].find((item) => item.querySelector('dt')?.textContent.trim() === reserveTitle);
       if (!row) throw new Error('a linha da conexão de reserva não apareceu');
@@ -427,7 +452,7 @@ async function run() {
       const notice = Boolean(dialog.querySelector('.mac-pair__notice'));
       if (notice === ready) throw new Error(ready ? 'o aviso da reserva continuou com a reserva pronta' : 'faltou o aviso de que outra rede espera a reserva');
       if (dialog.querySelector('input, select, textarea')) throw new Error('o diálogo pediu dados');
-      return `QR versão ${qr.version} nível ${qr.level} com ${qr.text.length} caracteres começando com ${PAIR_QR_PREFIX}; ${reserveTitle}: ${reserve}`;
+      return `QR ${opened} versão ${qr.version} nível ${qr.level} com ${qr.text.length} caracteres e payload ${PAIR_QR_PREFIX}; QR ${other} versão ${switched.version} nível ${switched.level} com o mesmo payload; ${reserveTitle}: ${reserve}`;
     } finally {
       document.querySelector(`[role="dialog"] button[aria-label="${translate('shared.action.close')}"]`)?.click();
       await until(() => !document.querySelector('.mac-pair__qr'), 'o diálogo Vincular celular fechar', 5000).catch(() => {});

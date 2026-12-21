@@ -185,8 +185,21 @@ export function decodeModules(dark, size) {
   return { text: parseSegments(dataCodewords(dark, size, version, level, mask), version), version, level: LEVELS[level] };
 }
 
+// Linhas de tempo da linha e da coluna 6, que alternam entre os localizadores
+// começando escuras. Só o lado certo em módulos as amostra alternando inteiras.
+function timingMatches(dark, size) {
+  for (let index = 8; index < size - 8; index += 1) {
+    const expected = index % 2 === 0;
+    if (dark(6, index) !== expected || dark(index, 6) !== expected) return false;
+  }
+  return true;
+}
+
 // Amostra o centro de cada módulo de uma imagem RGBA com fundo claro, como a
-// de `getImageData`. O tamanho vem da largura do localizador superior esquerdo.
+// de `getImageData`. A largura do localizador superior esquerdo dá uma
+// estimativa da versão; como a biblioteca `qrcode` usa escala fracionária, o
+// localizador medido em pixels inteiros erra a versão por uma ou duas, então
+// as vizinhas também são tentadas e vale a que tem as linhas de tempo certas.
 export function modulesFromImage({ data, width, height }) {
   const darkPixel = (x, y) => {
     const index = (y * width + x) * 4;
@@ -209,12 +222,17 @@ export function modulesFromImage({ data, width, height }) {
   let finder = 0;
   while (left + finder <= right && darkPixel(left + finder, top)) finder += 1;
   const span = right - left + 1;
-  const version = Math.round((span / (finder / 7) - 17) / 4);
-  const size = 17 + version * 4;
-  if (version < 1 || version > 40 || Math.abs((bottom - top + 1) - span) > span / size) throw new Error('o canvas não parece um QR reto');
-  const pitch = span / size;
-  const dark = (row, col) => darkPixel(Math.min(right, left + Math.floor((col + 0.5) * pitch)), Math.min(bottom, top + Math.floor((row + 0.5) * pitch)));
-  return { dark, size };
+  const estimate = Math.round((span / (finder / 7) - 17) / 4);
+  for (const offset of [0, -1, 1, -2, 2, -3, 3]) {
+    const version = estimate + offset;
+    if (version < 1 || version > 40) continue;
+    const size = 17 + version * 4;
+    if (Math.abs((bottom - top + 1) - span) > span / size) continue;
+    const pitch = span / size;
+    const dark = (row, col) => darkPixel(Math.min(right, left + Math.floor((col + 0.5) * pitch)), Math.min(bottom, top + Math.floor((row + 0.5) * pitch)));
+    if (timingMatches(dark, size)) return { dark, size };
+  }
+  throw new Error('o canvas não parece um QR reto');
 }
 
 export function decodeImage(image) {
