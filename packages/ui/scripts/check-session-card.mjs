@@ -56,9 +56,12 @@ const bundle = await build({
 // e a primeira e outra conversa na mesma pasta, que o card nao pode mostrar.
 const CWD = '/fixture/projeto';
 const NOW = Date.now();
+// A amostra padrão nasce na hora de cada prova, e não na carga do arquivo:
+// com a máquina carregada, uma amostra da carga envelhecia até a prova rodar
+// e o card deixava de contar a saída como recente.
 const OWN = { sessionId: 'demo', cwd: CWD, model: 'Fable 5.1', effort: 'max', contextUsedPercent: 42, costUsd: 1.83 };
 const OTHER = { sessionId: 'other', cwd: CWD, model: 'Opus 5.5', contextUsedPercent: 82, costUsd: 1005 };
-function sample({ status = 'running', agentTurn = null, outputAgeMs = null, cpuPercent = 12.5, sampleAt = NOW - 300, evidenceSince = NOW - 60_000, agentSessionId = 'demo', sessions = [OTHER, OWN] } = {}) {
+function sample({ status = 'running', agentTurn = null, outputAgeMs = null, cpuPercent = 12.5, sampleAt = Date.now() - 300, evidenceSince = NOW - 60_000, agentSessionId = 'demo', sessions = [OTHER, OWN] } = {}) {
   return {
     id: 'fixture', name: 'projeto', status, cwd: CWD, pinned: false, color: null, subtitle: null,
     lastOutputAt: 0, jobStartedAt: null, attention: null,
