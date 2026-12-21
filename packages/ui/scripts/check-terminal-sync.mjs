@@ -1792,3 +1792,36 @@ test('sessao fechada em outro cliente fica encerrada como na 0.7.3, sem cara de 
   assert.equal(terminalState(terminal), 'error');
   assert.equal(s.fixture.alerts.length, 1);
 });
+
+// Na troca de sessão o WKWebView mede o painel uma coluna mais estreito antes
+// de assentar. O shell vivo que volta à tela não recebe essa medida de
+// passagem: o PTY só vê a medida do fim do prazo, e só quando ela mudou.
+test('a live shell back on screen sends only the settled size to its PTY', async () => {
+  const s = scenario();
+  await s.runtime.hydrate(); await settle();
+  const one = s.runtime.openSession('/fixture/um'); await settle();
+  const two = s.runtime.openSession('/fixture/dois'); await settle();
+  await s.advance(500);
+  const shell = s.runtime.getTerminal(one);
+  assert.equal(shell.status, 'running');
+  const show = async (id) => { s.runtime.hostTerminal(id, host()); await settle(); };
+  await show(one); await s.advance(500);
+  await show(two); await s.advance(500);
+  const resizes = () => s.fixture.calls.filter(call => call.cmd === 'pty_resize' && call.args.id === shell.ptyId).map(call => call.args);
+  const before = resizes().length;
+  const { cols, rows } = shell.term;
+  for (let round = 0; round < 5; round += 1) {
+    await show(one);
+    shell.term.resize(cols - 1, rows); shell.term.resize(cols, rows);
+    await s.advance(500);
+    await show(two); await s.advance(500);
+  }
+  assert.equal(resizes().length, before, 'cinco voltas à tela com medida de passagem não vão ao PTY');
+  await show(one);
+  shell.term.resize(cols - 10, rows);
+  assert.equal(resizes().length, before, 'a medida espera o prazo de assentar');
+  await s.advance(500);
+  assert.equal(JSON.stringify(resizes().slice(before)), JSON.stringify([{ id: shell.ptyId, cols: cols - 10, rows }]), 'a medida que mudou de verdade chega ao PTY');
+  shell.term.resize(cols, rows);
+  assert.equal(JSON.stringify(resizes().slice(before).at(-1)), JSON.stringify({ id: shell.ptyId, cols, rows }), 'fora do prazo o redimensionamento vai na hora');
+});

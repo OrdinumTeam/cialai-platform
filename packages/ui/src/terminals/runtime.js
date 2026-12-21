@@ -115,6 +115,9 @@ export const CLOSED_TERMINALS_LIMIT = 10;
 const ACK_THRESHOLD = 32 * 1024;
 const ACK_DELAY_MS = 100;
 const FIT_DEBOUNCE_MS = 50;
+// Shell vivo que volta à tela passa por medidas de passagem enquanto o layout
+// assenta. Neste prazo o PTY espera e recebe só a medida que ficou.
+const HOST_SETTLE_MS = 200;
 // Metricas e uso do plano seguem o ritmo de cadence.js: 2 s com a secao
 // visivel, 6 s em segundo plano e mais espacado no modo ocioso. O uso do plano
 // e lido junto das metricas enquanto ha um agente rodando, para o numero
@@ -947,6 +950,7 @@ function createTerminalRecord(session, { id, title = '', customTitle = false, ag
     if (terminal.applyingView) return;
     if (terminal.ptyId == null || terminal.status !== 'running') return;
     if (isTauri()) {
+      if (terminal.hostHold) return;
       terminal.viewport?.track({ cols, rows });
       invoke('pty_resize', { id: terminal.ptyId, cols, rows }).catch(() => {});
     } else terminal.viewport?.resize({ cols, rows }).catch(() => {});
@@ -2833,6 +2837,7 @@ function disposeTerminal(terminal) {
   terminal.spawnToken = null;
   if (terminal.ackTimer) clearTimeout(terminal.ackTimer);
   if (terminal.fitTimer) clearTimeout(terminal.fitTimer);
+  if (terminal.hostHold) clearTimeout(terminal.hostHold.timer);
   if (terminal.activityTimer) clearTimeout(terminal.activityTimer);
   if (terminal.idleTimer) clearTimeout(terminal.idleTimer);
   if (terminal.reattachTimer) clearTimeout(terminal.reattachTimer);
@@ -2948,9 +2953,28 @@ function parkTerminalRecord(terminal) {
   terminal.host = null;
 }
 
+// Na troca de sessão o WKWebView mede o painel novo uma coluna mais estreito
+// antes de assentar, e o shell levava dois SIGWINCH a cada troca. O PTY fica
+// com a medida que tinha ao sair da tela e só recebe a do fim do prazo, se ela
+// mudou de verdade.
+function holdHostResize(terminal) {
+  if (terminal.hostHold) clearTimeout(terminal.hostHold.timer);
+  const { cols, rows } = terminal.hostHold || terminal.term;
+  const timer = setTimeout(() => {
+    terminal.hostHold = null;
+    if (terminal.ptyId == null || terminal.status !== 'running') return;
+    const { cols: nextCols, rows: nextRows } = terminal.term;
+    if (nextCols === cols && nextRows === rows) return;
+    terminal.viewport?.track({ cols: nextCols, rows: nextRows });
+    invoke('pty_resize', { id: terminal.ptyId, cols: nextCols, rows: nextRows }).catch(() => {});
+  }, HOST_SETTLE_MS);
+  terminal.hostHold = { cols, rows, timer };
+}
+
 function hostTerminalRecord(terminal, element) {
   // Ja na tela, a pessoa pode ter subido a vista: vale a posicao de agora.
   if (terminal.host && !terminal.tailRender) terminal.followTail = atTail(terminal.term);
+  if (isTauri() && terminal.host !== element && terminal.status === 'running' && terminal.ptyId != null) holdHostResize(terminal);
   if (state.hostedId && state.hostedId !== terminal.id) {
     const previous = state.terminals.get(state.hostedId);
     if (previous) parkTerminalRecord(previous);
