@@ -136,6 +136,37 @@ try {
       if (capture) await shot(`${name}-narrow`);
       await page.setViewportSize(WINDOW);
     };
+    // Na janela padrão, de 620 por 640, a tela do QR cabe inteira: o botão de
+    // formato e o Cancelar ficam à vista sem rolar. Encolhida a 360 px, rolar
+    // é aceitável, mas o Cancelar continua alcançável.
+    const settled = () => page.waitForFunction(() => document.getAnimations().filter((item) => item.animationName === 'brotoRise').every((item) => item.playState === 'finished'));
+    const box = (selector) => page.locator(selector).evaluate((el) => { const rect = el.getBoundingClientRect(); return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }; });
+    // Um pixel de tolerância para o arredondamento da posição de rolagem.
+    const inside = (rect, view) => rect.top >= -1 && rect.left >= -1 && rect.bottom <= view.height + 1 && rect.right <= view.width + 1;
+    const fitsWindow = async (name) => {
+      await settled();
+      const view = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, scroll: document.documentElement.scrollHeight, scrolled: scrollY }));
+      const cancel = await box('[data-broto-action="qr-cancel"]');
+      const format = await box('[data-broto-action="qr-format"]');
+      const detail = JSON.stringify({ view, cancel, format });
+      assert.ok(view.scroll <= view.height && view.scrolled === 0, `${name}: rolagem vertical em 620 por 640 ${detail}`);
+      assert.ok(inside(cancel, view), `${name}: o Cancelar fica fora da janela de 620 por 640 ${detail}`);
+      assert.ok(inside(format, view), `${name}: o botão de formato fica fora da janela de 620 por 640 ${detail}`);
+      await page.setViewportSize(NARROW);
+      // Rola e mede depois de um quadro, quando a janela já tem a largura nova.
+      const frame = 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))';
+      const reach = await page.locator('[data-broto-action="qr-cancel"]').evaluate(async (el, wait) => {
+        await (0, eval)(wait);
+        el.scrollIntoView({ block: 'nearest' });
+        await (0, eval)(wait);
+        const rect = el.getBoundingClientRect();
+        return { view: { width: innerWidth, height: innerHeight }, cancel: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right } };
+      }, frame);
+      assert.equal(reach.view.width, NARROW.width);
+      assert.ok(inside(reach.cancel, reach.view), `${name}: o Cancelar não se alcança em 360 px ${JSON.stringify(reach)}`);
+      await page.evaluate(() => scrollTo(0, 0));
+      await page.setViewportSize(WINDOW);
+    };
 
     // Conectar: o QR é a ação principal e o código colado continua ali.
     await page.locator('[data-broto-action="qr"]').waitFor();
@@ -182,6 +213,7 @@ try {
     assert.equal(await text('.broto-qr__mode'), t('broto.qr.useText'));
     assert.ok(!(await page.content()).includes(payload), 'o payload só existe no desenho');
     await shot('qr-link');
+    await fitsWindow('qr-link');
     await page.locator('.broto-qr__mode').click();
     await page.locator('[data-broto-qr-stage="showing"][data-qr-mode="text"]').waitFor();
     await page.waitForFunction(() => document.querySelector('.broto-qr canvas')?.dataset.qrVersion);
@@ -192,6 +224,7 @@ try {
     assert.equal(await page.locator('.broto-qr__link-note').count(), 0);
     assert.equal(await text('.broto-qr__mode'), t('broto.qr.useLink'));
     await shot('qr-text');
+    await fitsWindow('qr-text');
     await fits('qr-text');
     await page.locator('.broto-qr__mode').click();
     await page.locator('[data-broto-qr-stage="showing"][data-qr-mode="link"]').waitFor();
@@ -301,7 +334,7 @@ try {
     for (const method of QR_METHODS) assert.ok(used.includes(method), `o teste não exercitou ${method}`);
 
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ passed: true, locale, scheme, checks: ['allowlist and params', 'connect keeps the code path', 'begin failure', 'busy only on the QR button', 'brand QR reads as the link and as plain text', 'reopening returns to the link', 'countdown to 00:00', 'cancel', 'digits field', 'misses with attempts left', 'approving', 'done returns to the monitor', 'three misses', 'reason texts', 'new QR and back', 'narrow window'], screenshots }));
+    console.log(JSON.stringify({ passed: true, locale, scheme, checks: ['allowlist and params', 'connect keeps the code path', 'begin failure', 'busy only on the QR button', 'brand QR reads as the link and as plain text', 'whole QR screen in the 620 by 640 window', 'reopening returns to the link', 'countdown to 00:00', 'cancel', 'digits field', 'misses with attempts left', 'approving', 'done returns to the monitor', 'three misses', 'reason texts', 'new QR and back', 'narrow window'], screenshots }));
     await page.close();
   }
 } finally {

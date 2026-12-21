@@ -161,11 +161,13 @@ function QrShowScreen({ qr, busy, failed, onCancel }) {
     <p className="broto-lead">{t(linkMode ? 'broto.qr.linkInstruction' : 'broto.qr.instruction')}</p>
     {linkMode && <p className="broto-note broto-qr__link-note">{t('broto.qr.linkNotice', { version: BROTO_LINK_APP_VERSION })}</p>}
     <QrCanvas text={brotoQrText(qr.payload, mode)} expired={expired} />
-    {!expired && <button type="button" className="broto-btn broto-qr__mode" data-broto-action="qr-format" onClick={() => setMode(linkMode ? 'text' : 'link')}>{t(linkMode ? 'broto.qr.useText' : 'broto.qr.useLink')}</button>}
     <p className="broto-qr__timer" role="timer"><span>{t('broto.qr.remaining')}</span><strong>{clock}</strong></p>
     <p className="broto-qr__status" role="status"><i aria-hidden="true" />{t('broto.qr.searching')}</p>
     {failed && <p className="broto-note is-error" role="alert">{t('broto.actionFailed')}</p>}
+    {/* A troca de formato divide a linha com o Cancelar, para a tela caber
+        inteira na janela padrão de 620 por 640. */}
     <div className="broto-form__actions">
+      {!expired && <button type="button" className="broto-btn broto-qr__mode" data-broto-action="qr-format" onClick={() => setMode(linkMode ? 'text' : 'link')}>{t(linkMode ? 'broto.qr.useText' : 'broto.qr.useLink')}</button>}
       <button type="button" className="broto-btn" data-broto-action="qr-cancel" disabled={busy} onClick={onCancel}>{t('broto.cancel')}</button>
     </div>
   </section>;
@@ -359,7 +361,7 @@ export function BrotoMonitor() {
     : status.state === 'waiting' ? <WaitingScreen status={status} busy={busy} failed={failed === 'disconnect'} onCancel={() => run('disconnect')} />
     : linked ? <MonitorScreen status={status} busy={busy} failed={Boolean(failed)} onRun={run} />
     : <ConnectScreen pending={pending} failed={failed === 'connect'} qrFailed={failed === 'qr.begin'} serviceError={status.error} onConnect={pairing => run('connect', { pairing })} onQr={() => run('qr.begin')} onEdit={() => setFailed(null)} />;
-  return <main className={`broto ${linked && !unreachable ? 'is-linked' : ''}`}>{screen}</main>;
+  return <main className={`broto ${linked && !unreachable ? 'is-linked' : ''} ${screen?.type === QrFlow ? 'is-qr' : ''}`}>{screen}</main>;
 }
 
 // O catálogo do idioma em uso chega antes da primeira pintura; sem ele em 1,5 s,

@@ -136,18 +136,19 @@ button{font:inherit}
 /* O QR fica sempre em fundo branco, também no tema escuro, como no pareamento
    do celular no Cialai: a câmera precisa de contraste e de margem clara. */
 @keyframes brotoPulse{0%,100%{opacity:1}50%{opacity:.3}}
+.broto.is-qr{padding-top:24px;padding-bottom:24px}
 .broto-screen--qr{text-align:center}
-.broto-qr{width:fit-content;margin:24px auto 0;padding:8px;border-radius:18px;background:#fff;box-shadow:0 0 0 1px var(--separator)}
+.broto-qr{width:fit-content;margin:16px auto 0;padding:8px;border-radius:18px;background:#fff;box-shadow:0 0 0 1px var(--separator)}
 .broto-qr canvas{display:block;width:280px;height:280px;border-radius:12px;background:#fff;image-rendering:pixelated}
 .broto-qr.is-expired canvas{opacity:.2}
-.broto-qr__link-note{margin-top:6px}
-.broto-btn.broto-qr__mode{display:flex;margin:10px auto 0;height:28px;padding:0 12px;background:transparent;color:var(--label-2);font-size:12.5px}
+.broto-screen>.broto-qr__link-note{margin-top:8px}
+.broto-btn.broto-qr__mode{padding:0 12px;background:transparent;color:var(--label-2);font-size:12.5px}
 .broto-btn.broto-qr__mode:hover{background:var(--surface-2);color:var(--label)}
-.broto-qr__timer{display:flex;justify-content:center;align-items:baseline;gap:8px;margin-top:16px;color:var(--label-2);font-size:12.5px}
+.broto-qr__timer{display:flex;justify-content:center;align-items:baseline;gap:8px;margin-top:12px;color:var(--label-2);font-size:12.5px}
 .broto-qr__timer strong{color:var(--label);font:600 15px var(--font-mono);font-variant-numeric:tabular-nums}
 .broto-qr__status{display:flex;justify-content:center;align-items:center;gap:8px;margin-top:6px;color:var(--label-3);font-size:12px}
 .broto-qr__status i{width:6px;height:6px;flex:none;border-radius:50%;background:var(--accent);animation:brotoPulse 1.6s var(--ease) infinite}
-.broto-screen--qr .broto-form__actions{justify-content:center}
+.broto-screen--qr .broto-form__actions{justify-content:center;margin-top:16px}
 
 /* Os quatro números do celular, grandes e espaçados, num campo só. */
 .broto-digits-field{width:100%;height:56px;padding:0 0 0 .5em;border:1px solid transparent;border-radius:var(--radius-control);outline:0;background:var(--field);color:var(--label);font:600 30px/1 var(--font-mono);letter-spacing:.5em;text-align:center;font-variant-numeric:tabular-nums;transition:background-color var(--fast) var(--ease),border-color var(--fast) var(--ease),box-shadow var(--fast) var(--ease)}
@@ -210,6 +211,8 @@ button{font:inherit}
   .broto{padding:28px 20px}
   .broto h1{font-size:21px}
   .broto-form__actions .broto-btn{flex:1}
+  .broto-screen--qr .broto-form__actions{flex-wrap:wrap}
+  .broto-screen--qr .broto-qr__mode{flex-basis:100%}
   .broto-choice{flex-direction:column;align-items:stretch;gap:12px}
   .broto-monitor{padding:22px 20px 16px}
   .broto-monitor__head{grid-template-columns:auto minmax(0,1fr)}

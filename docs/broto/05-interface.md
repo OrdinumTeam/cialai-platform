@@ -88,7 +88,7 @@ A janela segue o visual do Cialai: a mesma fonte, os mesmos neutros, o mesmo ros
 | Serviço | Quando o serviço não responde, o motivo e o botão Instalar e iniciar serviço, no lugar do campo de código. Durante a instalação, uma barra de progresso e o aviso de responder às janelas de permissão e senha do sistema. Numa conta de administrador do Windows, o UAC pede consentimento e o serviço roda como administrador |
 | Conectar | Primeiro Ligar pelo celular, com o botão Mostrar QR. Abaixo, em Ou cole um código, um campo de uma linha, em fonte monoespaçada, para colar o código, com o botão Colar dentro dele, que no Windows lê a área de transferência pelo sistema para o WebView2 não pedir permissão, e o botão Ligar, que só acende com um texto no formato de código de Broto |
 | Aguardando | O nome do hospedeiro, os quatro dígitos para conferir com a lista Brotos ligando e o botão Cancelar |
-| Ligar pelo celular | O QR, o tempo que falta, o aviso de que procura o computador na rede local e pelo Tor, e Cancelar |
+| Ligar pelo celular | A instrução, o aviso do app 0.8.0 no QR em link, o QR, o tempo que falta, o aviso de que procura o computador na rede local e pelo Tor, e numa linha só a troca de formato e Cancelar. Na janela padrão, de 620 por 640, tudo cabe sem rolar |
 | Confira os números | O campo dos quatro números que o celular mostra, as tentativas que restam e Confirmar |
 | Confirme no celular | Os números conferiram e falta Confirmar no celular, com Cancelar |
 | O Broto não foi ligado | O motivo: QR vencido, recusa no celular, três números errados ou recusa do computador, com Mostrar QR novo e Voltar |
