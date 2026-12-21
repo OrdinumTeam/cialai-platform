@@ -19,6 +19,8 @@ const CODES = {
   Escape: ['Escape', 'Escape'],
   ArrowUp: ['ArrowUp', 'ArrowUp'],
   ArrowDown: ['ArrowDown', 'ArrowDown'],
+  // No WebKitGTK, Shift com Tab chega com key 'Unidentified' e code 'Tab'.
+  Tab: ['Tab', 'Tab'],
 };
 
 const MAC_KEYS = { Comma: ',', Equal: '+', Minus: '−', BracketLeft: '[', BracketRight: ']', Backspace: '⌫', Delete: '⌦', Insert: 'Insert', Enter: '↩', Escape: 'esc', ArrowUp: '↑', ArrowDown: '↓' };

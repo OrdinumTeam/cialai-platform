@@ -33,6 +33,8 @@ test('no Linux e no Windows: Ctrl Tab e Ctrl Shift Tab andam; reabrir e aba por 
   for (const os of ['linux', 'windows']) {
     assert.equal(tabShortcutAction(ctrlTab, os), 'next', os);
     assert.equal(tabShortcutAction(ctrlShiftTab, os), 'previous', os);
+    // WebKitGTK entrega Shift com Tab sem o nome da tecla, só com o código.
+    assert.equal(tabShortcutAction(key({ key: 'Unidentified', code: 'Tab', ctrlKey: true, shiftKey: true }), os), 'previous', os);
     // Ctrl Shift T é a variante segura de ⌘T dentro do terminal: abre o menu
     // do mais, nunca reabre aba.
     assert.equal(tabShortcutAction(letter('t', { ctrlKey: true, shiftKey: true }), os), null, os);
