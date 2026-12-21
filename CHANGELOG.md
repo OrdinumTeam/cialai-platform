@@ -93,7 +93,7 @@ Version 1.0.0 has not been published. Signed installers, native mobile archives,
 * Sessions in the new format are stored under `cialai_terminals_v3`, and `cialai_terminals` keeps a version 2 mirror that 0.7 opens, with reconciliation when 0.7 changes it. Going back to 0.7 keeps the sessions; only the history of the extra tabs is lost
 * The exit of a terminal ended on request, from any client, carries `requested`, so the other clients no longer show it as a failure
 * `pty_spawn` takes an optional `restore`. Only reopening a disconnected terminal or a closed tab asks for the agent conversation; restarting a terminal and changing folder start clean, as before
-* A live shell that comes back on screen receives only the size it settles at. Switching sessions used to send two resizes to the shell every time, with the same final size
+* A live shell that comes back on screen receives only the size it settles at. Switching sessions used to send two resizes to the shell every time, with the same final size. Measured on macOS and Windows; on an emulated Linux the two resizes still arrive
 * The first paint loads only the language in use, and the other languages load on demand
 
 ### Fixed

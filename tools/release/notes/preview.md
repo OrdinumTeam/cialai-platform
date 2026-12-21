@@ -13,7 +13,7 @@ A session now holds several terminals in tabs, in the same folder, each with its
 * **Tabs on the phone.** The session screen shows the same tabs as pills, and swiping the terminal sideways changes tab.
 * **Alert sound.** A short sound plays when a terminal delivers an answer, asks for approval or fails in another tab, in another session or with another app in front. What is in view stays silent. Preferences gained an Alerts section with a master switch, one per kind, the volume and a button to hear each sound. On the phone the sound starts off.
 * **A QR the camera understands.** The mobile app also reads the pairing code as a link, so the system camera opens Cialai on the confirmation screen and sends people without the app to the store. A link never pairs by itself. On the computer the pairing dialog opens on the QR the camera understands, drawn with the Cialai pixel mascot in the centre, and offers the old QR for an app that has not updated yet.
-* **Idle terminals do no work.** A session with six idle tabs costs the same as a session with one, and switching sessions no longer resizes the shell that comes back on screen.
+* **Idle terminals do no work.** A session with six idle tabs costs the same as a session with one, and on macOS and Windows switching sessions no longer resizes the shell that comes back on screen.
 * **Approval by code is on.** Confirming each new phone is on by default, and existing installations get it switched on once. It can be switched off in Preferences.
 * **Going back to 0.7 keeps your sessions.** The new format lives under its own key and the old key keeps a mirror that 0.7 opens. Only the history of the extra tabs is left behind.
 
