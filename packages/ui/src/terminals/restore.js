@@ -28,6 +28,48 @@ export function restoredNotice(updatedAtMs, now = Date.now()) {
   return `\x1b[2m${text}\x1b[0m\r\n`;
 }
 
+// A volta ao estado padrao que o Rust poe no fim do historico termina
+// descendo ao pe da tela e quebrando a linha, para a linha seguinte nao cobrir
+// nada. Num historico curto isso abre um vao entre a ultima saida e o aviso,
+// e a quebra no pe empurra linhas para fora da vista. O replay tira essa
+// descida do fim e poe o cursor logo abaixo da ultima linha com algo
+// desenhado, que tambem nao cobre nada.
+const TAIL_JUMP = [0x1b, 0x5b, 0x39, 0x39, 0x39, 0x42, 0x0d, 0x0a];
+
+// Os bytes do historico sem a descida final, ou null quando ela nao esta la.
+export function withoutTailJump(bytes) {
+  const start = bytes.length - TAIL_JUMP.length;
+  if (start < 0) return null;
+  for (let index = 0; index < TAIL_JUMP.length; index += 1) {
+    if (bytes[start + index] !== TAIL_JUMP[index]) return null;
+  }
+  return bytes.subarray(0, start);
+}
+
+// Sequencia que leva o cursor ao inicio da linha seguinte a ultima linha da
+// tela com texto, fundo ou video reverso. Com a ultima linha da tela ocupada,
+// desce ao pe e quebra a linha, como a descida do Rust. Sem como ler a tela,
+// devolve a propria descida.
+export function belowLastDrawn(buffer, rows) {
+  if (typeof buffer?.getLine !== 'function' || !Number.isInteger(buffer.baseY) || !(rows > 0)) return '\x1b[999B\r\n';
+  let last = -1;
+  for (let row = rows - 1; row >= 0 && last < 0; row -= 1) {
+    if (drawn(buffer.getLine(buffer.baseY + row))) last = row;
+  }
+  return last + 1 < rows ? `\x1b[${last + 2};1H` : `\x1b[${rows};1H\r\n`;
+}
+
+function drawn(line) {
+  if (!line) return false;
+  if (line.translateToString(true) !== '') return true;
+  if (typeof line.getCell !== 'function') return false;
+  for (let column = 0; column < line.length; column += 1) {
+    const cell = line.getCell(column);
+    if (cell && (!cell.isBgDefault() || cell.isInverse())) return true;
+  }
+  return false;
+}
+
 // Tamanho do terminal quando o historico foi gravado, nos limites do PTY.
 export function savedSize(saved) {
   const cols = Number(saved?.cols);

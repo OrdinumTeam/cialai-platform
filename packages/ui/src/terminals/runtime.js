@@ -81,7 +81,7 @@ import { consumeOutput, beginReplay } from './replay.js';
 import { reattachDelay, resumeOffset, settledAttempt, shouldReattachOnPoll } from './reattach.js';
 import { OUTPUT_WINDOW_MS, deriveActivity } from './activity-state.js';
 import { untaggedOwner } from './pty-adoption.js';
-import { createResumeCoordinator, restoredNotice, savedSize, waitForPrompt } from './restore.js';
+import { belowLastDrawn, createResumeCoordinator, restoredNotice, savedSize, waitForPrompt, withoutTailJump } from './restore.js';
 import { installTerminalClipboard } from './clipboard.js';
 import { currentOs } from '../lib/keys.js';
 import { TerminalViewport } from './viewport.js';
@@ -1328,9 +1328,12 @@ function replayHistory(terminal, bytes, saved) {
   applyPtyMode(terminal);
   if (size) resizeRenderer(terminal, size);
   terminal.sizeHeld = Boolean(size);
-  return new Promise((resolve) => {
-    term.write(bytes);
-    term.write(restoredNotice(saved.updatedAtMs), () => {
+  // O aviso fica logo abaixo da ultima linha desenhada, e nao no pe da tela:
+  // num historico curto, as linhas ficam no alto e nenhuma sai da vista.
+  const body = withoutTailJump(bytes);
+  return new Promise((resolve) => term.write(body || bytes, () => {
+    const lead = body ? belowLastDrawn(term.buffer.active, term.rows) : '';
+    term.write(`${lead}${restoredNotice(saved.updatedAtMs)}`, () => {
       terminal.replaying = false;
       terminal.sizeHeld = false;
       if (size) resizeRenderer(terminal, current);
@@ -1341,7 +1344,7 @@ function replayHistory(terminal, bytes, saved) {
       if (terminal.host) settleTail(terminal);
       resolve();
     });
-  });
+  }));
 }
 
 // O ConPTY redesenha a tela quando o terminal ganha linhas, e o xterm que
@@ -3084,6 +3087,9 @@ export async function restart(id) {
   }
   terminal.term.write(`\r\n\x1b[2m${translate('terminal.session.terminalRestarted')}\x1b[0m\r\n`);
   terminal.attention = null;
+  // O shell novo nasce limpo, sem a conversa: a aba deixa de ser do agente
+  // que rodava nela. O nome dado pela pessoa fica.
+  if (terminal.agent) { terminal.agent = null; emitTerminals(sessionOf(terminal)); }
   spawnSession(terminal);
 }
 

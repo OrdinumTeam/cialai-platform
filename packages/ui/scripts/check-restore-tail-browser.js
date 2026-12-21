@@ -13,12 +13,18 @@
 // Ir de uma aba com shell vivo a uma aba com a faixa de Abrir shell e voltar
 // não manda redimensionamento nenhum ao PTY vivo: a faixa reserva espaço só
 // no terminal da própria aba.
+//
+// Histórico mais curto que uma tela abre com as linhas no alto, o aviso logo
+// abaixo da última e nada fora da vista, e o shell aberto depois nasce logo
+// abaixo do aviso.
 import * as runtime from '../src/terminals/runtime.js';
 
 const TABS = 'restore-tabs';
 const ACTIVE = 't_restore_server';
 const THIRD = 't_restore_third';
 const SINGLE = 'restore-single';
+const SHORT = 'restore-short';
+const PROMPT = 'PS C:\\projeto>';
 
 const pause = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 const frames = (count = 2) => new Promise((resolve) => {
@@ -46,18 +52,22 @@ function view(tag) {
   return { terminal, buffer, rows: term.rows, lines, last, lastFilled: filled.at(-1) ?? -1 };
 }
 
-// A última saída gravada visível, com o aviso logo abaixo dela na penúltima
-// linha e o cursor na última. Vista presa no alto do buffer ou linhas vazias
-// no lugar do histórico reprovam.
+// A última saída gravada visível, o prompt dela logo abaixo e o aviso na
+// linha seguinte, a penúltima, com o cursor na última. Vista presa no alto
+// do buffer ou linhas vazias no lugar do histórico reprovam.
 function assertTail(tag, label) {
   const { terminal, buffer, rows, lines, last, lastFilled } = view(tag);
   const shown = `${label}: viewportY ${buffer.viewportY} baseY ${buffer.baseY}, ${rows} linhas, topo "${lines[0]}", fim "${lines[lastFilled] ?? ''}"`;
   assert(terminal.host, `${label}: o terminal não está na tela`);
   assert(buffer.viewportY === buffer.baseY, `${shown}: a vista não está no fim do histórico`);
   assert(last >= 0, `${shown}: a última saída gravada não aparece`);
-  assert(lastFilled === last + 1 && lastFilled === rows - 2, `${shown}: o aviso não está logo abaixo da última saída, na penúltima linha`);
-  // A faixa de Abrir shell fica por cima do terminal: a linha do cursor, a
-  // última do xterm, termina acima dela.
+  assert(lines[last + 1]?.trimEnd() === PROMPT && lastFilled === last + 2 && lastFilled === rows - 2, `${shown}: o aviso não está logo abaixo do último prompt, na penúltima linha`);
+  assertBarClear(terminal, label);
+}
+
+// A faixa de Abrir shell fica por cima do terminal: a linha do cursor, a
+// última do xterm, termina acima dela.
+function assertBarClear(terminal, label) {
   const screen = terminal.term.element.querySelector('.xterm-screen').getBoundingClientRect();
   const bar = terminal.host.parentElement.querySelector(':scope > .terminais-terminal__end');
   assert(bar, `${label}: sem a faixa de histórico restaurado`);
@@ -110,6 +120,7 @@ try {
     const terminal = runtime.getTerminal(tag);
     return terminal?.saved && !terminal.replaying && terminal.term.buffer.active.length > 160;
   }), 'histórico restaurado nas quatro abas');
+  await until(() => runtime.getTerminal(SHORT)?.saved && !runtime.getTerminal(SHORT).replaying, 'histórico curto restaurado');
   await shown(ACTIVE);
   await maximizeAndRestore();
   assertTail(ACTIVE, 'aba ativa ao reabrir, depois de maximizar e voltar');
@@ -171,6 +182,62 @@ try {
   runtime.selectSession(SINGLE);
   await shown(SINGLE);
   assertTail(SINGLE, 'sessão de um terminal fora da vista ao reabrir');
+
+  // Trocar de sessão, e não de aba, entre uma sessão de um terminal vivo e
+  // outra de duas abas vivas: depois da primeira troca, cinco idas e voltas
+  // pelo card e cinco pelo atalho não mandam redimensionamento a PTY nenhum.
+  const one = runtime.openSession('C:/Users/exemplo/um', { name: 'um' });
+  await until(() => runtime.getTerminal(one)?.status === 'running', 'shell vivo na sessão de um terminal');
+  const two = runtime.openSession('C:/Users/exemplo/dois', { name: 'dois' });
+  await until(() => runtime.getTerminal(two)?.status === 'running', 'shell vivo na primeira aba da sessão de duas');
+  const second = runtime.openTerminal(two);
+  await until(() => runtime.getTerminal(second)?.status === 'running' && runtime.getTerminal(second).host, 'shell vivo na segunda aba');
+  const card = (id) => document.querySelector(`.terminais-card[data-session-id="${id}"] .terminais-card__name`);
+  const mac = window.__restoreTail.os === 'macos';
+  const shortcut = (code) => (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: code === 'BracketRight' ? '}' : '{', code, shiftKey: true, metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
+  const go = async (id, how) => {
+    if (how === 'card') card(id).click();
+    else shortcut(id === two ? 'BracketRight' : 'BracketLeft');
+    await until(() => runtime.getState().selectedId === id, `sessão ${id} escolhida pelo ${how}`);
+    await shown(runtime.getSession(id).activeTerminalId);
+    await pause(150);
+  };
+  await go(one, 'card');
+  await go(two, 'card');
+  const ptys = [one, two, second].map((tag) => runtime.getTerminal(tag).ptyId);
+  const settled = ptys.map((id) => resizesOf(id));
+  const sizes = () => [one, second].map((tag) => `${runtime.getTerminal(tag).term.cols}x${runtime.getTerminal(tag).term.rows}`).join(' ');
+  const firstSizes = sizes();
+  for (const how of ['card', 'atalho']) {
+    for (let round = 0; round < 5; round += 1) {
+      await go(one, how);
+      await go(two, how);
+    }
+  }
+  const switched = ptys.map((id, index) => resizesOf(id) - settled[index]);
+  assert(switched.every((count) => count === 0), `trocar de sessão mandou redimensionamentos aos PTYs vivos: ${switched.join(', ')}`);
+  assert(sizes() === firstSizes, `os shells vivos mudaram de ${firstSizes} para ${sizes()}`);
+
+  // Histórico mais curto que uma tela, gravado depois de um clear num painel
+  // mais alto que o de agora: as linhas ficam no alto, todas à vista, sem
+  // rolar, e o aviso vem logo abaixo da última, sem vão.
+  runtime.selectSession(SHORT);
+  await shown(SHORT);
+  const short = view(SHORT);
+  const expected = window.__restoreTail.short.map((line) => line.trimEnd());
+  const listed = `${short.rows} linhas, baseY ${short.buffer.baseY}, tela ${JSON.stringify(short.lines.slice(0, expected.length + 2))}`;
+  assert(short.buffer.baseY === 0 && short.buffer.viewportY === 0, `histórico curto com linhas fora da vista: ${listed}`);
+  assert(expected.every((line, row) => short.lines[row].trimEnd() === line), `histórico curto fora do alto da tela: ${listed}`);
+  assert(short.lastFilled === expected.length, `o aviso do histórico curto não está logo abaixo da última linha: ${listed}`);
+  assertBarClear(short.terminal, 'histórico curto');
+
+  // Ao abrir o shell, o prompt nasce logo abaixo do aviso: o shell novo recebe
+  // a linha seguinte à do aviso como posição do cursor.
+  const reopenButton = short.terminal.host.parentElement.querySelector(':scope > .terminais-terminal__end button');
+  assert(reopenButton, 'faixa do histórico curto sem o botão de abrir o shell');
+  reopenButton.click();
+  const spawn = await until(() => window.__restoreTail.calls.find(({ cmd, args }) => cmd === 'pty_spawn' && args.tag === SHORT), 'shell aberto na sessão curta');
+  assert(spawn.args.cursorRow === expected.length + 2 && spawn.args.cursorCol === 1, `o shell novo nasce na linha ${spawn.args.cursorRow}, coluna ${spawn.args.cursorCol}, e não logo abaixo do aviso, na linha ${expected.length + 2}`);
 
   document.title = `PASS: fim do histórico à vista ao reabrir, ${window.__restoreTail.os}`;
 } catch (error) {

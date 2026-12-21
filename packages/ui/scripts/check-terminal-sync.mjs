@@ -1239,6 +1239,21 @@ test('reiniciar e trocar de pasta abrem o shell sem restore, com a aba desconect
   assert.equal(s.fixture.calls.some((call) => call.cmd === 'pty_resume_agent'), false);
 });
 
+test('reiniciar a aba de um agente esquece o agente guardado, e o nome dado fica', async () => {
+  const s = scenario({ saved: [{ id: 'agent-session', cwd: '/fixture/agent', name: 'Agente' }] });
+  await s.runtime.hydrate(); await settle();
+  await s.runtime.restart('agent-session'); await settle();
+  const tag = s.runtime.openTerminal('agent-session', { agent: 'claude' }); await settle();
+  s.runtime.renameTerminal(tag, 'Minha aba');
+  assert.equal(s.runtime.getTerminal(tag).agent?.kind, 'claude');
+  await s.runtime.restart(tag); await settle(); await s.advance(200);
+  assert.equal(s.runtime.getTerminal(tag).agent, null, 'a aba reiniciada nao e mais do agente');
+  const stored = JSON.parse(s.storage.get('cialai_terminals_v3') || s.storage.get('cialai_terminals'));
+  const entry = stored.sessions[0].terminals.find((terminal) => terminal.id === tag);
+  assert.equal(entry.agent, null, 'o agente sai do armazenamento');
+  assert.equal(entry.title, 'Minha aba', 'o nome dado pela pessoa continua');
+});
+
 test('a pilha de abas fechadas guarda ate 10 e esquece o historico da que sai', async () => {
   const s = scenario();
   await s.runtime.hydrate();
