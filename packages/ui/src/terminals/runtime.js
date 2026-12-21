@@ -887,6 +887,13 @@ function createTerminalRecord(session, { id, title = '', customTitle = false, ag
     replaying: false,
     // Bytes de replay que faltam chegar ao xterm antes de a marca desligar.
     replayRemaining: 0,
+    // A vista acompanha o fim da saida. Medido quando o terminal sai da tela,
+    // ligado depois de restaurar o historico, e cumprido quando ele volta.
+    followTail: true,
+    tailRender: null,
+    // O historico volta no tamanho em que foi gravado: nenhum encaixe muda o
+    // tamanho no meio dele.
+    sizeHeld: false,
     reopening: false,
     // Aparelho do PTY: um Broto. A sessao de um Broto tem um terminal so.
     deviceId: null,
@@ -1081,6 +1088,7 @@ function handleMessage(terminal, token, message) {
 // fora da vista chega ao card pelo resumo.
 function setStatus(terminal, status) {
   terminal.status = status;
+  applyPtyMode(terminal);
   if (status !== 'exited') terminal.exitRequested = false;
   if (isPhone() && ['exited', 'error'].includes(status)) fitNow(terminal);
   emitTerminalActivity(terminal);
@@ -1302,16 +1310,62 @@ function replayHistory(terminal, bytes, saved) {
   const current = { cols: term.cols, rows: term.rows };
   const size = savedSize(saved);
   terminal.replaying = true;
+  applyPtyMode(terminal);
   if (size) resizeRenderer(terminal, size);
+  terminal.sizeHeld = Boolean(size);
   return new Promise((resolve) => {
     term.write(bytes);
     term.write(restoredNotice(saved.updatedAtMs), () => {
       terminal.replaying = false;
+      terminal.sizeHeld = false;
       if (size) resizeRenderer(terminal, current);
       fitNow(terminal);
+      // O historico abre no fim, com o aviso a vista, na aba ativa e na que
+      // so vai aparecer depois.
+      terminal.followTail = true;
+      if (terminal.host) settleTail(terminal);
       resolve();
     });
   });
+}
+
+// O ConPTY redesenha a tela quando o terminal ganha linhas, e o xterm que
+// sabe dele abre linhas vazias embaixo em vez de devolver as do historico.
+// Terminal sem PTY, com o historico restaurado, nao tem quem redesenhe: ao
+// ganhar linhas, devolve as do historico, como nos outros sistemas.
+function applyPtyMode(terminal) {
+  const pty = terminal.status === 'disconnected' && terminal.ptyId == null ? {} : windowsPty(platform(), { phone: isPhone(), remote: Boolean(terminal.deviceId) });
+  // Opcao nova a cada chamada dispararia a troca de opcao no xterm: so grava
+  // quando o valor muda de fato.
+  if (JSON.stringify(terminal.term.options.windowsPty || {}) !== JSON.stringify(pty)) terminal.term.options.windowsPty = pty;
+}
+
+function atTail(term) {
+  const buffer = term.buffer.active;
+  return buffer.viewportY >= buffer.baseY;
+}
+
+// Cada pedido pode parar antes do fim enquanto a barra de rolagem do xterm
+// guarda a medida velha; o pedido seguinte ja a encontra em dia.
+function revealTail(terminal) {
+  const { term } = terminal;
+  for (let attempt = 0; attempt < 3 && !atTail(term); attempt += 1) term.scrollToBottom();
+}
+
+// Fora da tela o xterm para de desenhar e adia o redimensionamento do
+// desenho. A barra de rolagem medida pelo desenho velho prende a vista acima
+// do fim e desliga o acompanhamento da saida. O primeiro quadro desenhado de
+// novo prova o desenho em dia, e ali a vista volta ao fim mais uma vez.
+function settleTail(terminal) {
+  const { term } = terminal;
+  revealTail(terminal);
+  terminal.tailRender?.dispose();
+  terminal.tailRender = term.onRender(() => {
+    terminal.tailRender?.dispose();
+    terminal.tailRender = null;
+    queueMicrotask(() => { if (terminal.host && terminal.followTail) revealTail(terminal); });
+  });
+  term.refresh(0, term.rows - 1);
 }
 
 // Ordem de vista: primeiro a aba ativa da sessao aberta, depois a aba ativa
@@ -1486,6 +1540,7 @@ function unloadWebgl(terminal) {
 }
 
 function fitNow(terminal) {
+  if (terminal.sizeHeld) return;
   const phoneHistory = isPhone() && ['exited', 'error'].includes(terminal.status);
   if (!isTauri() && !state.demo && !terminal.viewport?.owned && !phoneHistory) return;
   const element = terminal.term.element;
@@ -2400,10 +2455,7 @@ async function syncSharedSessions() {
         adopted.push(terminal);
       }
       terminal.deviceId = info.deviceId || null;
-      // Opcao nova a cada varredura dispararia a troca de opcao no xterm: so
-      // grava quando o valor muda de fato.
-      const pty = windowsPty(platform(), { phone: isPhone(), remote: Boolean(terminal.deviceId) });
-      if (JSON.stringify(terminal.term.options.windowsPty || {}) !== JSON.stringify(pty)) terminal.term.options.windowsPty = pty;
+      applyPtyMode(terminal);
       if (info.brotoName && info.brotoName !== terminal.brotoName) {
         const oldName = info.tag?.endsWith(':ia') ? translate('desktop.brotos.aiName', { name: terminal.brotoName || terminal.deviceId }) : terminal.brotoName;
         if (!session.name || session.name === oldName) session.name = info.tag?.endsWith(':ia') ? translate('desktop.brotos.aiName', { name: info.brotoName }) : info.brotoName;
@@ -2849,15 +2901,25 @@ export function hostTerminal(id, element) {
   hostTerminalRecord(terminal, element);
 }
 
+// Sai da tela para o estacionamento. A vista que estava no fim continua no
+// fim quando o terminal voltar; a que a pessoa subiu fica onde esta. Com o
+// acerto da volta ainda pendente, vale a medida anterior.
+function parkTerminalRecord(terminal) {
+  if (terminal.host && !terminal.tailRender) terminal.followTail = atTail(terminal.term);
+  terminal.tailRender?.dispose();
+  terminal.tailRender = null;
+  terminal.viewport?.release();
+  unloadWebgl(terminal);
+  if (terminal.term.element) parking().appendChild(terminal.term.element);
+  terminal.host = null;
+}
+
 function hostTerminalRecord(terminal, element) {
+  // Ja na tela, a pessoa pode ter subido a vista: vale a posicao de agora.
+  if (terminal.host && !terminal.tailRender) terminal.followTail = atTail(terminal.term);
   if (state.hostedId && state.hostedId !== terminal.id) {
     const previous = state.terminals.get(state.hostedId);
-    if (previous) {
-      previous.viewport?.release();
-      unloadWebgl(previous);
-      if (previous.term.element) parking().appendChild(previous.term.element);
-      previous.host = null;
-    }
+    if (previous) parkTerminalRecord(previous);
   }
   const { term } = terminal;
   if (term.element && term.element.parentElement !== element) element.appendChild(term.element);
@@ -2866,6 +2928,7 @@ function hostTerminalRecord(terminal, element) {
   state.hostElement = element;
   loadWebgl(terminal);
   fitNow(terminal);
+  if (terminal.followTail) settleTail(terminal);
   // Um terminal estacionado que volta à tela reattacha agora, já que o poll
   // de 3 s adiou o reattach dele enquanto estava fora da tela.
   if (!isTauri() && terminal.status === 'disconnected') syncSharedSessions().catch(() => {});
@@ -2879,10 +2942,7 @@ function hostTerminalRecord(terminal, element) {
 export function releaseTerminal(id) {
   const terminal = resolveTerminal(id);
   if (!terminal) return;
-  terminal.viewport?.release();
-  unloadWebgl(terminal);
-  if (terminal.term.element) parking().appendChild(terminal.term.element);
-  terminal.host = null;
+  parkTerminalRecord(terminal);
   if (state.hostedId === terminal.id) { state.hostedId = null; state.hostElement = null; }
 }
 

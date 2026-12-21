@@ -41,6 +41,15 @@ export const SCENARIOS = [
     viewport: { width: 393, height: 852 },
     script: 'packages/ui/scripts/check-studio-browser.js',
   },
+  // Ao reabrir o app, o fim do histórico à vista em cada aba e sessão. A ponte
+  // do Tauri de mentira entra antes da página, com sistema escolhido.
+  ...['windows', 'macos'].map((os) => ({
+    name: `desktop restored history tail ${os}`,
+    path: `/?onboarding=skip&motion=0&restore-os=${os}#terminais`,
+    viewport: { width: 1280, height: 800 },
+    init: 'packages/ui/scripts/restore-tail-bridge.js',
+    script: 'packages/ui/scripts/check-restore-tail-browser.js',
+  })),
   {
     name: 'desktop dialog geometry',
     origin: 'build',
@@ -90,6 +99,7 @@ async function runScenario(browser, baseUrl, scenario) {
     if (message.type() === 'error') problems.push(`console: ${message.text()}`);
   });
   try {
+    if (scenario.init) await page.addInitScript({ path: `${root}${scenario.init}` });
     await page.goto(`${baseUrl}${scenario.path}`, { waitUntil: 'load' });
     if (scenario.toolbarOs) return await checkWindowToolbar(page, scenario.toolbarOs);
     let importing = Promise.resolve();

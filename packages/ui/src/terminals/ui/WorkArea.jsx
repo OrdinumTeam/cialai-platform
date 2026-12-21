@@ -176,6 +176,28 @@ function TerminalPane({ session, onCloseSession, onChangeDir, findOpen, onFindCl
   const failed = terminal.status === 'error';
   const disconnected = terminal.status === 'disconnected';
 
+  // A faixa do pe, com Reabrir ou Abrir shell, fica por cima do terminal. O
+  // xterm encaixa acima dela, e a ultima linha do historico nunca fica atras
+  // da faixa. A altura vem da faixa, que quebra em duas linhas no painel
+  // estreito.
+  useEffect(() => {
+    const pane = paneRef.current;
+    if (!pane) return undefined;
+    const bar = pane.querySelector(':scope > .terminais-terminal__end');
+    const apply = () => {
+      const space = bar ? `${Math.ceil(bar.getBoundingClientRect().height)}px` : '';
+      if (pane.style.getPropertyValue('--terminais-end-space') === space) return;
+      if (space) pane.style.setProperty('--terminais-end-space', space);
+      else pane.style.removeProperty('--terminais-end-space');
+      fitAndResize(terminal.id);
+    };
+    apply();
+    if (!bar) return undefined;
+    const observer = new ResizeObserver(apply);
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [terminal, ended, failed, disconnected, terminal.saved]);
+
   return (
     <div
       ref={paneRef}

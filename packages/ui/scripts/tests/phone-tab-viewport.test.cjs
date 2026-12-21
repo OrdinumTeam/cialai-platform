@@ -18,7 +18,7 @@ const mocks = {
     onData = off; onBinary = off; onTitleChange = off; onBell = off; onResize() { return { dispose() {} }; }
     open(parent) { this.element = { isConnected: true, parentElement: parent, addEventListener() {}, removeEventListener() {}, querySelector: () => null, dispatchEvent() {} }; }
     loadAddon(addon) { addon.term = this; } registerLinkProvider() { return off(); } attachCustomKeyEventHandler() {}
-    write(_data, done) { done?.(); } resize(cols, rows) { this.cols = cols; this.rows = rows; } reset() {} focus() {} blur() {} dispose() {} refresh() {} scrollLines() {}
+    write(_data, done) { done?.(); } resize(cols, rows) { this.cols = cols; this.rows = rows; } reset() {} focus() {} blur() {} dispose() {} refresh() {} scrollLines() {} scrollToBottom() {} onRender() { return { dispose() {} }; }
   } export class FitAddon { fit() { this.term.resize(45, 28); } proposeDimensions() { return { cols: 45, rows: 28 }; } }
   export class SearchAddon {} export class WebglAddon { onContextLoss() {} dispose() {} } export class WebLinksAddon {}`,
   downloads: 'export const openExternal = async () => {};',

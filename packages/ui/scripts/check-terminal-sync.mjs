@@ -18,8 +18,8 @@ const mocks = {
       this.osc={}; this.parser={registerOscHandler:(code,handler)=>{this.osc[code]=handler;return {dispose(){}};}}; this.buffer={active:{}}; }
     onData=off; onBinary=off; onTitleChange(handler){this.titleHandler=handler;return {dispose(){}};} onBell(handler){this.bell=handler;return {dispose(){}};} onResize(handler){this.resizeHandler=handler;return {dispose(){}};}
     open(parent) { this.element={isConnected:true,parentElement:parent,addEventListener(){},removeEventListener(){}}; }
-    loadAddon(addon){addon.term=this;} registerLinkProvider(){return off();} attachCustomKeyEventHandler(){} write(data, done){fixture.output.push(...data);done?.();} resize(cols,rows){this.cols=cols;this.rows=rows;this.resizeHandler?.({cols,rows});}
-    reset(){fixture.output=[];} focus(){} blur(){} dispose(){} refresh(){fixture.refreshed=(fixture.refreshed||0)+1;}
+    loadAddon(addon){addon.term=this;} registerLinkProvider(){return off();} attachCustomKeyEventHandler(){} write(data, done){fixture.output.push(...data);if (done && fixture.deferWrites) fixture.deferWrites.push(done); else done?.();} resize(cols,rows){this.cols=cols;this.rows=rows;this.resizeHandler?.({cols,rows});}
+    reset(){fixture.output=[];} focus(){} blur(){} dispose(){} refresh(){fixture.refreshed=(fixture.refreshed||0)+1;} scrollToBottom(){} onRender(){return {dispose(){}};}
   } export class FitAddon {fit(){const size=fixture.fitSize||{cols:45,rows:28};this.term.resize(size.cols,size.rows);} proposeDimensions(){return {...(fixture.fitSize||{cols:45,rows:28})};}} export class SearchAddon {} export class WebglAddon {constructor(){this._renderer={_gl:{getExtension:(name)=>name==='WEBGL_lose_context'?{loseContext(){fixture.contextsLost=(fixture.contextsLost||0)+1;}}:{UNMASKED_RENDERER_WEBGL:37446},getParameter:()=>fixture.glRenderer||'Apple M2'}};} onContextLoss(handler){fixture.webglLoss=handler;} dispose(){fixture.webglDisposed=(fixture.webglDisposed||0)+1;}} export class WebLinksAddon {}`,
   downloads: 'export const openExternal = async () => {};',
   theme: 'export const buildTheme = () => ({}); export const terminalFont = () => "mono"; export const watchTheme = () => () => {}; export const watchTerminalTheme = () => () => {};',
@@ -353,6 +353,46 @@ test('desktop restores saved history and resumes the agent once the new shell is
     {id:session.ptyId,tag:'lost-session',sessionId:conversation,retry:true},
     {id:session.ptyId,tag:'lost-session',sessionId:conversation,retry:true},
   ]));
+});
+
+// Ao sair, a faixa de Abrir shell devolve as linhas que ocupava enquanto o
+// shell ainda abre, e a mudanca nao vai ao PTY que nasce. Ao nascer, ele
+// mostra o proprio tamanho, e o encaixe seguinte manda o de agora.
+test('o painel que cresce enquanto o shell abre chega ao PTY', async () => {
+  const s = scenario({ saved: [{ id: 'lost-session', cwd: '/fixture/lost', name: 'Perdida' }] });
+  s.fixture.saved = { 'lost-session': { tag: 'lost-session', cwd: '/fixture/lost', cols: 100, rows: 30, updatedAtMs: 0, historyBytes: 5, resume: null } };
+  s.fixture.history = { 'lost-session': [...Buffer.from('antes')] };
+  await s.runtime.hydrate(); await settle();
+  s.runtime.hostTerminal('lost-session', host()); await settle();
+  const session = s.runtime.getSession('lost-session');
+  const invoke = s.fixture.invoke;
+  s.fixture.invoke = async function (cmd, args) {
+    if (cmd === 'pty_spawn') { s.fixture.fitSize = { cols: 45, rows: 31 }; session.term.resize(45, 31); }
+    return invoke.call(this, cmd, args);
+  };
+  await s.runtime.reopen('lost-session'); await settle();
+  assert.equal(session.status, 'running');
+  assert.deepEqual([session.term.cols, session.term.rows], [45, 31]);
+  assert.equal(JSON.stringify(s.fixture.calls.filter(call => call.cmd === 'pty_resize').map(call => call.args)), JSON.stringify([{ id: session.ptyId, cols: 45, rows: 31 }]), 'o PTY recebe o tamanho do painel sem a faixa');
+});
+
+// Encaixe no meio do historico restaurado mudaria o tamanho em que ele foi
+// gravado: o painel que aparece agora espera o historico terminar.
+test('o encaixe espera o historico restaurado voltar no tamanho gravado', async () => {
+  const s = scenario({ saved: [{ id: 'lost-session', cwd: '/fixture/lost', name: 'Perdida' }] });
+  s.fixture.saved = { 'lost-session': { tag: 'lost-session', cwd: '/fixture/lost', cols: 100, rows: 30, updatedAtMs: 0, historyBytes: 5, resume: null } };
+  s.fixture.history = { 'lost-session': [...Buffer.from('antes')] };
+  s.fixture.deferWrites = [];
+  await s.runtime.hydrate(); await settle();
+  const session = s.runtime.getSession('lost-session');
+  assert.deepEqual([session.term.cols, session.term.rows], [100, 30], 'o historico entra no tamanho gravado');
+  s.runtime.hostTerminal('lost-session', host()); await settle();
+  s.runtime.fitAndResize('lost-session'); await s.advance(100);
+  assert.deepEqual([session.term.cols, session.term.rows], [100, 30], 'nenhum encaixe muda o tamanho no meio do historico');
+  const done = s.fixture.deferWrites.splice(0);
+  s.fixture.deferWrites = null;
+  done.forEach((callback) => callback()); await settle();
+  assert.deepEqual([session.term.cols, session.term.rows], [45, 28], 'terminado o historico, o terminal encaixa no painel');
 });
 
 for (const count of [5, 10, 20]) test(`desktop resumes ${count} saved conversations through the guarded backend without mixing PTYs`, async () => {
@@ -979,7 +1019,10 @@ test('o xterm sabe que o PTY do Windows e ConPTY, com o build do sistema', () =>
   assert.deepEqual(windowsPty({ os: 'linux', osBuild: null }), {});
   const runtime = readFileSync(new URL('../src/terminals/runtime.js', import.meta.url), 'utf8');
   assert.match(runtime, /windowsPty: windowsPty\(platform\(\), \{ phone: isPhone\(\) \}\)/, 'todo terminal nasce com a informacao');
-  assert.match(runtime, /terminal\.deviceId = info\.deviceId \|\| null;\n(?:\s+\/\/.*\n)*\s+const pty = windowsPty\(platform\(\), \{ phone: isPhone\(\), remote: Boolean\(terminal\.deviceId\) \}\);\n\s+if \(JSON\.stringify\(terminal\.term\.options\.windowsPty \|\| \{\}\) !== JSON\.stringify\(pty\)\) terminal\.term\.options\.windowsPty = pty;/, 'a sessao de Broto perde a informacao');
+  assert.match(runtime, /terminal\.deviceId = info\.deviceId \|\| null;\n\s+applyPtyMode\(terminal\);/, 'a sessao de Broto perde a informacao');
+  assert.match(runtime, /function applyPtyMode\(terminal\) \{\n\s+const pty = terminal\.status === 'disconnected' && terminal\.ptyId == null \? \{\} : windowsPty\(platform\(\), \{ phone: isPhone\(\), remote: Boolean\(terminal\.deviceId\) \}\);\n(?:\s+\/\/.*\n)*\s+if \(JSON\.stringify\(terminal\.term\.options\.windowsPty \|\| \{\}\) !== JSON\.stringify\(pty\)\) terminal\.term\.options\.windowsPty = pty;/, 'so o terminal sem PTY, com o historico restaurado, deixa de abrir linhas vazias ao crescer');
+  assert.match(runtime, /function setStatus\(terminal, status\) \{\n\s+terminal\.status = status;\n\s+applyPtyMode\(terminal\);/, 'o PTY que nasce ou volta devolve o modo do ConPTY antes da primeira saida');
+  assert.match(runtime, /terminal\.replaying = true;\n\s+applyPtyMode\(terminal\);/, 'o historico restaurado entra sem o modo do ConPTY');
 });
 
 /* ── sessao com varios terminais, ABA-2 ───────────────────────────── */

@@ -512,7 +512,7 @@ button.terminais-docgraph__legend-item:hover{background:var(--mac-hover)}
    box-sizing border-box, ele entraria na altura lida e a ultima linha
    ficaria escondida atras da borda. */
 .terminais-terminal__host{position:relative;flex:1;min-width:0;min-height:0}
-.terminais-terminal__host .xterm{height:100%;padding:8px 2px 6px 10px;touch-action:none}
+.terminais-terminal__host .xterm{height:100%;padding:8px 2px calc(6px + var(--terminais-end-space, 0px)) 10px;touch-action:none}
 /* No xterm 6 o tema colore o scrollable interno; o viewport externo e a
    caixa de composicao do IME ainda trazem #000 do CSS da biblioteca, que
    aparecia como moldura preta no respiro e abaixo da ultima linha. No build
