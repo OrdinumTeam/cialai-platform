@@ -16,7 +16,7 @@ A session now holds several terminals in tabs, in the same folder, each with its
 * **Approval by code is on.** Confirming each new phone is on by default, and existing installations get it switched on once. It can be switched off in Preferences.
 * **Going back to 0.7 keeps your sessions.** The new format lives under its own key and the old key keeps a mirror that 0.7 opens. Only the history of the extra tabs is left behind.
 
-Broto has its own version, 0.2.1, and release tag `broto-v0.2.1`. Its Windows and Linux installers are separate from the Cialai host installers below. Visit https://cialai.com.br/broto for downloads. Connecting a Broto by QR needs Cialai 0.6.0 on the computer and on the phone and Broto 0.2.0.
+Broto has its own version, 0.2.2, and release tag `broto-v0.2.2`. Its Windows and Linux installers and its Android APK are separate from the Cialai host installers below. Visit https://cialai.com.br/broto for downloads. Connecting a Broto by QR needs Cialai 0.6.0 on the computer and on the phone and Broto 0.2.0. Opening the Broto QR with the phone camera needs Cialai 0.8.0 on the phone and Broto 0.2.2.
 
 Earlier versions are listed at https://github.com/OrdinumTeam/cialai-platform/tree/main/docs/releases
 

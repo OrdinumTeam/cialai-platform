@@ -55,7 +55,7 @@ para arm64, armv7 e x86_64, monta a janela de `apps/broto` com a ponte de
 `apps/broto-android/web` e gera o APK. O serviço roda como processo filho de um
 serviço em primeiro plano do app, na conta do app, com o alvo 28 para a IA
 executar programas da própria pasta. Sem `--release` sai um APK de depuração;
-o release exige uma chave de assinatura própria do Broto, que ainda não existe.
+o release exige a chave de assinatura própria do Broto Android, criada em 06/12/2026, guardada fora do Git e usada desde o APK 0.2.1. O `--version X.Y.Z` dá o nome da versão e o versionCode X·10000 + Y·100 + Z, 202 na 0.2.2; sem ele vale a última tag `broto-v*`.
 O APK não tem atualização automática nesta primeira versão. O Tor do `tor-android` vai junto, só como reserva para quando o computador está em outra rede. O serviço grava em `~/bin` o comando `broto-camera`, que pede ao app uma foto da câmera frontal ou traseira e imprime o caminho do JPEG em `DCIM/Broto`; a permissão da câmera é pedida na abertura do app. O release sai com `--release` e a chave do Broto Android, que fica fora do Git, e vai para `downloads/broto/CialaiBroto_android.apk` no site; a soma SHA256 da página do Broto precisa acompanhar cada troca do arquivo. Um aparelho com o APK de depuração precisa desinstalá-lo antes, porque as assinaturas diferem.
 
 ## Instalação integrada

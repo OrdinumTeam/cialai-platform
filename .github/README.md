@@ -124,7 +124,7 @@ Cialai Broto connects another Windows or Linux computer to your Cialai. Once pai
 | Control | Each Broto has a level. View only refuses commands and files. Confirm AI, the default, makes every command, terminal or file the AI asks for wait for your yes, with Allow for 15 minutes. Free needs no confirmation per command. Whoever sits at the Broto computer can Pause or Disconnect from its own window |
 | AI | The AI uses Broto through `cialai broto`, taught by a skill that Cialai installs on request in Claude Code and Codex. The MCP adapter remains an alternative |
 
-Broto has its own version: preview 0.1.0, tag `broto-v0.1.0`. It runs on Windows x64 and Linux x86_64 and needs Cialai 0.5.0 on the computer in charge; there is no macOS build yet. Design and security notes are in [docs/broto](../docs/broto/README.md).
+Broto has its own version: preview 0.2.2, tag `broto-v0.2.2`. It runs on Windows x64, Linux x86_64 and Android 8 or newer, and needs Cialai 0.5.0 on the computer in charge; there is no macOS build yet. The Android APK is signed with its own Broto key and is published on the website, outside the GitHub release. Design and security notes are in [docs/broto](../docs/broto/README.md).
 
 ## Architecture
 
