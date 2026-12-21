@@ -150,7 +150,8 @@ test('rotulos de janela, grupos, estados e provedores chegam por codigo e nomes 
   assert.equal(providerName('codex', t['pt-BR']), 'Codex');
   assert.equal(providerName('gemini', t.en), 'gemini');
 
-  const { setLocale, translate } = await import('../../src/shared/i18n.js');
+  const { preloadLocales, setLocale, translate } = await import('../../src/shared/i18n.js');
+  await preloadLocales();
   const keys = [...Object.values(NOTCH_STATE_KEYS), ...Object.values(NOTCH_WINDOW_KEYS)];
   for (const locale of ['pt-BR', 'en', 'es']) {
     setLocale(locale);

@@ -7,6 +7,9 @@ const { build } = require('esbuild');
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 
+// Inglês e espanhol chegam sob demanda, numa microtarefa depois do pedido.
+const settle = () => new Promise((resolve) => { setImmediate(resolve); });
+
 async function bundle(entryPoint) {
   // A toolbar mostra a assinatura com a lateral fechada; a imagem entra
   // embutida, como no fixture do terminal do celular.
@@ -35,12 +38,14 @@ test('desktop detects Spanish and persists a normalized selection', async () => 
   const source = await bundle('src/desktop/i18n.js');
   const browser = browserContext();
   vm.runInContext(source, browser.context);
+  await settle();
 
   assert.equal(browser.context.module.exports.getLocale(), 'es');
   assert.equal(browser.context.module.exports.translate('view.terminais.label'), 'Terminales');
   assert.equal(browser.documentElement.lang, 'es');
   assert.equal(browser.context.module.exports.setLocale('en-US'), 'en');
   assert.equal(browser.values.get('cialai_language'), 'en');
+  await settle();
   assert.equal(browser.documentElement.lang, 'en');
 });
 
@@ -48,6 +53,7 @@ test('desktop toolbar renders the selected Spanish locale', async () => {
   const source = await bundle('src/desktop/Toolbar.jsx');
   const browser = browserContext();
   vm.runInContext(source, browser.context);
+  await settle();
   const Toolbar = browser.context.module.exports.default;
   const props = (sidebarHidden) => ({
     view: { id: 'terminais', label: 'Terminales', sub: 'Sesiones' },

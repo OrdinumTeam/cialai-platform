@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import QRCode from 'qrcode';
 import brotoMark from '../assets/broto-mark.png';
-import { getLocale, translate as t, useI18n } from '../shared/i18n.js';
+import { getLocale, localeReady, translate as t, useI18n } from '../shared/i18n.js';
 import './monitor.css';
 
 const ACTOR_KEYS = { human: 'broto.actor.human', phone: 'broto.actor.phone', ai: 'broto.actor.ai' };
@@ -360,4 +360,7 @@ export function BrotoMonitor() {
   return <main className={`broto ${linked && !unreachable ? 'is-linked' : ''}`}>{screen}</main>;
 }
 
-createRoot(document.getElementById('root')).render(<BrotoMonitor />);
+// O catálogo do idioma em uso chega antes da primeira pintura; sem ele em 1,5 s,
+// a janela abre em português e troca quando ele chegar.
+Promise.race([localeReady, new Promise((resolve) => { setTimeout(resolve, 1500); })])
+  .then(() => createRoot(document.getElementById('root')).render(<BrotoMonitor />));

@@ -3,7 +3,6 @@
 // que a casca leu e acompanha o pedido a cada 1,5 s ate um fim. Quem pede e o
 // aparelho desta conexao, que a ponte acrescenta: a pagina nunca o escolhe.
 // Puro: recebe a chamada da ponte e os relogios, para o teste guiar o tempo.
-import { dictionaries } from '@cialai/i18n';
 
 export const BROTO_QR_POLL_MS = 1500;
 export const BROTO_QR_FINAL_STAGES = Object.freeze(['done', 'denied', 'expired']);
@@ -19,9 +18,12 @@ export const BROTO_QR_ERRORS = Object.freeze(['qr_invalid', 'qr_expired', 'qr_us
 const ENDS_REQUEST = new Set(['qr_invalid', 'qr_expired', 'qr_used', 'qr_busy', 'qr_unknown', 'outdated']);
 // A conexao com o computador caiu ou demorou: a consulta seguinte tenta de novo.
 const TRANSIENT = new Set(['bridge_disconnected', 'bridge_timeout']);
-// Uma ponte anterior a 0.6.0 recusa o comando com este texto, no idioma do
-// computador; um sidecar antigo responde `command_unknown`.
-const DESKTOP_ONLY = new Set(Object.values(dictionaries).map((dictionary) => dictionary['native.error.desktopOnly']));
+// Uma ponte anterior a 0.6.0 recusa o comando com o texto de
+// `native.error.desktopOnly` daquela época, no idioma do computador; um sidecar
+// antigo responde `command_unknown`. Os textos ficam fixos aqui porque são os
+// que as versões antigas mandam, e assim a página não carrega os três
+// catálogos só para reconhecê-los.
+const DESKTOP_ONLY = new Set(['Disponível só no computador.', 'Available only on the computer.', 'Disponible solo en la computadora.']);
 
 // Falha da ponte num codigo que a folha traduz. Texto livre que ja veio
 // traduzido, como a biometria cancelada, segue como veio.

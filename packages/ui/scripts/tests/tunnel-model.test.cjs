@@ -152,7 +152,8 @@ test('celulares conectados ganham badge de transporte pelos eventos de sessao', 
 
 test('o diagnostico traduz as verificacoes conhecidas e mantem as novas', async () => {
   const { DIAGNOSTIC_CHECK_KEYS, normalizeDiagnostics } = await load();
-  const { setLocale, translate } = await import('../../src/shared/i18n.js');
+  const { preloadLocales, setLocale, translate } = await import('../../src/shared/i18n.js');
+  await preloadLocales();
   const result = normalizeDiagnostics({ ok: true, checks: [{ id: 'direct_listener', ok: true, detail: 'UDP 4740' }, { id: 'tor_bootstrap', ok: false, detail: '37%' }, { id: 'novo', ok: true }] });
   assert.equal(result.ok, false);
   assert.deepEqual(result.checks.map((check) => check.label), ['Ouvinte direto', 'Inicialização do Tor', 'novo']);
@@ -166,7 +167,8 @@ test('o diagnostico traduz as verificacoes conhecidas e mantem as novas', async 
 
 test('falha do IPC dos Brotos preserva causa e caminho no diagnostico em cada idioma', async () => {
   const { normalizeDiagnostics } = await load();
-  const { setLocale, translate } = await import('../../src/shared/i18n.js');
+  const { preloadLocales, setLocale, translate } = await import('../../src/shared/i18n.js');
+  await preloadLocales();
   const detail = 'Broto IPC "host.sock": symbolic parent refused';
   for (const locale of ['pt-BR', 'en', 'es']) {
     setLocale(locale);
@@ -181,7 +183,8 @@ test('falha do IPC dos Brotos preserva causa e caminho no diagnostico em cada id
 
 test('erros do tunel com codigo conhecido seguem o idioma ativo', async () => {
   const { TUNNEL_ERROR_KEYS, tunnelErrorMessage } = await load();
-  const { setLocale, translate } = await import('../../src/shared/i18n.js');
+  const { preloadLocales, setLocale, translate } = await import('../../src/shared/i18n.js');
+  await preloadLocales();
   setLocale('es');
   assert.equal(tunnelErrorMessage({ code: 'net_not_ready', message: 'O ouvinte direto ainda não existe.' }), 'La conexión todavía se está preparando. Inténtalo de nuevo en unos segundos.');
   assert.equal(tunnelErrorMessage({ error: { code: 'pair_expired', message: 'Expirou.' } }), 'Este código de vinculación venció.');

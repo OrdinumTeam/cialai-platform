@@ -5,7 +5,8 @@ const load = () => import('../../src/terminals/restore.js');
 
 test('o aviso diz quando foi a ultima gravacao', async () => {
   const { restoredNotice } = await load();
-  const { setLocale } = await import('../../src/shared/i18n.js');
+  const { preloadLocales, setLocale } = await import('../../src/shared/i18n.js');
+  await preloadLocales();
   setLocale('pt-BR');
   const now = new Date(2026, 8, 10, 18, 0).getTime();
   assert.equal(restoredNotice(new Date(2026, 8, 10, 16, 5).getTime(), now), '\x1b[2mHistórico restaurado. Última gravação hoje às 16:05.\x1b[0m\r\n');

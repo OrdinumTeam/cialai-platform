@@ -5,6 +5,9 @@ const { test } = require('node:test');
 const vm = require('node:vm');
 const { build } = require('esbuild');
 
+// Inglês e espanhol chegam sob demanda, numa microtarefa depois do pedido.
+const settle = () => new Promise((resolve) => { setImmediate(resolve); });
+
 async function load(entry, globals) {
   const input = entry.includes('\n') || entry.startsWith('export')
     ? { stdin: { contents: entry, resolveDir: process.cwd(), loader: 'js' } }
@@ -31,6 +34,7 @@ async function load(entry, globals) {
   });
   context.window = context;
   vm.runInContext(source, context);
+  await settle();
   return context.module.exports;
 }
 

@@ -27,7 +27,7 @@ import { notchActions } from './notch-runtime.js';
 import { useTunnel } from './TunnelContext.jsx';
 import { DESKTOP_NAME_MAX } from './tunnel-model.js';
 import Updater from './Updater.jsx';
-import { getLocale, setLocale, translate } from './i18n.js';
+import { getLocale, preloadLocales, setLocale, translate } from './i18n.js';
 
 const APPEARANCE_OPTIONS = () => [
   { value: 'system', label: translate('desktop.appearance.systemShort') },
@@ -108,6 +108,9 @@ export default function Preferences({ open, onClose, appearance, section = null 
   const terminalTheme = useTerminalTheme();
   const tunnel = useTunnel();
   const native = isTauri();
+  // Os idiomas que não estão em uso chegam quando a folha abre, e a troca de
+  // idioma fica imediata.
+  useEffect(() => { if (open) preloadLocales(); }, [open]);
   const [draft, setDraft] = useState(null);
   const [savedKey, setSavedKey] = useState('');
   const [effectiveShell, setEffectiveShell] = useState(null);

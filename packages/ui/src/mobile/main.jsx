@@ -9,6 +9,7 @@ import { remoteBridgeUrl } from '@cialai/protocol/native';
 import * as remote from '../lib/remote.js';
 import { installMobileLinks } from './links.js';
 import MobileApp from './MobileApp.jsx';
+import { localeReady } from './i18n.js';
 
 const params = new URLSearchParams(location.search);
 // A camada visual da casca em shell.css ativa por este atributo; mobile.html
@@ -18,4 +19,7 @@ if (params.get('motion') === '0' || matchMedia('(prefers-reduced-motion: reduce)
 const bridge = remoteBridgeUrl(location, params.get('bridge') || '');
 if (bridge) remote.configure({ url: bridge });
 installMobileLinks();
-createRoot(document.getElementById('root')).render(<MobileApp />);
+// O catálogo do idioma em uso chega antes da primeira pintura; sem ele em 1,5 s,
+// a tela abre em português e troca quando ele chegar.
+Promise.race([localeReady, new Promise((resolve) => { setTimeout(resolve, 1500); })])
+  .then(() => createRoot(document.getElementById('root')).render(<MobileApp />));

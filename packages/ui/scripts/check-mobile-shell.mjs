@@ -32,7 +32,10 @@ function header(connection) {
   }));
 }
 
-function mobileTranslation(shellLocale, storedLocale) {
+// Inglês e espanhol chegam sob demanda, numa microtarefa depois do pedido.
+const settle = () => new Promise((resolve) => { setImmediate(resolve); });
+
+async function mobileTranslation(shellLocale, storedLocale) {
   const context = vm.createContext({
     module: { exports: {} },
     exports: {},
@@ -43,6 +46,7 @@ function mobileTranslation(shellLocale, storedLocale) {
     __CIALAI_SHELL__: { locale: shellLocale },
   });
   vm.runInContext(i18nBundle.outputFiles[0].text, context);
+  await settle();
   return context.module.exports.translate('view.terminais.label');
 }
 
@@ -53,8 +57,8 @@ test('o cabecalho mostra computador e estado em todos os momentos', () => {
   assert.match(header('removed'), /Celular removido/);
 });
 
-test('o idioma enviado pelo aplicativo prevalece na pagina do celular', () => {
-  assert.equal(mobileTranslation('es-MX', 'pt-BR'), 'Terminales');
+test('o idioma enviado pelo aplicativo prevalece na pagina do celular', async () => {
+  assert.equal(await mobileTranslation('es-MX', 'pt-BR'), 'Terminales');
 });
 
 test('a composicao do celular contem somente Terminais', async () => {
