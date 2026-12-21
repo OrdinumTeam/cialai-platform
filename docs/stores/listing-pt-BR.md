@@ -70,14 +70,14 @@ Consulte a política de privacidade e a documentação do projeto para saber qua
 
 ### Texto curto para Google Play
 
-Texto da 0.7.0, de 14/11/2026. Cobre o que chegou ao celular desde a 0.6.1, a versão que a produção do Google Play tem.
+Texto da 0.8.0, de 21/12/2026. Cobre o que chegou ao celular desde a 0.7.0, a versão que a produção do Google Play tem.
 
 <!-- PLAY_RELEASE_START -->
 ```text
 Novidades desta versão:
-• Avisos com o app em segundo plano: o celular segue conectado ao computador até você fechar o app ou tocar em Desconectar.
-• Cada aviso mostra o ícone da sessão em branco sobre a cor dela.
-• Barra do terminal em nova ordem: Conversa, Esc, Colar, Teclado especial, Comandos rápidos, Interromper e Enter. Segure um botão para ver o nome dele.
+• A câmera do celular lê o QR do computador e abre o Cialai direto na confirmação do vínculo.
+• Sessões com vários terminais em abas: a lista de Projetos mostra quantas abas cada sessão tem e os avisos abrem a aba certa.
+• Som nos avisos, para ligar em Ajustes: toca quando um agente pede aprovação, entrega a resposta ou para com erro.
 ```
 <!-- PLAY_RELEASE_END -->
 
@@ -100,9 +100,8 @@ O aplicativo requer o Cialai aberto no computador. Nenhum servidor precisa ser c
 
 O que a App Store mostra em Novidades desta versão. A loja tem uma fonte só, e
 é esta: `tools/release/asc_submit.py` lê este bloco e grava o texto na versão
-antes de enviar à revisão. A última versão publicada na loja é a 0.6.1, então o
-texto da 0.7.0 cobre o que chegou ao iPhone desde ela. A conexão em segundo
-plano é só do Android e não entra aqui.
+antes de enviar à revisão. O texto da 0.8.0 cobre o que chegou ao iPhone desde a 0.7.0, a última versão
+enviada à loja.
 
 O ícone não entra na lista. Ele foi reenquadrado mais de uma vez entre a 0.2.2 e a
 0.2.9, mas voltou ao mesmo lugar: a arte mede 597 por 898 nos dois arquivos, e a
@@ -111,11 +110,11 @@ não mudou, e anunciar que mudou seria mentira na ficha da loja.
 
 <!-- ASC_WHATS_NEW_START -->
 ```text
-Esta atualização traz o ícone da sessão nos avisos e uma barra do terminal nova.
+Esta atualização traz o pareamento pela câmera do iPhone e as abas nas sessões.
 
-• Cada aviso mostra o ícone da sessão em branco sobre a cor dela.
-• A barra do terminal ficou em nova ordem: Conversa, Esc, Colar, Teclado especial, Comandos rápidos, Interromper e Enter.
-• Segure um botão da barra para ver o nome dele, sem executar nada.
+• A câmera do iPhone lê o QR do computador e abre o Cialai direto na confirmação do vínculo.
+• Sessões com vários terminais em abas: a lista de Projetos mostra quantas abas cada sessão tem e os avisos abrem a aba certa.
+• Som nos avisos, para ligar em Ajustes: toca quando um agente pede aprovação, entrega a resposta ou para com erro.
 ```
 <!-- ASC_WHATS_NEW_END -->
 

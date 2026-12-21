@@ -74,6 +74,30 @@ The format follows Keep a Changelog, and the project intends to use Semantic Ver
 
 Version 1.0.0 has not been published. Signed installers, native mobile archives, physical device testing, store review and the external release gates remain pending.
 
+## 0.8.0 · 2026-12-21
+
+### Added
+
+* A session is now a folder with one or more terminals in tabs. Each tab keeps its own agent, history and resume plan, and tabs can be dragged, renamed and closed. A session with a single terminal looks and behaves as before
+* A plus menu on the tab strip, opened with ⌘T on macOS and Ctrl Shift T on Windows and Linux, creates a Claude Code, Codex or Terminal tab in the same folder, or a new session. ⌃Tab and ⌃⇧Tab move between tabs on the three systems; on macOS ⌥⌘1 to ⌥⌘9 pick a tab and ⇧⌘T reopens the last closed one
+* A session card with more than one terminal shows one chip per terminal with the agent icon and its state, the state line follows the most urgent terminal, and CPU and memory add up every terminal
+* A closed tab can be reopened with its history and its agent conversation while the app stays open
+* The phone page shows the same tabs as pills and swiping the terminal sideways changes tab. The native Projects list and the local notices carry the terminal they refer to
+* A short sound plays when a terminal delivers an answer, asks for approval or fails out of view: in another tab, in another session or with another app in front. Preferences gained an Alerts section with a master switch, one switch per kind, volume and a button to hear each sound. On the phone the sound starts off
+* The mobile apps read the pairing code as a link, `https://cialai.com.br/p#…`, through Universal Links on iOS and App Links on Android, so the system camera opens Cialai on the confirmation screen and sends people without the app to the store. A link never pairs by itself. The desktop pairing dialog keeps the plain QR by default and offers a QR for the phone camera
+
+### Changed
+
+* Approval by code for each new phone is on by default, and existing installations get it switched on once. It can be switched off in Preferences
+* Sessions in the new format are stored under `cialai_terminals_v3`, and `cialai_terminals` keeps a version 2 mirror that 0.7 opens, with reconciliation when 0.7 changes it. Going back to 0.7 keeps the sessions; only the history of the extra tabs is lost
+* The exit of a terminal ended on request, from any client, carries `requested`, so the other clients no longer show it as a failure
+* `pty_spawn` takes an optional `restore`. Only reopening a disconnected terminal or a closed tab asks for the agent conversation; restarting a terminal and changing folder start clean, as before
+
+### Fixed
+
+* The history cleanup at start no longer runs after an incomplete read of the stored sessions, which could erase every terminal history
+* The QR reader of the app selftest picked the wrong QR version for some sizes drawn at 280 px
+
 ## 0.7.3 · 2026-12-09
 
 ### Changed

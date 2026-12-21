@@ -1,20 +1,20 @@
 ## Cialai {{version}} preview
 
-Cialai now stays close to idle when nothing is happening: with nine terminals running a resting Claude Code and the window in front, the page and the GPU drop to under 1 % of CPU. The activity bars of a working agent no longer redraw the whole page on every frame.
+A session now holds several terminals in tabs, in the same folder, each with its own agent. The card shows one chip per terminal and the state of the most urgent one, and Cialai plays a sound when a terminal finishes, asks for approval or fails out of your view. The mobile app now understands the pairing QR read by the system camera.
 
 **macOS is signed with the Ordinum Developer ID and notarized by Apple.** **The Windows installers are not signed with a code signing certificate yet**, so SmartScreen warns you before the first launch. In app updates are verified with the Cialai updater key on every system.
 
 ### What is new
 
-* **Activity bars on the compositor.** The three bars on a card and in the AI bar animated their height, which recalculated the layout of the whole page on every frame while an agent worked. Each bar is now a fixed rounded clip with the colour sliding inside it, so the work stays on the compositor. Shape, colours and timing are the same.
-* **Slower reads when nobody is using the app.** After a minute with no key, click, scroll or terminal output, CPU and memory are read every 10 seconds instead of every 2, plan usage every minute and the shared session list every 10 seconds. The first key, click or output, or a change of agent turn, restores the normal pace at once, so the end of turn and process exit notices arrive as before.
-* **Cards redraw only when what they show changes.** CPU, memory, state and the job clock are compared as they are displayed, and the session list is saved and announced only when it changes.
-* **Fewer disk reads for Claude Code sessions.** The session record that the metrics and the AI bar read every round comes from memory while the file is unchanged.
-* **Coloured mark on the welcome screen.** The dark theme painted the Cialai mark white during onboarding. It now shows the official coloured mark.
-* **Room above the mark on macOS.** The Cialai mark at the top of the sidebar touched the window edge. It now has the same 18 px of space as on Windows and Linux.
-* **Android Brotos.** The computer opens their terminal in the system shell of the device and the pairing dialog names Android.
-
-These numbers come from an isolated copy of the app on a Mac with nine terminals and an idle Claude Code in each, measured for two minutes per scenario with `top` before and after the change.
+* **Tabs in a session.** A session is the folder, with one or more terminals in tabs above the terminal. Each tab has its own agent, history and resume plan. Tabs can be dragged, renamed with a double click and closed, with a confirmation when a process is running. With a single tab nothing changes.
+* **The plus menu.** ⌘T on macOS, or Ctrl Shift T on Windows and Linux, opens the menu that creates a Claude Code, Codex or Terminal tab in the same folder, and also a new session. ⌃Tab and ⌃⇧Tab move between tabs on the three systems. On macOS, ⌥⌘1 to ⌥⌘9 pick a tab and ⇧⌘T reopens the last closed one.
+* **Chips on the card.** With more than one terminal the card shows one chip per terminal, with the agent icon and its state. The state line follows the most urgent terminal, and CPU and memory add up all of them. Clicking a chip opens that tab.
+* **Reopen a closed tab.** A closed tab comes back with its history and its agent conversation while the app stays open.
+* **Tabs on the phone.** The session screen shows the same tabs as pills, and swiping the terminal sideways changes tab.
+* **Alert sound.** A short sound plays when a terminal delivers an answer, asks for approval or fails in another tab, in another session or with another app in front. What is in view stays silent. Preferences gained an Alerts section with a master switch, one per kind, the volume and a button to hear each sound. On the phone the sound starts off.
+* **A QR the camera understands.** The mobile app also reads the pairing code as a link, so the system camera opens Cialai on the confirmation screen and sends people without the app to the store. A link never pairs by itself. On the computer the pairing dialog keeps the usual QR and offers a QR for the phone camera.
+* **Approval by code is on.** Confirming each new phone is on by default, and existing installations get it switched on once. It can be switched off in Preferences.
+* **Going back to 0.7 keeps your sessions.** The new format lives under its own key and the old key keeps a mirror that 0.7 opens. Only the history of the extra tabs is left behind.
 
 Broto has its own version, 0.2.1, and release tag `broto-v0.2.1`. Its Windows and Linux installers are separate from the Cialai host installers below. Visit https://cialai.com.br/broto for downloads. Connecting a Broto by QR needs Cialai 0.6.0 on the computer and on the phone and Broto 0.2.0.
 

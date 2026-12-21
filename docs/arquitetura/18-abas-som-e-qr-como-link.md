@@ -1,17 +1,17 @@
 # Abas na sessão, som de aviso e QR como link
 
-Este documento é a especificação de execução das decisões 082, 083 e 084 para a próxima versão depois da 0.7.3, prevista como 0.8.0. Ele diz o que construir, onde mexer, em que ordem, o que medir e o que não pode piorar. Nada aqui está implementado. As decisões estão no documento 12 e as tarefas nas frentes ABA e QRL do documento 11. O protótipo navegável aprovado em 20/12/2026 fica em `_INTERNO_ORDINUM/prototipos/abas-na-sessao`, fora do Git, e é a referência visual.
+Este documento é a especificação de execução das decisões 082, 083 e 084 para a próxima versão depois da 0.7.3, prevista como 0.8.0. Ele diz o que construir, onde mexer, em que ordem, o que medir e o que não pode piorar. O estado da implementação está na tabela abaixo. As decisões estão no documento 12 e as tarefas nas frentes ABA e QRL do documento 11. O protótipo navegável aprovado em 20/12/2026 fica em `_INTERNO_ORDINUM/prototipos/abas-na-sessao`, fora do Git, e é a referência visual.
 
 Os números de linha citados foram conferidos no código da 0.7.3 em 20/12/2026. Eles servem para achar o lugar e envelhecem; o nome da função vale mais que o número.
 
-## Estado em 20/12/2026
+## Estado em 21/12/2026
 
 | Item | Estado | Limite atual |
 | --- | --- | --- |
-| Abas na sessão | Pendente | Desenho e protótipo aprovados; nenhum código no app |
-| Som de aviso | Pendente | Toca no protótipo; nenhum código no app |
-| QR como link | Pendente | Desenho definido; site, app e desktop sem mudança |
-| Medição com muitas abas | Pendente | Orçamentos propostos neste documento, ainda não medidos |
+| Abas na sessão | Implementado na 0.8.0 | Homologado no macOS, no Windows e no Linux. No celular, a tela da sessão vem do computador; a casca nativa mostra a contagem de abas e abre a aba certa pelo aviso |
+| Som de aviso | Implementado na 0.8.0 | Provado no macOS por gravação da saída do app. O som do aviso nativo com o celular em segundo plano segue sem prova em aparelho |
+| QR como link | Site e app implementados; desktop com o link como opção | O diálogo abre no QR de texto e oferece Ler com a câmera do celular. O link vira padrão numa versão posterior, depois que o app que o entende estiver nas duas lojas. O QR do Broto como link, QRL-5, fica para a próxima versão do Broto. A câmera de um aparelho físico segue sem prova |
+| Medição com muitas abas | Pendente | Sanidade no macOS com cinco sessões paradas: cerca de 1% de CPU. A medição com 9 e 36 terminais contra a 0.7.3 não foi feita |
 
 ## As quatro regras desta entrega
 

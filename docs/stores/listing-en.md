@@ -66,14 +66,14 @@ Read the privacy policy and project documentation to learn which public networks
 
 ### Short text for Google Play
 
-Text for 0.7.0, from 14/11/2026. It covers what reached the phone since 0.6.1, the version Google Play production has.
+Text for 0.8.0, from 21/12/2026. It covers what reached the phone since 0.7.0, the version Google Play production has.
 
 <!-- PLAY_RELEASE_START -->
 ```text
 What is new:
-• Alerts with the app in the background: the phone stays connected to the computer until you close the app or tap Disconnect.
-• Each alert shows the session icon in white on the session color.
-• New terminal bar order: Chat, Esc, Paste, Special keyboard, Quick commands, Interrupt and Enter. Hold a button to see its name.
+• The phone camera reads the QR on the computer and opens Cialai on the pairing confirmation.
+• Sessions with several terminals in tabs: Projects shows how many tabs each session has and alerts open the right tab.
+• Sound on alerts, switched on in Settings: it plays when an agent asks for approval, delivers an answer or stops with an error.
 ```
 <!-- PLAY_RELEASE_END -->
 
