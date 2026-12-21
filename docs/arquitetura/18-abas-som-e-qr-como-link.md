@@ -9,8 +9,19 @@ Os números de linha citados foram conferidos no código da 0.7.3 em 20/12/2026.
 | Item | Estado | Limite atual |
 | --- | --- | --- |
 | Abas na sessão | Implementado na 0.8.0 | Homologado no macOS, no Windows e no Linux. No celular, a tela da sessão vem do computador; a casca nativa mostra a contagem de abas e abre a aba certa pelo aviso |
-| Som de aviso | Implementado na 0.8.0 | Provado no macOS por gravação da saída do app. O som do aviso nativo com o celular em segundo plano segue sem prova em aparelho |
+| Som de aviso | Implementado na 0.8.0 | Provado no macOS por gravação da saída do app. O som do aviso nativo com o celular em segundo plano segue sem prova em aparelho. No AppImage do Linux, a 0.8.0 fecha ao tocar um som no Arch e no Ubuntu 24.04 ou mais novo, pelo relato do PR 5. A correção é a ABA-16 |
 | QR como link | Site, app e desktop implementados; link como padrão desde a 0.8.0 | O diálogo abre no QR em link, porque a câmera do iPhone, diante do QR de texto, oferece buscar o código inteiro no Google. Meu app não reconhece este QR volta ao QR de texto para o app 0.7 ou mais antigo. O QR do Broto abre no link `/b` no código, QRL-5, com a mesma saída, e chega às pessoas com a próxima release do Broto. Os dois QR têm o desenho da marca, com o mascote no centro. A leitura do link pela câmera de um aparelho físico segue sem prova |
+| Faixa de abas sempre visível | Implementado para a 0.8.1, sem release | Coberto pelos testes da faixa e conferido na demonstração no navegador. Falta a homologação nos cinco sistemas. Tarefa ABA-13 |
+| Estado do chip pela forma | Implementado para a 0.8.1, sem release | Arco na borda, exclamação, check e x, na cor da sessão. Conferido na demonstração no navegador. Tarefa ABA-17 |
+| Lido de verdade | Implementado para a 0.8.1, sem release | Provado no teste do runtime com relógio falso: visto aos 179 s, fora da vista aos 181 s, de volta com um clique. Falta a prova no app. Tarefa ABA-18 |
+| Paleta por urgência | Implementado para a 0.8.1, sem release | Coberto por teste da ordem. Tarefa ABA-19 |
+| Computador acordado com agente trabalhando | Implementado para a 0.8.1, sem release, ligado por padrão | Testes do Rust, com a liberação real depois de 30 s. Falta a prova de repouso no macOS, no Windows e no Linux. Tarefa ABA-20 |
+| Preferências em abas | Implementado para a 0.8.1, sem release | Conferido no navegador nas seis abas, em janela larga e estreita, com o teclado. Tarefa ABA-21 |
+| CPU do card em relação à máquina | Implementado para a 0.8.1, sem release | Testes do formato e do card, e teste do Rust com o número de núcleos. Falta comparar com o monitor do sistema nos três sistemas. Tarefa COR-5 |
+| AppImage com os plugins de áudio | PR 5 aberto, previsto para a 0.8.1 | Não integrado. Provado pelo autor num Arch Linux, com o bundle montado em `ubuntu:22.04`. Faltam o `appimage-smoke.yml`, o `ci.yml` e o app completo aberto com este AppImage. Tarefa ABA-16 |
+| Mais acontecimentos com som | Implementado para a 0.8.1, sem release, desligados por padrão | Testes da decisão e do runtime, com a espera do sino e a queda de 5 s. Falta ouvir no app em cada sistema. Tarefa ABA-14 |
+| Som próprio por acontecimento | Implementado para a 0.8.1, sem release | Conversão provada no Rust com WAV, MP3, FLAC, Ogg Vorbis e AIFF; toque, corte e volta ao som do Cialai provados com áudio falso. Falta escolher e ouvir um arquivo no app em cada sistema. Tarefa ABA-15 |
+| Uso da IA na aba | Implementado para a 0.8.1, sem release | Conferido na demonstração no navegador: 41% e 3% nas abas com agente, nada na aba de terminal. Tarefa ABA-22 |
 | Medição com muitas abas | Medida na 0.8.0 | Cópia isolada no macOS, tudo parado, medida igual nas duas versões: nove terminais gastam o mesmo que na 0.7.3, na frente e atrás. 36 terminais em seis sessões de seis abas ficam abaixo de 2% em cada processo com a janela na frente e somam 0,5% atrás. A página com 36 terminais não chega ao dobro da medida com nove, e abrir e fechar 30 abas no app volta à base. Faltam três sessões de três abas e a 0.7.3 ao lado no cenário com um agente trabalhando fora da tela |
 
 ## As quatro regras desta entrega
@@ -113,8 +124,8 @@ O comportamento visível está na decisão 082 e no protótipo. Aqui ficam as re
 | Peça | Regra |
 | --- | --- |
 | Card com um terminal | Sai igual ao de hoje, no mesmo HTML. `check-session-card.mjs` passa sem alteração nos casos atuais |
-| Card com vários | Linha de estado do terminal mais urgente, o nome dele embaixo, e a fileira de chips. CPU e memória somam os terminais |
-| Faixa de abas | Dentro do quadro do terminal, em `WorkArea.jsx`. Só aparece com mais de um terminal ou quando a pessoa pede uma aba |
+| Card com vários | Linha de estado do terminal mais urgente, o nome dele embaixo, e a fileira de chips. CPU e memória somam os terminais. Na 0.8.1 o CPU passa a ser mostrado em relação à máquina inteira, pela COR-5 |
+| Faixa de abas | Dentro do quadro do terminal, em `WorkArea.jsx`. Na 0.8.0 só aparece com mais de um terminal ou quando a pessoa pede uma aba. Na 0.8.1 passa a aparecer sempre na sessão local, pela ABA-13 |
 | Título da aba | Nome dado pela pessoa, ou título escrito pelo agente, ou primeira mensagem, ou nome do agente, nessa ordem. Sempre como texto, nunca como HTML |
 | Explorador, editor, navegador e grafo | Continuam da sessão. O explorador segue o `shellCwd` do terminal ativo |
 | Busca na saída | Usa o `search` do terminal ativo |
@@ -123,6 +134,97 @@ O comportamento visível está na decisão 082 e no protótipo. Aqui ficam as re
 | Reabrir aba | Pilha de até 10 abas fechadas, só na memória. A aba fechada mata o PTY mas mantém histórico e retomada até sair da pilha ou o app fechar |
 | Evento atrasado | Um evento de PTY que chega depois do fechamento não ressuscita a aba. A tag fechada fica numa lista de lápides até o PTY sumir da lista do Rust |
 | Pasta já aberta | Pedir sessão nova numa pasta que já tem sessão oferece abrir como aba dela |
+
+### Faixa sempre visível, na 0.8.1
+
+Implementado no branch da 0.8.1 em 21/12/2026, sem release. A decisão está na atualização de 21/12/2026 da decisão 082 e a tarefa é a ABA-13.
+
+| Peça | Regra |
+| --- | --- |
+| Onde muda | `showTabStrip`, em `terminal-tabs.js`, passa a devolver verdadeiro para toda sessão local. `WorkArea.jsx` já desenha a faixa a partir dela |
+| Aba única | Mesmo ícone, título e estado das outras. O botão de fechar fecha a sessão, com a confirmação de hoje |
+| Botão de mais | Sempre ao lado da última aba, abrindo o mesmo menu do ⌘T |
+| Broto | Sessão de um Broto segue sem faixa, porque tem um terminal só e não abre aba |
+| Card e celular | Não mudam. O card com um terminal sai igual, e as pílulas do celular seguem a partir da segunda aba |
+| Altura do terminal | Todo terminal de sessão com uma aba fica uma faixa mais baixo. Cada um recebe no máximo um redimensionamento, na primeira vez que aparece depois da atualização, e nenhum ao trocar de sessão |
+| Histórico restaurado | A sessão restaurada abre no fim do histórico com a faixa presente desde o primeiro quadro, para a faixa não entrar depois e empurrar a vista |
+| Pendências da 0.8.0 no caminho | No Linux, voltar a uma sessão pelo card já manda dois redimensionamentos ao shell, e a segunda restauração de um histórico curto abre com a tela quase vazia. As tarefas COR-3 e COR-2 do roadmap corrigem as duas antes, para a contagem e a regra do histórico valerem nos três sistemas |
+| Testes | `terminal-tabs.test.cjs` e os cenários de navegador que esperam sessão sem faixa mudam junto. Um cenário novo conta os redimensionamentos de uma sessão de um terminal ao atualizar e ao trocar de sessão |
+
+### Estado do chip pela forma, na 0.8.1
+
+Implementado no branch da 0.8.1 em 21/12/2026, sem release. Pedido do dono do produto em 21/12/2026, registrado na atualização da mesma data da decisão 082. A tarefa é a ABA-17. A cor é sempre a da sessão, e o estado passa a aparecer pela forma, pelo lugar e pelo movimento. As marcas abaixo foram escolhidas pelo dono do produto em 21/12/2026, sobre o protótipo em `_INTERNO_ORDINUM/prototipos/chips-estado`.
+
+| Estado | Na 0.8.0 | Na 0.8.1 |
+| --- | --- | --- |
+| Trabalhando | Bolinha na cor da sessão que cresce 6%, o que em 9 px não se vê | Sem bolinha. Um arco na cor da sessão corre pela borda do chip |
+| Pedindo ação | Bolinha laranja piscando | Uma exclamação parada no canto, na cor da sessão |
+| Entregou | Bolinha verde parada | Um check parado, na cor da sessão |
+| Erro | Bolinha vermelha parada | Um x parado, na cor da sessão |
+| Parado | Só o ícone | Só o ícone |
+
+| Ponto | Regra |
+| --- | --- |
+| Cor | Sempre a da sessão. Nenhum estado troca a cor |
+| Motivo | Numa sessão verde, o trabalhando de hoje fica igual ao verde do entregou, e a pessoa não sabe qual aba trabalha, qual pede ação e qual tocou o som |
+| Sino e aviso do programa | Hoje viram bolinha laranja pulsando, por `attentionMark`. Passam a usar a marca de pedindo ação |
+| Onde muda | `STATE_MARKS`, em `terminal-tabs.js`, `StateBadge`, em `TerminalChips.jsx`, e `terminal-chips.css`. A mesma leitura de estado serve aos chips do card, às abas da faixa e às pílulas da página do celular, e os três mudam juntos |
+| Casca nativa do celular | Não muda nesta versão |
+| Movimento reduzido | Com `prefers-reduced-motion` ou `data-motion="none"`, o arco para de correr e vira um contorno parado na borda do chip. As outras marcas já são paradas, então os estados seguem diferentes sem movimento |
+| Custo | Animação só em CSS, sem JavaScript por quadro. Entra na comparação de desempenho com agentes trabalhando, com a janela na frente e atrás, dentro do teto |
+| Testes | `terminal-tabs.test.cjs` cobre a marca de cada estado. Um cenário de navegador confere os cinco estados numa sessão verde e numa vermelha, e o modo de movimento reduzido |
+
+### CPU e memória do card, correção prevista para a 0.8.1
+
+Implementado no branch da 0.8.1 em 21/12/2026, sem release. Pedido do dono do produto em 21/12/2026, depois de ver um card com CPU 449%. A tarefa é a COR-5. A conta está certa; o defeito é de leitura.
+
+| Ponto | Como é na 0.8.0 |
+| --- | --- |
+| CPU | O Rust mede cada árvore de processos como porcentagem de um núcleo, e o card soma as abas, em `summedMetrics`. Num Mac de 10 núcleos o teto é 1000%, e 449% são 4,5 núcleos ocupados |
+| Memória | Soma da árvore de processos de cada aba: a coluna Memória do Monitor de Atividade no macOS, PSS no Linux e conjunto de trabalho privado no Windows. Nenhuma das três conta duas vezes a memória compartilhada |
+| O que falta | O card não diz de qual aba vem o peso, e a página não conhece o número de núcleos do computador |
+
+| Ponto | Regra da 0.8.1 |
+| --- | --- |
+| Escala do CPU | O card mostra o CPU em relação à máquina inteira, de 0 a 100%. É o valor de hoje dividido pelo número de núcleos lógicos. Os 449% viram 45% |
+| Número de núcleos | Vem do Rust, junto das métricas. A página do celular usa os núcleos do computador, nunca os do celular |
+| Broto | A conferir na tarefa se o Broto manda métricas. Se mandar, vale o número de núcleos da máquina dele |
+| Sem o número de núcleos | O card mostra o valor em núcleos, como 4,5 núcleos, e nunca uma porcentagem acima de 100 |
+| Valor por núcleo | Continua por baixo, sem mudar. É por ele que `CPU_FLOOR_PERCENT`, em `activity-state.js`, decide se o terminal está ocupado. Só a exibição muda, em `fmtCpu` |
+| Processo preso em um núcleo | Num computador de 10 núcleos ele aparece como 10%. A dica do card mostra também o valor em núcleos, para esse caso não sumir |
+| Memória | A conta não muda. A dica do card lista cada aba com o CPU e a memória dela, para se ver qual terminal pesa. O total continua no card |
+| Redesenho | O card segue redesenhando só quando o texto muda, por `shown-metrics.js` |
+| Testes | Os testes de `fmtCpu` e do card cobrem 10 núcleos, um núcleo e a falta do número. Um teste do Rust confere o número de núcleos nas métricas |
+| Prova | Uma sessão com quatro agentes comparada com o Monitor de Atividade no macOS, com o Gerenciador de Tarefas no Windows e com o `ps` no Linux. Hoje a memória é leitura do código, sem essa medição |
+
+### Paleta por urgência, na 0.8.1
+
+Implementado no branch da 0.8.1 em 21/12/2026, sem release. Atualização de 21/12/2026 da decisão 082, tarefa ABA-19.
+
+| Ponto | Regra |
+| --- | --- |
+| Hoje | Com a busca vazia, a paleta do ⌘K lista as sessões na ordem em que o estúdio as entrega, por `registerPaletteProvider`, em `Workbench.jsx` |
+| Na 0.8.1 | Com a busca vazia, as sessões vêm na ordem de urgência de `URGENCY_STATES`, em `urgency.js`, a mesma dos chips e do card. Cada sessão vale pelo terminal mais urgente dela |
+| Empate | Sessões no mesmo estado seguem na ordem de hoje |
+| Ordem congelada | A lista é montada ao abrir a paleta e não se mexe enquanto ela está aberta, como já acontece em `CommandPalette.jsx` |
+| Com texto na busca | Nada muda. Vale a pontuação de hoje |
+| Comandos | A posição das sessões em relação aos comandos não muda |
+| Testes | Um teste da ordem com sessões nos seis estados, e outro que muda o estado de uma sessão com a paleta aberta e confere que a lista não se mexe |
+
+### Uso da IA na aba, na 0.8.1
+
+Implementado no branch da 0.8.1 em 21/12/2026, sem release. Pedido do dono do produto no mesmo dia, olhando a faixa de abas com três agentes. A tarefa é a ABA-22.
+
+| Ponto | Regra |
+| --- | --- |
+| O que mostra | O percentual usado da janela principal do plano da conta do agente que roda na aba, o mesmo número do card, por `sessionPlan` |
+| Onde | Depois do título da aba, em texto pequeno na cor secundária. Leitura velha fica apagada |
+| Quando some | Aba sem agente, aba encerrada, conta sem leitura e aba em renomeação |
+| Leitor de tela e dica | O nome da aba ganha o uso, como 41% do plano usado |
+| Redesenho | O inteiro arredondado entra na chave da aba: ela redesenha quando o número muda, não a cada leitura do Rust |
+| Fonte | Nenhuma leitura nova. É o uso que o card já busca por `ai_usage` e pelas contas |
+| Celular | Fica igual nesta versão |
+| Testes | `tabUsage`, em `terminal-tabs.js`, coberto em `terminal-tabs.test.cjs`, e a demonstração no navegador |
 
 ### Atalhos
 
@@ -234,7 +336,7 @@ Decisão 084. Tarefas ABA-10 e ABA-11.
 | Turno passa de ocupado a entregue | Entregue | Dois toques subindo |
 | Trabalho comum terminado, de 4 s ou mais | Entregue | É o `finished` que a página já cria, em `runtime.js:1455` |
 | Erro ou saída com código diferente de zero | Erro | Dois toques descendo |
-| Sino do terminal e avisos por OSC | Nenhum | Ficam só no card. Programa barulhento não vira som na 0.8.0 |
+| Sino do terminal e avisos por OSC | Nenhum | Ficam só no card. Programa barulhento não vira som na 0.8.0. Na 0.8.1 ganham som opcional, desligado por padrão, pela ABA-14 |
 
 O som nasce no mesmo ponto que hoje marca a atenção, `signalAttention`, em `runtime.js:1289`, e nas mudanças de turno. Não existe detector novo.
 
@@ -286,6 +388,175 @@ Hoje o aviso nativo é mudo no iPhone: `notify.ts` pede a permissão com `allowS
 ### Barra de IA
 
 O documento 15 tem a regra Nenhum barulho para a Barra de IA, e ela continua valendo: a barra não toca nada. O som desta parte pertence aos terminais. O documento 15 ganha uma linha apontando para cá.
+
+### AppImage do Linux que fecha ao tocar som, correção prevista para a 0.8.1
+
+Ainda não integrado. É o PR 5, de Jorge Francisco da Silva, aberto em 21/12/2026, e a tarefa é a ABA-16. Os fatos abaixo vêm do PR e não foram reproduzidos nesta máquina.
+
+| Ponto | O que o PR diz |
+| --- | --- |
+| Defeito da 0.8.0 | O AppImage fecha sozinho quando toca um som. O caso comum é o aviso de um terminal fora da vista; um áudio aberto no editor cai do mesmo jeito. Foram três quedas num dia, num Arch Linux, com o app em segundo plano |
+| Sinal no log | `GStreamer element autoaudiosink not found`, seguido do `WebKitWebProcess` encerrado com SIGABRT |
+| Causa | O AppImage traz o GStreamer 1.20 do Ubuntu 22.04 sem plugin nenhum. Ele procura plugins numa pasta que não existe no Arch e que, no Ubuntu 24.04 ou mais novo, só tem plugins de um GStreamer mais novo, que ele recusa. No Ubuntu 22.04 funciona por coincidência |
+| Contorno na 0.8.0 | Desligar o som em Avisos. Não cobre o áudio aberto no editor |
+| Correção | O AppImage leva 14 plugins de áudio, listados em `tools/release/gstreamer-plugins.mjs`, e o AppRun aponta o GStreamer só para eles. Os terminais não herdam essas variáveis |
+| Custo | Cerca de 2 MB a mais no AppImage |
+| Provado pelo autor | No WebKit do bundle corrigido, num Arch Linux, um WAV por `new Audio` com `blob:` e um `AudioContext` tocam sem queda |
+| Pendente | `appimage-smoke.yml` em Ubuntu 24.04 e Arch, `ci.yml`, e o app completo aberto com este AppImage |
+
+O que a correção muda no resto da 0.8.1:
+
+| Ponto | Consequência |
+| --- | --- |
+| Ordem | A ABA-16 entra antes da ABA-14 e da ABA-15. Sem ela, cada acontecimento novo com som é mais uma ocasião de queda no AppImage |
+| Só WAV no AppImage | Dos 14 plugins, o único que lê formato de arquivo é o `wavparse`. O webview do AppImage não decodifica MP3, Ogg nem FLAC. Por isso a conversão da ABA-15 é feita no Rust, e não na página |
+| Lista de plugins | A ABA-15 não acrescenta plugin. O som próprio chega ao webview já em WAV |
+| deb e rpm | Usam o GStreamer do sistema e ficam fora do PR. Falta conferir se um sistema sem o `autoaudiosink` instalado derruba o app do mesmo jeito |
+| Homologação | O Linux passa a ser homologado tocando um som no AppImage, em Arch e em Ubuntu 24.04 ou mais novo, com o app em segundo plano |
+
+### Preferências em abas, na 0.8.1
+
+Implementado no branch da 0.8.1 em 21/12/2026, sem release. Pedido do dono do produto em 21/12/2026, tarefa ABA-21. Hoje `Preferences.jsx` abre um `AppModal` de largura média com onze seções numa rolagem só. Com a ABA-14 e a ABA-15, a seção Avisos passa de cinco para mais de quinze linhas, e a folha única deixa de caber.
+
+| Ponto | Regra |
+| --- | --- |
+| Tamanho | Um modal maior, com largura e altura fixas enquanto a janela permite, para a folha não mudar de tamanho ao trocar de aba. Em janela pequena ele ocupa o espaço que houver, com margem |
+| Navegação | Uma coluna de abas à esquerda, como nos Ajustes do sistema. Em janela estreita a coluna vira uma fileira no topo, com rolagem lateral |
+| Rolagem | Cada aba rola por dentro. O título, as abas e o rodapé ficam parados |
+| Rascunho | Continua um só. Trocar de aba não perde o que foi mexido, e Cancelar e Salvar alterações valem para tudo |
+| Abertura | Abre na primeira aba. Os atalhos que hoje levam a uma seção, por `prefs-alerts`, `prefs-notch` e `prefs-agents`, abrem na aba certa |
+| Teclado | As abas são um `tablist` de verdade: setas trocam de aba, e o foco entra no conteúdo com Tab |
+| O que não muda | Nenhuma opção muda de nome, de valor nem de lugar no `preferences.json`. É só reorganização da tela |
+| Idiomas | Os nomes das abas entram nos três idiomas, e o `check:text` confere |
+
+| Aba | O que reúne |
+| --- | --- |
+| Geral | Tema da janela, tema do terminal, idioma, material da janela no Windows e atualizações |
+| Terminal | Shell, argumentos, idioma do shell, prefixos do PATH, cards compactos, comando `cialai` e pastas de projeto |
+| Avisos | Som, volume, os acontecimentos e, com a ABA-15, o som de cada um |
+| Agentes | Perfis de agentes, gancho do Claude Code e Barra de IA |
+| Rede e energia | Nome do computador, confirmação do celular, vigília com celular conectado e, com a ABA-20, vigília com agente trabalhando |
+| Avançado | Dev Browser e arquivos do app |
+
+| Onde | O que entra |
+| --- | --- |
+| `check-preferences.mjs` | As seis abas, cada opção na aba certa, o rascunho preservado ao trocar de aba e os três atalhos de seção |
+| Navegador | Um cenário em janela grande e outro em janela pequena, com a troca por teclado |
+| Visual | Captura das seis abas no tema claro e no escuro, antes da entrega |
+
+### Lido de verdade, na 0.8.1
+
+Implementado no branch da 0.8.1 em 21/12/2026, sem release. Segunda atualização de 21/12/2026 da decisão 084, tarefa ABA-18.
+
+| Ponto | Regra |
+| --- | --- |
+| Hoje | `isViewed`, em `runtime.js`, conta o terminal como visto com a vista montada, visível, a janela em foco e a sessão selecionada. Com a pessoa longe da mesa e o Cialai na frente, nada toca |
+| Na 0.8.1 | Soma-se uma condição: houve tecla, clique, toque ou rolagem na janela do Cialai nos últimos 180 s |
+| De onde vem | De `state.lastActivityAt`, que `noteActivity` já atualiza em `keydown`, `pointerdown`, `wheel` e no foco da janela. Não existe detector novo |
+| O que muda junto | Tudo que lê `isViewed`: o som, a marca de atenção do card e do chip e o `viewed` do retrato que vai ao celular. Com a pessoa ausente, o celular também passa a avisar |
+| Volta da pessoa | A primeira tecla ou clique depois da ausência volta a contar como visto e limpa a marca do terminal que está na tela, sem tocar som |
+| Efeito conhecido | Quem fica olhando o terminal por mais de 180 s sem tocar em nada ouve o som e vê a marca. É o preço de não confundir janela aberta com pessoa presente |
+| Celular | A mesma regra vale na página do celular, onde o toque conta |
+| Testes | `terminal-alert-decision.test.cjs` e os testes de vista cobrem 179 s e 181 s sem interação, a volta com uma tecla e a janela sem foco |
+
+### Computador acordado com agente trabalhando, na 0.8.1
+
+Implementado no branch da 0.8.1 em 21/12/2026, sem release. Decisão 085, tarefa ABA-20.
+
+| Ponto | Regra |
+| --- | --- |
+| Hoje | `tunnel/awake.rs` segura o repouso por inatividade só enquanto há celular conectado, com `network.keepAwakeWhilePaired`, que nasce desligada. Sem celular, um turno longo morre quando o computador dorme |
+| Na 0.8.1 | Uma segunda razão de vigília: pelo menos um terminal local com o turno do agente ocupado |
+| O que a vigília segura | Só o repouso por inatividade, como a de hoje. A tela pode apagar, e a tampa, o botão de energia e o comando de repouso continuam valendo |
+| Turno em espera | Agente esperando aprovação não segura a máquina. Só o turno ocupado conta |
+| Soltar | Sem nenhum turno ocupado, a vigília solta em até 30 s. Fechar o app solta na hora |
+| Teto | Terminal sem saída por 30 minutos deixa de contar, mesmo marcado como ocupado, para um estado preso não segurar a máquina a noite toda |
+| Broto | Só contam terminais locais. O Broto é outra máquina |
+| Preferência | Uma opção nova em Preferências, ao lado de Manter acordado com celular conectado. As duas são independentes |
+| Nome no sistema | Uma assertiva própria, com texto em ASCII, visível em `pmset -g assertions` no macOS e nos inibidores do Linux |
+| Janela escondida | Conferido na revisão: a página para de pedir métricas com a janela escondida, e só ela alimentava a vigília. O Rust agora mede sozinho a cada 20 s com a opção ligada, pela mesma amostra com cache, então minimizar o Cialai não solta a vigília no meio do turno |
+| Testes | Testes do Rust com a mesma fonte falsa de `awake.rs`: turno ocupado segura, espera não segura, fim do turno solta, teto de 30 minutos solta e preferência desligada não cria assertiva |
+| Prova | `pmset -g assertions` no macOS, `powercfg /requests` no Windows e os inibidores no Linux, com um turno de verdade |
+
+### Mais acontecimentos com som, na 0.8.1
+
+Implementado no branch da 0.8.1 em 21/12/2026, sem release. A decisão está na atualização de 21/12/2026 da decisão 084 e a tarefa é a ABA-14. Os quatro acontecimentos nascem desligados no computador e não tocam na página do celular nesta versão. Os três da 0.8.0 não mudam.
+
+| Acontecimento | Chave | Onde nasce | Som do Cialai |
+| --- | --- | --- | --- |
+| Agente começou a trabalhar | `working` | Mudança de turno em `runtime.js`, ao lado de aprovação e entregue: o turno passa a ocupado vindo de espera ou de entregue | Um toque curto e grave |
+| Sino do terminal | `bell` | `signalAttention` com `bell` | Um toque agudo |
+| Aviso do programa | `notify` | `signalAttention` com `notify`, que vem do OSC | Dois toques iguais |
+| Terminal desconectado | `disconnected` | Terminal em uso que passa a `disconnected` sem a pessoa ter pedido | Três toques descendo |
+
+Os tons são gerados como os da 0.8.0, por linhas novas em `ALERT_SOUNDS`. As notas saem da tarefa, aprovadas de ouvido pelo dono do produto.
+
+| Regra | Valor |
+| --- | --- |
+| Vista | A mesma dos outros: à vista não toca. Quem manda o pedido olhando o terminal não ouve o começo. Ouve quem liberou o agente de outro lugar, como o celular |
+| Sem turno anterior | Não toca, como já vale para aprovação e entregue. A primeira leitura do terminal e a volta da ponte não são mudança |
+| Prioridade na rajada | Aprovação, erro, desconectado, aviso do programa, sino, entregue e, por último, começou a trabalhar |
+| Sino e aviso em terminal com agente | Esperam 2,5 s, o tempo de uma leitura de turno. Se nesse prazo o mesmo terminal trouxer aprovação, entregue ou erro, toca só esse. Sem a espera, o sino do agente tocaria antes e a regra dos 5 s calaria a aprovação |
+| Queda curta | O desconectado só toca se o terminal seguir caído depois de 5 s, prazo que cobre as três primeiras tentativas de reconexão, de 500 ms, 1 s e 2 s |
+| Queda de todos | Vários terminais que caem no mesmo segundo viram um som só, pela rajada |
+| O que não é queda | Sessão restaurada que abre desconectada, terminal que a pessoa fechou e saída com código, que já é erro ou encerramento |
+| Broto | A conferir na tarefa se a queda de um Broto chega ao mesmo estado `disconnected`. Se chegar, toca o mesmo som |
+
+| Ponto | Regra |
+| --- | --- |
+| Bloco `alerts` | Ganha `working`, `bell`, `notify` e `disconnected`, falsos por padrão, em `alert-decision.js`, em `desktop/preferences-model.js` e em `AlertsPreferences`, no `prefs.rs` |
+| Quem atualiza | Campo ausente vale falso. As cinco chaves da 0.8.0 ficam como estavam |
+| Celular | A página tem um interruptor só para o som, `alertSound`, em `cialai_terminals_layout`. Os quatro novos não tocam nela nesta versão, e os três da 0.8.0 seguem como estão |
+| Seção Avisos | Sete linhas em dois grupos. Agentes: pede aprovação, entregou, começou a trabalhar. Terminal: erro, desconectado, sino, aviso do programa. Cada linha tem o interruptor e o botão de ouvir |
+| Aviso nativo do celular | Não muda. Segue na ABA-11 |
+
+### Som próprio por acontecimento, na 0.8.1
+
+Implementado no branch da 0.8.1 em 21/12/2026, sem release. A decisão está na atualização de 21/12/2026 da decisão 084 e a tarefa é a ABA-15. Em cada um dos sete acontecimentos a pessoa escolhe entre o som do Cialai e um arquivo de áudio dela.
+
+| Ponto | Regra |
+| --- | --- |
+| Escolha | Por acontecimento, na linha dele em Avisos: Som do Cialai ou Arquivo. O padrão é o som do Cialai |
+| Limites | Até 10 s de duração e até 10 MB. Arquivo maior é recusado com aviso, sem corte automático, e a escolha anterior fica |
+| Seleção | Diálogo de arquivo do sistema, aberto pelo Rust, com filtro de extensão. A página manda só a chave do acontecimento e recebe o nome e a duração |
+| Conversão | Na hora da escolha o Rust decodifica o arquivo, confere a duração, junta os canais em um, mantém a taxa até 48 kHz, reduz a que passar disso e grava WAV de 16 bits. Não é a página que decodifica, porque o webview do AppImage só lê WAV, pela ABA-16. Depois disso, tocar não depende do formato original |
+| Biblioteca | Decodificador em Rust puro, a escolher na tarefa. É dependência nova: hoje o `Cargo.toml` do desktop não tem biblioteca de áudio. A licença dela é conferida contra o Apache 2.0 do projeto |
+| Volume | O pico do arquivo é igualado ao dos sons do Cialai na conversão. A preferência de volume vale igual para os dois |
+| Onde fica | `alert-sounds/<chave>.wav`, na pasta de dados do app. Um arquivo por acontecimento, no máximo sete, cada um com menos de 1 MB |
+| Preferência | `alerts.files`, um mapa por chave com o nome original e a duração. Chave presente toca o arquivo; ausente toca o som do Cialai |
+| Caminhos | A chave vem de uma lista fechada. Nenhum caminho passa pela página, nem o de origem nem o de destino |
+| Nome do arquivo | Mostrado como texto, nunca como HTML |
+| Arquivo sumido ou ilegível | Toca o som do Cialai, sem erro na tela, e Avisos mostra que o arquivo não foi encontrado |
+| Voltar ao som do Cialai | Apaga o arquivo guardado e tira a chave do mapa |
+| Tocar | No macOS e no Windows o WAV sai pelo mesmo contexto de áudio dos tons. No Linux, pelo elemento de áudio com `blob:` que a 0.8.0 já usa. A política de conteúdo já libera `blob:` em `media-src` e não muda |
+| Som comprido | Um som novo corta o anterior com saída suave, sem sobrepor. O som para quando a pessoa chega ao terminal que chamou. O botão de ouvir vira parar enquanto toca |
+| Regras contra barulho | As mesmas. Os 5 s do mesmo terminal contam do começo do som |
+| Custo parado | O áudio decodificado é solto quando o contexto suspende, 2 s depois do fim do som. Parado, o app gasta o mesmo que na 0.8.0 |
+| Celular | A página do celular segue com os sons do Cialai. Arquivo próprio é do computador nesta versão |
+
+Formatos aceitos:
+
+| Formato | Extensões | Entra na 0.8.1 |
+| --- | --- | --- |
+| WAV | `.wav` | Sim |
+| MP3 | `.mp3` | Sim |
+| FLAC | `.flac` | Sim |
+| Ogg Vorbis | `.ogg` e `.oga` | Sim |
+| AIFF | `.aiff` e `.aif` | Sim. É o formato dos sons do próprio macOS |
+| AAC | `.m4a` e `.aac` | Não. Ver os pontos em aberto |
+| Opus | `.opus` | Não. Ver os pontos em aberto |
+
+Como quem decodifica é o Rust, a lista é a mesma no macOS, no Windows e no Linux, e não depende do webview nem dos plugins do sistema. Ela é plano, não prova: só fecha com a biblioteca escolhida e um arquivo de cada formato convertido e tocado. Formato fora da lista é recusado com um aviso que sugere MP3 ou WAV. Vídeo fica fora.
+
+| Onde | O que entra |
+| --- | --- |
+| `terminal-alert-decision.test.cjs` | Sete acontecimentos, prioridade nova, espera de sino e aviso em terminal com agente, queda curta e queda de todos |
+| `terminal-alert-sound.test.cjs` | Tons novos e volta ao som do Cialai quando o arquivo falta |
+| Testes do Rust | Um arquivo de cada formato convertido para WAV, limites de 10 s e de 10 MB, pico igualado, taxa reduzida e recusa de formato fora da lista |
+| `prefs.rs` | Campos novos falsos por padrão, leitura de um `preferences.json` da 0.8.0 e recusa de chave fora da lista |
+| `check-preferences.mjs` | Seção Avisos com as sete linhas e a escolha de som |
+| Navegador | Cenário que escolhe um arquivo, ouve, fecha e abre o app, e volta ao som do Cialai |
+| Sistemas | O mesmo arquivo de cada formato tocando no macOS, no Windows, no AppImage e no deb, e a gravação da saída do app como na 0.8.0 |
 
 ## Parte 3, QR como link
 
@@ -419,7 +690,14 @@ Cada um tem uma recomendação. Nenhum bloqueia o passo 1.
 | Aprovação por código no pareamento | Decidido em 20/12/2026: nasce ligada, com migração única para quem nunca escolheu. Afeta só o pareamento do celular, não o do Broto | |
 | Som no celular | Nascer desligado | Nascer ligado como no computador |
 | Terminais de um Broto num card só | Deixar para depois da 0.8.0 | Entrar em ABA-9 |
-| Sino do terminal com som | Não entrar na 0.8.0 | Uma quarta opção em Avisos, desligada por padrão |
+| Sino do terminal com som | Decidido em 21/12/2026: entra na 0.8.1 como opção desligada por padrão, pela ABA-14 | |
+| Acontecimentos novos na página do celular | Ficar fora da 0.8.1, porque a página tem um interruptor só | Levar os quatro interruptores para a folha do celular |
+| Padrão da vigília com agente trabalhando | Nascer ligada: só vale com turno ocupado, e a tampa continua pondo a máquina para dormir | Nascer desligada, como a vigília com celular conectado |
+| Entregou antes de trabalhando na paleta | Manter a ordem única dos chips e do card | Na paleta, pôr entregou antes de trabalhando, porque é quem espera a pessoa |
+| Onda no chip quando o som toca | Entrar na ABA-17: o chip do terminal que chamou solta um anel na cor da sessão, duas vezes, no instante do som | Não entrar. A marca do estado já diz de onde veio |
+| M4A e AAC no som próprio | Ficar fora da 0.8.1. Embutir um decodificador de AAC no app pode exigir licença de patente, a conferir antes de aceitar | Aceitar só no macOS e no Windows, pelo decodificador do sistema, com a lista diferente no Linux |
+| Opus no som próprio | Ficar fora da 0.8.1 | Entrar junto, se a biblioteca escolhida já decodificar |
+| deb e rpm sem plugins de áudio | Conferir na ABA-16 se o app cai sem o `autoaudiosink` do sistema | Declarar os plugins de áudio como dependência dos pacotes |
 
 ## Documentos a atualizar na entrega
 

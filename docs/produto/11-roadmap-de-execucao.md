@@ -315,8 +315,36 @@ Objetivo: cada sessão é uma pasta com um ou mais terminais em abas, pelas deci
 | ABA-10 Som ao terminar fora da vista no computador e na página do celular, com a seção Avisos em Preferências e a correção de vista na lista do celular | P | | 18; 12, decisão 084 |
 | ABA-11 Som no aviso nativo do celular em segundo plano, com preferência na casca e prova em iPhone e Android | P | ABA-8 | 18; 12, decisão 084 |
 | ABA-12 Medição na cópia isolada com 9 e com 36 terminais, antes de ABA-2 e depois de ABA-9, contra os orçamentos do documento 18 | M | | 18 |
+| ABA-13 Faixa de abas sempre visível na sessão local, mesmo com um terminal só, com o botão de mais ao lado da aba única; alvo 0.8.1 | P | ABA-4 | 18; 12, decisão 082 |
+| ABA-14 Som em mais quatro acontecimentos, desligados por padrão: agente começou a trabalhar, sino do terminal, aviso do programa por OSC e terminal desconectado; alvo 0.8.1 | P | ABA-10, ABA-16 | 18; 12, decisão 084 |
+| ABA-15 Som próprio por acontecimento: som do Cialai ou arquivo de áudio de até 10 s, convertido para WAV pelo Rust e guardado na pasta de dados do app; alvo 0.8.1 | M | ABA-14, ABA-16 | 18; 12, decisão 084 |
+| ABA-16 AppImage do Linux com os plugins de áudio do GStreamer, pelo PR 5, para o som não fechar o app; alvo 0.8.1 | P | | 18; 14 |
+| ABA-17 Estado do chip, da aba e da pílula pela forma e pelo movimento, sempre na cor da sessão: arco correndo pela borda do chip ao trabalhar, exclamação ao pedir ação, check ao entregar e x no erro, as três paradas; alvo 0.8.1 | M | ABA-5 | 18; 12, decisão 082 |
+| ABA-18 Lido de verdade: o terminal só conta como visto com tecla, clique ou toque na janela nos últimos 180 s; alvo 0.8.1 | P | ABA-10 | 18; 12, decisão 084 |
+| ABA-19 Paleta do ⌘K com as sessões na ordem de urgência quando a busca está vazia; alvo 0.8.1 | P | ABA-5 | 18; 12, decisão 082 |
+| ABA-20 Computador acordado enquanto um agente trabalha num terminal local, com opção em Preferências; alvo 0.8.1 | P | | 18; 12, decisão 085 |
+| ABA-21 Preferências num modal maior, com as opções separadas em seis abas; alvo 0.8.1 | M | | 18 |
+| ABA-22 Percentual de uso do plano da IA em cada aba com agente, o mesmo número do card; alvo 0.8.1 | P | ABA-13 | 18 |
 
 Aceite: a tarefa ABA-2 termina sem diferença visível e com a suíte atual inteira passando; sessões antigas abrem iguais depois da atualização, com histórico e retomada; o histórico da segunda aba sobrevive a fechar e abrir o app; duas abas na mesma pasta retomam cada uma o seu agente depois de fechar e abrir o app; card, abas, sino e avisos apontam o mesmo terminal mais urgente; o chip abre o terminal certo no Mac e no celular; o som toca só fora da vista e some quando desligado; testes cobrem a migração, a ordem de urgência e a regra de vista; a medição de ABA-12 fica dentro dos orçamentos do documento 18, com o app parado igual à 0.7.3.
+
+Nota em 21/12/2026: a ABA-13 fica para a 0.8.1 e ainda não foi implementada. O dono do produto pediu depois de usar a 0.8.0: com um terminal só a faixa fica escondida, e a primeira aba nova só se abre por ⌘T ou pelo menu. Hoje `showTabStrip`, em `packages/ui/src/terminals/terminal-tabs.js`, mostra a faixa com mais de um terminal ou com o menu do mais aberto.
+
+Aceite da ABA-13: toda sessão local abre com a faixa, a aba única e o botão de mais; o card com um terminal e a tela do celular ficam iguais aos da 0.8.0; a sessão de um Broto segue sem faixa, porque tem um terminal só e não abre aba; fechar a aba única fecha a sessão com a confirmação de hoje; quem atualiza da 0.8.0 abre cada sessão com o histórico inteiro e no fim, mesmo com o terminal uma faixa mais baixo, e cada terminal recebe no máximo um redimensionamento; `terminal-tabs.test.cjs` e os cenários de navegador que esperam sessão sem faixa são atualizados antes de qualquer CI; a comparação de desempenho fica dentro do teto; a homologação passa pelos cinco sistemas.
+
+Nota em 21/12/2026: a ABA-14 e a ABA-15 ficam para a 0.8.1 e ainda não foram implementadas. O dono do produto pediu, depois de usar a 0.8.0, mais acontecimentos com som e a escolha do som de cada um. Hoje `ALERT_KINDS`, em `packages/ui/src/terminals/alert-decision.js`, tem três acontecimentos, `signalAttention`, em `runtime.js`, deixa sino e OSC só no card, e os três sons são tons fixos de `ALERT_SOUNDS`, em `alert-sound.js`.
+
+Aceite da ABA-14: os quatro acontecimentos nascem desligados no computador, para quem instala e para quem atualiza da 0.8.0, e não tocam na página do celular; as preferências dos três atuais não mudam na atualização; cada um toca o som próprio só fora da vista; queda de conexão que volta em menos de 5 s não toca, e a queda de todos os terminais de uma vez toca um som só; num terminal com agente, sino ou aviso do programa que chega junto de aprovação, entregue ou erro deixa tocar só esse; nada toca na abertura do app nem na restauração; com os quatro desligados o app soa igual ao da 0.8.0; no AppImage do Linux cada som toca sem fechar o app; o som é provado no Windows, onde a homologação da 0.8.0 não registra essa prova; `terminal-alert-decision.test.cjs`, `terminal-alert-sound.test.cjs`, `check-preferences.mjs` e os testes de `prefs.rs` cobrem os sete acontecimentos antes de qualquer CI.
+
+Aceite da ABA-15: cada um dos sete acontecimentos toca o som do Cialai ou o arquivo escolhido, e o botão de ouvir toca o que está escolhido; arquivo com mais de 10 s, com mais de 10 MB ou em formato fora da lista é recusado com aviso, e a escolha anterior fica; o arquivo aceito toca depois de fechar e abrir o app; arquivo apagado ou ilegível toca o som do Cialai, sem erro na tela, e Preferências avisa; voltar ao som do Cialai apaga o arquivo guardado; o som comprido para quando a pessoa chega ao terminal; o app parado gasta o mesmo que na 0.8.0, dentro do teto da comparação de desempenho; a tabela de formatos do documento 18 é provada com um arquivo de cada formato no macOS, no Windows e no Linux, pelo AppImage e pelo deb; a homologação passa pelos cinco sistemas.
+
+Nota em 21/12/2026 sobre a ABA-16: é o PR 5, de Jorge Francisco da Silva, aberto e ainda não integrado. Pelo relato dele, o AppImage da 0.8.0 fecha ao tocar um som no Arch e no Ubuntu 24.04 ou mais novo, porque o GStreamer embutido não acha plugin nenhum e o `WebKitWebProcess` aborta sem o `autoaudiosink`. O PR embute 14 plugins de áudio e aponta o GStreamer só para eles. A validação é do autor, num Arch Linux; os workflows não rodaram, porque só o dono dispara. A ABA-14 e a ABA-15 dependem dela no Linux, e é por ela que a conversão do som próprio fica no Rust: o webview do AppImage corrigido só lê WAV.
+
+Aceite da ABA-16: o PR 5 entra na `main` pelo dono; `appimage-smoke.yml`, em Ubuntu 24.04 e Arch, e `ci.yml` passam, disparados uma vez depois da suíte local; o AppImage completo, aberto em Arch e em Ubuntu 24.04 ou mais novo, toca o aviso de um terminal fora da vista com o app em segundo plano, sem fechar e sem `autoaudiosink not found` no log; um terminal aberto nesse AppImage não herda as variáveis do GStreamer; fica conferido se o deb e o rpm caem num sistema sem os plugins de áudio.
+
+Nota em 21/12/2026 sobre a ABA-17: o dono do produto pediu depois de usar a 0.8.0 com várias abas. Hoje `STATE_MARKS`, em `packages/ui/src/terminals/terminal-tabs.js`, dá a cada estado uma bolinha de 9 px e muda a cor dela. O trabalhando usa a cor da sessão e cresce 6%, o que não se vê, e numa sessão verde fica igual ao verde do entregou. Ainda não implementada. As marcas foram escolhidas por ele no mesmo dia, sobre o protótipo em `_INTERNO_ORDINUM/prototipos/chips-estado`.
+
+Aceite da ABA-17: nenhum estado troca a cor, que é sempre a da sessão; o trabalhando mostra o arco correndo pela borda do chip, sem bolinha; o pedindo ação mostra uma exclamação, o entregou mostra um check e o erro mostra um x, os três parados; numa sessão verde e numa vermelha os cinco estados se distinguem sem depender da cor; chip do card, aba da faixa e pílula do celular mostram o mesmo desenho para o mesmo estado; com movimento reduzido os estados seguem diferentes e nada se mexe; a comparação de desempenho fica dentro do teto com agentes trabalhando; a homologação passa pelos cinco sistemas.
 
 ## Frente do QR como link
 
@@ -335,6 +363,61 @@ Objetivo: ler o QR do pareamento com a câmera do celular abre o app do Cialai, 
 Nota em 20/12/2026: a QRL-4 deixou de esperar a QRL-3. O desktop abre no QR em link já na 0.8.0, porque a câmera do iPhone, diante do QR de texto, oferece buscar o código inteiro no Google. Para o app 0.7 ou mais antigo, o diálogo oferece Meu app não reconhece este QR, que volta ao texto puro. Decisão 083.
 
 Aceite: a câmera nativa do iPhone e do Android abre o app e o pareamento termina; sem o app, a página leva à loja certa; uma captura de rede na página do link mostra que nenhuma requisição leva o payload; o link nunca pareia sem a tela de confirmação; o QR antigo em texto continua sendo lido pelo app.
+
+Nota em 21/12/2026 sobre ABA-18, ABA-19 e ABA-20: as três vêm do levantamento interno de ideias de outro produto, escolhidas pelo dono do produto por serem pequenas e não pedirem release nas lojas. Ainda não implementadas. Hoje `isViewed` aceita a janela em foco mesmo com a pessoa longe, a paleta lista as sessões na ordem da lateral e a vigília de `tunnel/awake.rs` só existe com celular conectado.
+
+Aceite da ABA-18: com a janela do Cialai em foco e 181 s sem tecla, clique ou toque, um turno que termina toca o som, marca o card e chega ao celular como não visto; com 179 s, nada disso acontece; a primeira tecla depois da ausência limpa a marca do terminal da tela, sem som; nada muda para quem está em outra janela ou em outra aba.
+
+Aceite da ABA-19: com a busca vazia, a paleta mostra as sessões na ordem de urgência dos chips; a lista não se mexe com a paleta aberta; com texto na busca o resultado é o de hoje.
+
+Aceite da ABA-20: com a opção ligada e um turno ocupado num terminal local, o computador não dorme por inatividade, e a tela pode apagar; turno em espera de aprovação não segura a máquina; a vigília solta em até 30 s depois do fim do turno e ao fechar o app; terminal sem saída por 30 minutos deixa de contar; com a opção desligada nenhuma assertiva é criada; a assertiva aparece no `pmset -g assertions` do macOS, no `powercfg /requests` do Windows e nos inibidores do Linux.
+
+Nota em 21/12/2026 sobre a ABA-21: o dono do produto pediu um modal maior, com as opções separadas por abas. Hoje `packages/ui/src/desktop/Preferences.jsx` mostra onze seções numa folha só, de largura média. Ainda não implementada. Convém entrar antes da ABA-14 e da ABA-15, que aumentam a seção Avisos, para elas já desenharem na aba nova.
+
+Aceite da ABA-21: Preferências abre num modal maior, com seis abas, e cada opção de hoje está numa delas; nenhuma opção muda de nome, de valor nem de lugar no `preferences.json`; trocar de aba não perde o que foi mexido, e Salvar alterações grava tudo; os atalhos de seção abrem na aba certa; o modal não muda de tamanho ao trocar de aba e cabe em janela pequena; as abas funcionam pelo teclado; os três idiomas têm os nomes das abas; `check-preferences.mjs` e os cenários de navegador passam antes de qualquer CI; a homologação passa pelo macOS, pelo Windows e pelo Linux.
+
+Nota em 21/12/2026 sobre a ABA-22: o dono do produto pediu, olhando a faixa com três agentes, o percentual de uso da IA em cada aba. A aba mostra o mesmo número do card, sem leitura nova.
+
+Aceite da ABA-22: cada aba com agente rodando mostra o percentual da janela principal do plano, igual ao do card; aba sem agente ou sem leitura não mostra número; leitura velha aparece apagada; o nome lido pelo leitor de tela inclui o uso; a aba só redesenha quando o inteiro muda.
+
+Estado em 21/12/2026: ABA-13, ABA-14, ABA-15 e ABA-17 a ABA-22 estão implementadas no branch `feat/0.8.1`, sem commit nem release. A suíte local cobre cada uma; o que depende de aparelho segue sem prova: ouvir os sons novos e um arquivo próprio no app de cada sistema, o repouso do computador com agente trabalhando e a homologação nos cinco sistemas. A ABA-16 depende de o dono integrar o PR 5.
+
+## Correções previstas para a 0.8.1
+
+Objetivo: fechar na 0.8.1 os defeitos conhecidos da 0.8.0 que cabem numa versão de correção do computador e da página, sem release nas lojas. As quatro primeiras partem das pendências conhecidas de `docs/releases/0.8.0.md`, conferidas em 21/12/2026, quando o repositório não tinha issue aberta. A quinta veio do uso do dono do produto. Nada aqui foi implementado. A correção do AppImage que fecha ao tocar som é a ABA-16, na frente de abas.
+
+| Tarefa | Tamanho | Depende | Documento |
+| --- | --- | --- | --- |
+| COR-1 Reiniciar terminal pede confirmação no computador, como fechar já pede | P | | 04 |
+| COR-2 Histórico curto restaurado pela segunda vez, depois de o shell da aba ter sido reaberto, abre no fim, e não com a tela quase vazia | M | | 18 |
+| COR-3 No Linux, voltar a uma sessão pelo card deixa de mandar dois redimensionamentos ao shell | M | | 18 |
+| COR-4 Depois de cancelar a autorização de um nome novo, a página do celular volta ao nome anterior sem recarregar | P | | 05 |
+| COR-5 CPU do card em relação à máquina inteira, de 0 a 100%, e CPU e memória de cada aba na dica do card | M | | 18 |
+
+O que se sabe de cada uma:
+
+| Tarefa | Estado do defeito |
+| --- | --- |
+| COR-1 | Conferido no código em 21/12/2026: o menu do terminal em `Workbench.jsx` chama o reinício direto. No celular o reinício já passa por um botão de confirmação |
+| COR-2 | A primeira restauração abre certa. A causa está no diário, que grava a volta do shell do mesmo jeito desde a 0.7.3 |
+| COR-3 | Medido num Ubuntu emulado, com a mesma medida no fim. A espera que resolveu no Mac e no Windows não bastou ali, e a causa segue em aberto. Já era assim na 0.7.3. A ABA-13 depende dela no Linux, porque o aceite da ABA-13 conta redimensionamentos |
+| COR-4 | O computador fica com o nome certo. Só a página do celular mostra o nome recusado |
+| COR-5 | Pedido do dono do produto em 21/12/2026, com um card mostrando CPU 449%. Conferido no código: o Rust mede o CPU como porcentagem de um núcleo e o card soma as abas, então num Mac de 10 núcleos o teto é 1000%. A conta está certa e a leitura engana. A memória já usa a medida certa de cada sistema; falta só a prova contra o monitor do sistema |
+
+Aceite: cada correção ganha um teste que falha antes e passa depois; reiniciar um terminal com agente trabalhando pede confirmação e cancelar não mexe no shell; o histórico curto abre no fim na segunda e na terceira restauração; no Linux, voltar a uma sessão pelo card manda no máximo um redimensionamento, medido no mesmo Ubuntu da 0.8.0; a página do celular mostra o nome anterior logo depois do cancelamento; nenhum card mostra CPU acima de 100%, e a sessão que mostrava 449% num computador de 10 núcleos mostra 45%; a dica do card lista o CPU e a memória de cada aba; o estado ocupado não muda de comportamento; a memória do card é comparada com o monitor do sistema nos três sistemas; a página da 0.8.1 tira das quatro primeiras a marca de pendência conhecida.
+
+Estado em 21/12/2026: as cinco correções estão implementadas no branch `feat/0.8.1`, sem commit nem release, cada uma com teste novo; o da COR-4 foi conferido falhando sem a correção. A COR-2 era o diário gravando a volta do shell no meio do histórico; a página agora escreve cada trecho depois do anterior. A COR-4 volta a página ao que o computador tem na varredura seguinte ao cancelamento. Na COR-3, a espera de quem volta à tela contava 200 ms, e no WebKitGTK sem GPU o primeiro quadro chega depois disso; agora ela conta dois quadros depois do encaixe, não manda a medida que o PTY já tem e fecha sozinha em 1 s quando nenhum encaixe vem. Os dois envios foram reproduzidos no WebKit e no Chromium com quadro lento simulado, e a correção os zera ali; falta medir no mesmo Ubuntu da 0.8.0, que é o aceite.
+
+Pendências da 0.8.0 que ficam fora da 0.8.1:
+
+| Pendência | Por que fica fora |
+| --- | --- |
+| Aviso de aba terminada não chega com o app do celular aberto na tela Início | É da casca nativa e pede release nas lojas |
+| Aba fechada no computador segue no celular depois de mais de 5 minutos em segundo plano | É o mesmo tratamento que a sessão fechada recebe desde a 0.7.3. Mudar vale para os dois casos e pede tarefa própria |
+| Código do QR troca a cada 90 segundos e o anterior deixa de valer na hora | É regra de segurança do pareamento. Mudar pede decisão |
+| Avisos nascem desligados numa instalação nova do celular | É padrão escolhido, não defeito |
+| Processo filho que ignora o encerramento segue vivo ao fechar a aba | Vale também para a sessão desde antes da 0.8.0 e pede tarefa própria |
+| Histórico em disco sem teto global | Pede tarefa própria, com regra de descarte |
 
 ## Dependências entre fases
 

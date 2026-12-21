@@ -80,6 +80,7 @@ O estado abaixo se refere à aplicação da decisão nesta linha, não à conclu
 | 082 | Proposta | Vários terminais numa sessão, em abas, com chips no card; protótipo aprovado em 20/12/2026, sem implementação; execução nas tarefas ABA do roadmap, especificação no documento 18 |
 | 083 | Proposta | QR do pareamento como link `https` que abre o app ou leva à loja; sem implementação; execução nas tarefas QRL do roadmap, especificação no documento 18 |
 | 084 | Proposta | Som quando um terminal termina fora da vista, com opção em Preferências; no protótipo, sem implementação no app; execução nas tarefas ABA-10 e ABA-11, especificação no documento 18 |
+| 085 | Proposta | Computador acordado enquanto um agente trabalha num terminal local; sem implementação; execução na tarefa ABA-20, especificação no documento 18 |
 
 ## 001 Nome Cialai
 
@@ -816,6 +817,12 @@ Alternativas rejeitadas: uma tag para a sessão inteira com vários PTYs, que fa
 
 Consequência: a frase do documento 01 passa a ser que cada sessão é uma pasta com um ou mais terminais. A mesma ordem de urgência vale para chips, card, sino e avisos. Precisam de revisão a adoção de PTY por tag em `syncSharedSessions`, as métricas por tag, o sufixo `:ia` do Broto e o retrato `DashboardSession` que a casca nativa lê para o Início, os Projetos e os avisos. Página e desktop vão juntos pela decisão 007, então só a casca nativa precisa aceitar os dois retratos. A chamada `pty_prune` passa a levar a tag de todos os terminais; se levar só os ids das sessões, o histórico da segunda aba em diante é apagado. A especificação de execução é o documento 18 e as tarefas são as ABA do roadmap.
 
+Atualização em 21/12/2026, prevista para a 0.8.1 e ainda não implementada: a faixa de abas passa a aparecer em toda sessão local, mesmo com um terminal só, mostrando a aba única e o botão de mais ao lado. O dono do produto pediu depois de usar a 0.8.0, em que a faixa só aparece a partir da segunda aba e a primeira se abre por ⌘T ou pelo menu. O card com um terminal e a tela do celular não mudam. A sessão de um Broto segue sem faixa, porque tem um terminal só e não abre aba. Fechar a aba única continua fechando a sessão, com a mesma confirmação. A tarefa é a ABA-13 do roadmap.
+
+Segunda atualização em 21/12/2026, prevista para a 0.8.1 e ainda não implementada: o estado de cada terminal no chip, na aba e na pílula passa a aparecer pela forma e pelo movimento, sempre na cor da sessão, e não mais pela cor de uma bolinha. O dono do produto pediu depois de usar a 0.8.0 com várias abas, em que não dava para saber qual terminal trabalhava, qual pedia ação e de qual vinha o som. Trabalhando, um arco na cor da sessão corre pela borda do chip. Pedindo ação mostra uma exclamação, entregou mostra um check e erro mostra um x, os três parados no canto do chip. As marcas foram escolhidas sobre o protótipo em `_INTERNO_ORDINUM/prototipos/chips-estado`. A tarefa é a ABA-17 do roadmap.
+
+Terceira atualização em 21/12/2026, prevista para a 0.8.1 e ainda não implementada: a paleta do ⌘K passa a listar as sessões na mesma ordem de urgência dos chips e do card quando a busca está vazia. A lista é montada ao abrir e não se mexe com a paleta aberta. Com texto na busca nada muda. A tarefa é a ABA-19 do roadmap.
+
 ## 083 QR do pareamento como link que abre o app
 
 Data: 20/12/2026.
@@ -841,3 +848,19 @@ Decisão: o desktop toca um som curto quando um terminal passa a resposta entreg
 Alternativas rejeitadas: o som da notificação do sistema, que depende de a notificação estar ligada no macOS e no Windows e não muda por estado. Tocar também com a aba na frente, que repete o que a pessoa já vê. Um arquivo de som empacotado, que pesa no app sem ganho sobre três tons gerados.
 
 Consequência: a regra de vista é a de `isViewed`, estendida à aba e, no celular, à tela do terminal, porque hoje a lista mantém a última sessão aberta como vista. O contexto de áudio só existe enquanto há som, para não pesar no app parado. A Barra de IA continua sem som, pela regra do documento 15. O som segue o volume do sistema e não substitui o aviso do celular. O protótipo em `_INTERNO_ORDINUM/prototipos/abas-na-sessao` toca os três sons e tem a preferência. A especificação de execução é o documento 18 e as tarefas são ABA-10 e ABA-11.
+
+Atualização em 21/12/2026, prevista para a 0.8.1 e ainda não implementada: o som ganha quatro acontecimentos e passa a ser personalizável. O dono do produto pediu depois de usar a 0.8.0. Os acontecimentos novos são agente começou a trabalhar, sino do terminal, aviso mandado pelo programa por OSC e terminal desconectado. Os quatro nascem desligados no computador. Na página do celular, que tem um interruptor só para o som, eles não tocam nesta versão. Os três da 0.8.0 seguem como estão. Cada um tem um som próprio do Cialai, gerado como os outros, e valem as mesmas regras de vista e contra barulho. Com isso, a frase acima que deixa sino e OSC sem som vale só para a 0.8.0. Em cada um dos sete acontecimentos a pessoa escolhe entre o som do Cialai e um arquivo de áudio dela, de até 10 s. O arquivo é convertido para WAV pelo Rust na hora da escolha e guardado na pasta de dados do app, então tocar não depende do formato original. São aceitos WAV, MP3, FLAC, Ogg Vorbis e AIFF, os mesmos nos três sistemas; AAC e Opus ficam fora da 0.8.1, e formato fora da lista é recusado com aviso. O arquivo próprio vale no computador; a página do celular segue com os sons do Cialai. A alternativa rejeitada em 20/12/2026, um arquivo de som empacotado, continua rejeitada: o arquivo é da pessoa e não pesa no instalador. No Linux as duas dependem da correção do AppImage, que na 0.8.0 fecha ao tocar um som no Arch e no Ubuntu 24.04 ou mais novo, pelo relato do PR 5. Essa correção é a ABA-16, e é por ela que a conversão fica no Rust: o webview do AppImage corrigido só lê WAV. As tarefas são ABA-14, ABA-15 e ABA-16 do roadmap e a especificação está no documento 18.
+
+Segunda atualização em 21/12/2026, prevista para a 0.8.1 e ainda não implementada: estar à vista passa a pedir também interação recente. O terminal só conta como visto se houve tecla, clique, toque ou rolagem na janela do Cialai nos últimos 180 s. Hoje a janela em foco basta, e com a pessoa longe da mesa o som não toca e o celular não avisa. A regra vale para tudo que lê `isViewed`: o som, a marca de atenção e o `viewed` que vai ao celular. Quem fica olhando o terminal por mais de 180 s sem tocar em nada ouve o som, e esse efeito é aceito. A tarefa é a ABA-18 do roadmap.
+
+## 085 Computador acordado enquanto um agente trabalha
+
+Data: 21/12/2026.
+
+Contexto: um turno longo de agente morre quando o computador dorme por inatividade. O Cialai já segura o repouso enquanto há celular conectado, pela opção Manter acordado com celular conectado, que nasce desligada. Sem celular conectado não há proteção, e é o caso de quem deixa o agente trabalhando e sai da mesa.
+
+Decisão: prevista para a 0.8.1 e ainda não implementada. O Cialai passa a pedir ao sistema que não durma por inatividade enquanto pelo menos um terminal local tiver o turno do agente ocupado. A vigília é a mesma de hoje: a tela pode apagar, e a tampa, o botão de energia e o comando de repouso continuam valendo. Turno esperando aprovação não segura a máquina. A vigília solta em até 30 s depois do último turno ocupado e deixa de contar um terminal sem saída por 30 minutos. Preferências ganha uma opção própria, independente da do celular. O padrão dessa opção segue em aberto no documento 18.
+
+Alternativas rejeitadas: manter o computador acordado o tempo todo com o Cialai aberto, que gasta bateria sem motivo. Segurar também a tela, que não é preciso para o agente trabalhar. Contar o turno em espera, que prenderia a máquina a noite toda diante de um pedido de aprovação.
+
+Consequência: `tunnel/awake.rs` ganha uma segunda razão de vigília, com assertiva própria. O estado do turno precisa chegar ao Rust também com a janela escondida. Só terminais locais contam, porque o Broto é outra máquina. A tarefa é a ABA-20 do roadmap e a especificação está no documento 18.
