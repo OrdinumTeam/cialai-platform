@@ -47,7 +47,11 @@ jobs:
             patchelf \
             libxdo-dev \
             libssl-dev \
-            zsh
+            zsh \
+            gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good \
+            gstreamer1.0-pulseaudio \
+            gstreamer1.0-alsa
 
       - uses: actions/setup-node@v4
         with:
@@ -125,6 +129,12 @@ jobs:
       - name: Remover o build da main
         if: always() && runner.os == 'Linux'
         run: git worktree remove --force "$RUNNER_TEMP/perf-main" || true
+
+      # O AppImage leva só os plugins do GStreamer de tools/release/gstreamer-plugins.mjs; sem eles o WebKit do
+      # bundle aborta no primeiro som. As variáveis gravadas aqui guiam o linuxdeploy-plugin-gstreamer.
+      - name: Preparar os plugins do GStreamer do AppImage
+        if: runner.os == 'Linux' && !inputs.tests_only
+        run: node tools/release/gstreamer-plugins.mjs --stage "$RUNNER_TEMP/gstreamer" >> "$GITHUB_ENV"
 
       # A CI não recebe a chave do atualizador; o bundle sai sem os arquivos assinados do updater.
       # No Linux o linuxdeploy do AppImage confere as dependências de todo ELF do bundle e não segue o $ORIGIN do tor

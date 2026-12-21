@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appVersions, releaseChannel } from '../release/release-channel.mjs';
 import { signingPlan } from '../release/signing-mode.mjs';
@@ -13,6 +15,9 @@ import {
 import {
   APPIMAGE_RUNTIME, APPIMAGETOOL, APPRUN_PATHS, APPRUN_TEMPLATE, bundleRunpath, hostLibraryReason,
 } from '../release/fix-appimage.mjs';
+import {
+  GSTREAMER_HELPER_DIR, GSTREAMER_HELPERS, GSTREAMER_PLUGIN_DIR, GSTREAMER_PLUGINS, stageGstreamer,
+} from '../release/gstreamer-plugins.mjs';
 import { verifyUpdaterSignature } from '../release/verify-updater-signature.mjs';
 
 const rootUrl = new URL('../../', import.meta.url);
@@ -176,6 +181,58 @@ for (const [, path] of appRun.matchAll(/"\$APPDIR(\/[^"$]+)"/g)) {
     APPRUN_PATHS.some((required) => required.some((item) => item === relative || item.startsWith(`${relative}/`))),
     `fix-appimage.mjs must require ${relative}`,
   );
+}
+
+// GStreamer do AppImage: o WebKit do bundle aborta no primeiro som sem o autoaudiosink. O Tauri copia os plugins
+// com o linuxdeploy-plugin-gstreamer, o build entrega a ele só a lista de gstreamer-plugins.mjs, o fix-appimage
+// confere a lista nas pastas que o plugin grava e o AppRun aponta o GStreamer só para elas.
+const linuxConfig = JSON.parse(read('apps/desktop/src-tauri/tauri.linux.conf.json'));
+assert.equal(linuxConfig.bundle.linux?.appimage?.bundleMediaFramework, true, 'the AppImage must bundle GStreamer plugins');
+assert.equal(GSTREAMER_PLUGIN_DIR, 'usr/lib/gstreamer-1.0', 'linuxdeploy-plugin-gstreamer writes the plugins here');
+assert.equal(GSTREAMER_HELPER_DIR, 'usr/lib/gstreamer1.0/gstreamer-1.0', 'linuxdeploy-plugin-gstreamer writes the scanner here');
+for (const required of [GSTREAMER_PLUGIN_DIR, `${GSTREAMER_HELPER_DIR}/gst-plugin-scanner`]) {
+  assert.ok(APPRUN_PATHS.some((alternativas) => alternativas.includes(required)), `fix-appimage.mjs must require ${required}`);
+}
+assert.match(appRun, /^export GST_PLUGIN_SYSTEM_PATH_1_0="\$plain\/gstreamer-1\.0"$/m, 'the bundled GStreamer must not scan the system plugins');
+assert.match(appRun, /^export GST_PLUGIN_PATH_1_0="\$plain\/gstreamer-1\.0"$/m, 'a GST_PLUGIN_PATH of the user must not reach the bundled GStreamer');
+assert.match(appRun, /^export GST_PLUGIN_SCANNER_1_0="\$plain\/gstreamer1\.0\/gstreamer-1\.0\/gst-plugin-scanner"$/m);
+const pluginFiles = GSTREAMER_PLUGINS.map(({ file }) => file);
+for (const file of ['libgstautodetect.so', 'libgstpulseaudio.so', 'libgstalsa.so', 'libgstplayback.so', 'libgstwavparse.so', 'libgstcoreelements.so']) {
+  assert.ok(pluginFiles.includes(file), `the AppImage must carry ${file}`);
+}
+assert.equal(new Set(pluginFiles).size, pluginFiles.length, 'each GStreamer plugin appears once');
+// libgstjack e afins dependem de bibliotecas que o linuxdeploy deixa fora do bundle.
+for (const file of ['libgstjack.so', 'libgstpipewire.so']) assert.ok(!pluginFiles.includes(file), `${file} depends on a library left to the system`);
+const stageCommand = 'node tools/release/gstreamer-plugins.mjs --stage "$RUNNER_TEMP/gstreamer" >> "$GITHUB_ENV"';
+const aptPackages = [...new Set([...GSTREAMER_PLUGINS, ...GSTREAMER_HELPERS].map(({ apt }) => apt))].filter((name) => name !== 'libgstreamer1.0-0');
+for (const [file, build] of [['.github/workflows/release.yml', '- name: Build the Linux bundles'], ['.github/workflows/linux-packages.yml', '- name: Build the Linux bundles']]) {
+  const source = read(file);
+  assert.ok(source.includes(stageCommand) && source.indexOf(stageCommand) < source.indexOf(build), `${file} stages the GStreamer plugins before the Linux build`);
+  for (const name of aptPackages) assert.match(source, new RegExp(`\\s${name.replaceAll('.', '\\.')}(\\s|$)`), `${file} installs ${name}`);
+}
+const stageStepOf = (source) => source.slice(source.indexOf('- name: Stage the GStreamer plugins for the AppImage')).split('\n      - ')[0];
+assert.match(stageStepOf(workflow), /\n\s+if: runner\.os == 'Linux'\n/, 'the release stages the plugins on Linux only');
+assert.match(stageStepOf(read('.github/workflows/linux-packages.yml')), /\n\s+if: inputs\.include_appimage\n/, 'linux-packages stages the plugins only for the AppImage');
+{
+  const work = mkdtempSync(join(tmpdir(), 'cialai-gstreamer-'));
+  try {
+    const from = { plugins: join(work, 'system/plugins'), helpers: join(work, 'system/helpers') };
+    mkdirSync(from.plugins, { recursive: true });
+    mkdirSync(from.helpers, { recursive: true });
+    for (const { file } of GSTREAMER_PLUGINS) writeFileSync(join(from.plugins, file), file);
+    for (const { file } of GSTREAMER_HELPERS) writeFileSync(join(from.helpers, file), file);
+    writeFileSync(join(from.plugins, 'libgstjack.so'), 'jack');
+    const env = stageGstreamer(join(work, 'staged'), from);
+    assert.deepEqual(Object.keys(env), ['GSTREAMER_PLUGINS_DIR', 'GSTREAMER_HELPERS_DIR'], 'the variables linuxdeploy-plugin-gstreamer reads');
+    for (const file of pluginFiles) assert.ok(existsSync(join(env.GSTREAMER_PLUGINS_DIR, file)), `${file} is staged`);
+    assert.ok(!existsSync(join(env.GSTREAMER_PLUGINS_DIR, 'libgstjack.so')), 'only the listed plugins are staged');
+    assert.ok(existsSync(join(env.GSTREAMER_HELPERS_DIR, 'gst-plugin-scanner')));
+    rmSync(join(from.plugins, 'libgstautodetect.so'));
+    assert.throws(() => stageGstreamer(join(work, 'staged'), from), /libgstautodetect\.so \(apt install gstreamer1\.0-plugins-good\)/);
+    assert.ok(!existsSync(join(work, 'staged')), 'a failed stage leaves nothing behind');
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 }
 
 // Assinatura minisign do atualizador conferida sobre o arquivo final, com um par descartável.

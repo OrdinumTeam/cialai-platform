@@ -19,9 +19,20 @@ for (const dependency of [
   'libxdo-dev',
   'libssl-dev',
   'zsh',
+  'gstreamer1.0-plugins-base',
+  'gstreamer1.0-plugins-good',
+  'gstreamer1.0-pulseaudio',
+  'gstreamer1.0-alsa',
 ]) {
   assert.ok(workflow.includes(dependency), `dependência Linux ausente: ${dependency}`);
 }
+
+// O AppImage leva só os plugins do GStreamer de gstreamer-plugins.mjs: a pasta é preparada antes do bundle Linux.
+const stageGstreamer = 'node tools/release/gstreamer-plugins.mjs --stage "$RUNNER_TEMP/gstreamer" >> "$GITHUB_ENV"';
+assert.ok(
+  workflow.includes(stageGstreamer) && workflow.indexOf(stageGstreamer) < workflow.indexOf('- name: Criar bundle sem assinatura no Linux'),
+  'os plugins do GStreamer são preparados antes do bundle Linux',
+);
 
 for (const required of [
   'actions/setup-node@v4',
@@ -125,6 +136,7 @@ const desktopSteps = desktopFlow.jobs.desktop.steps;
 assert.equal(desktopSteps.find((step) => step.name === 'Executar suítes').if, undefined, 'tests_only não pode pular as suítes');
 for (const [name, condition] of [
   ['Criar bundle sem assinatura', "runner.os != 'Linux' && !inputs.tests_only"],
+  ['Preparar os plugins do GStreamer do AppImage', "runner.os == 'Linux' && !inputs.tests_only"],
   ['Criar bundle sem assinatura no Linux', "runner.os == 'Linux' && !inputs.tests_only"],
   ['Corrigir o AppImage para distribuições novas', "runner.os == 'Linux' && !inputs.tests_only"],
   ['Anexar bundles', '!inputs.tests_only'],
@@ -194,6 +206,7 @@ const bundleJob = smoke.jobs.bundle;
 assert.equal(bundleJob['runs-on'], 'ubuntu-22.04', 'o AppImage sai do mesmo Ubuntu da release');
 const bundleRuns = bundleJob.steps.map((step) => step.run || '').join('\n');
 const bundleOrder = [
+  [stageGstreamer, 'o smoke prepara os plugins do GStreamer antes do bundle'],
   ['npm run build --workspace @cialai/desktop -- --config src-tauri/tauri.ci.conf.json --bundles appimage', 'o smoke cria o AppImage sem a chave do updater'],
   ['node tools/release/fix-appimage.mjs apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage', 'o smoke abre o AppImage corrigido'],
   ['npx tauri signer sign "${appimage[0]}"', 'a assinatura descartável cobre o arquivo corrigido'],
@@ -215,7 +228,7 @@ for (const [name, packages] of [['ubuntu', ['xvfb', 'libgl1-mesa-dri', 'libwebki
 }
 assert.match(smoke.jobs.arch.steps.map((step) => step.run || '').join('\n'), /tools\/release\/appimage\/mesa-conflicts\.sh appimage\/\*\.AppImage/, 'o Arch confere as dependências do Mesa');
 const smokeScript = readFileSync(`${root}/tools/release/appimage/smoke.sh`, 'utf8');
-for (const guard of ['Aborting', 'undefined symbol', 'Failed to load module: ', 'core dumped', 'WebKitWebProcess', 'WebKitNetworkProcess', 'launch extraido /', 'LD_LIBRARY_PATH PYTHONHOME PYTHONPATH PERLLIB QT_PLUGIN_PATH']) {
+for (const guard of ['Aborting', 'undefined symbol', 'Failed to load module: ', 'core dumped', 'WebKitWebProcess', 'WebKitNetworkProcess', 'launch extraido /', 'LD_LIBRARY_PATH PYTHONHOME PYTHONPATH PERLLIB QT_PLUGIN_PATH', 'GST_PLUGIN_SYSTEM_PATH_1_0=', 'GStreamer element']) {
   assert.ok(smokeScript.includes(guard), `o smoke do AppImage perdeu a guarda: ${guard}`);
 }
 

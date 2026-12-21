@@ -18,5 +18,8 @@
       }
     ]
   },
-  "bundle": { "targets": ["appimage", "deb", "rpm"] }
+  "bundle": {
+    "targets": ["appimage", "deb", "rpm"],
+    "linux": { "appimage": { "bundleMediaFramework": true } }
+  }
 }

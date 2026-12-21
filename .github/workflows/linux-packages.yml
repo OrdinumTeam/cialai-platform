@@ -44,7 +44,7 @@ jobs:
       - name: Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio gstreamer1.0-alsa
       - uses: actions/setup-go@v5
         with:
           go-version-file: packages/tunnel-core/go.mod
@@ -74,6 +74,9 @@ jobs:
           cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --lib workspace::terminal::tests::proven_conversation_is_not_inherited_by_a_reused_agent_pid -- --exact
       - name: Keep the release build environment
         run: echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/apps/desktop/src-tauri/resources/tor/tor${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+      - name: Stage the GStreamer plugins for the AppImage
+        if: inputs.include_appimage
+        run: node tools/release/gstreamer-plugins.mjs --stage "$RUNNER_TEMP/gstreamer" >> "$GITHUB_ENV"
       - name: Write the release configuration
         run: node tools/release/signing-mode.mjs --target "$TARGET" --config-out apps/desktop/src-tauri/tauri.release.conf.json
       - name: Build the Linux bundles

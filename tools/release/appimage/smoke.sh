@@ -9,9 +9,10 @@
 # Falha quando um ELF do bundle tem biblioteca não resolvida sem LD_LIBRARY_PATH, quando os auxiliares do
 # WebKit resolvem a libwebkit2gtk fora do bundle, quando o app sai antes do prazo, quando o WebKitWebProcess
 # ou o WebKitNetworkProcess do bundle não estão vivos no fim, quando o processo principal herdou variáveis
-# que o AppRun não pode exportar, quando nenhuma janela Cialai aparece, quando nenhum cialai-tunnel com
-# executável dentro do APPDIR nasceu, quando tunnel/tunnel.log não foi criado no HOME isolado e quando o log
-# mostra aborto, símbolo indefinido, módulo que não carrega ou coredump.
+# que o AppRun não pode exportar, quando o WebKitWebProcess não aponta o GStreamer para os plugins do bundle,
+# quando nenhuma janela Cialai aparece, quando nenhum cialai-tunnel com executável dentro do APPDIR nasceu,
+# quando tunnel/tunnel.log não foi criado no HOME isolado e quando o log mostra aborto, símbolo indefinido,
+# módulo que não carrega, elemento do GStreamer ausente ou coredump.
 #
 # Uso: tools/release/appimage/smoke.sh <AppImage> [segundos] [pasta de logs]
 # Precisa de xvfb-run, xauth, xwininfo, pgrep e ldd; tira captura da tela quando o import do ImageMagick existe.
@@ -165,6 +166,16 @@ launch() {
           fail "$name: $helper do bundle não está vivo depois de $seconds s"
         fi
       done
+      # O GStreamer 1.20 do bundle recusa os plugins do sistema; sem os do bundle, o WebKitWebProcess aborta no
+      # primeiro som por falta do autoaudiosink.
+      if pid="$(bundle_process webkit2gtk-4.1/WebKitWebProcess "$appdir" "$fixture_home")"; then
+        if environ_of "$pid" | grep -qxF "GST_PLUGIN_SYSTEM_PATH_1_0=$appdir/usr/lib/gstreamer-1.0" \
+          && [ -f "$appdir/usr/lib/gstreamer-1.0/libgstautodetect.so" ]; then
+          echo "$name: WebKitWebProcess usa os plugins do GStreamer do bundle"
+        else
+          fail "$name: WebKitWebProcess $pid não aponta o GStreamer para $appdir/usr/lib/gstreamer-1.0 com o autoaudiosink"
+        fi
+      fi
       # O sidecar do túnel nasce ao abrir e precisa vir da própria imagem, ao lado do executável real, e não da
       # pasta do arquivo .AppImage. O núcleo grava tunnel.log no diretório de estado do HOME isolado assim que sobe.
       if pid="$(bundle_process cialai-tunnel "$appdir" "$fixture_home")"; then
@@ -199,7 +210,7 @@ launch() {
   encerrar_sobras "$fixture_home"
 
   local problems
-  problems="$(grep -En 'Aborting|undefined symbol|symbol lookup error|error while loading shared libraries|Failed to load module: |Unable to spawn a new child process|core dumped|EGL_BAD_' "$log" || true)"
+  problems="$(grep -En 'Aborting|undefined symbol|symbol lookup error|error while loading shared libraries|Failed to load module: |Unable to spawn a new child process|core dumped|EGL_BAD_|GStreamer element (autoaudiosink|audioconvert|audioresample) not found' "$log" || true)"
   [ -z "$problems" ] || fail "$name: o log mostra falha:"$'\n'"$problems"
 }
 

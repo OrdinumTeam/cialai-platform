@@ -7,12 +7,15 @@
 //      libgallium e os drivers DRI vêm sempre do sistema; se as dependências deles forem resolvidas
 //      pelas cópias antigas do bundle, o Mesa não inicializa e o WebKit aborta com EGL_BAD_ALLOC ou
 //      EGL_BAD_PARAMETER.
-//   3. Aponta o RUNPATH de todo ELF do bundle para usr/lib. O WebKitWebProcess e o WebKitNetworkProcess
+//   3. Deixa em usr/lib/gstreamer-1.0 só os plugins do GStreamer de gstreamer-plugins.mjs e para se faltar
+//      algum. Sem eles, o GStreamer do bundle não acha o autoaudiosink e o WebKit aborta no primeiro som.
+//   4. Aponta o RUNPATH de todo ELF do bundle para usr/lib. O WebKitWebProcess e o WebKitNetworkProcess
 //      saem com RUNPATH=$ORIGIN numa pasta sem bibliotecas e, sem LD_LIBRARY_PATH, carregariam o
 //      WebKitGTK do sistema.
-//   4. Troca o AppRun do linuxdeploy por tools/release/appimage/AppRun, que não exporta PATH,
-//      LD_LIBRARY_PATH, PYTHON*, PERLLIB nem QT_PLUGIN_PATH e isola os módulos GIO do bundle.
-//   5. Reempacota com o appimagetool e o runtime fixados por versão e SHA-256.
+//   5. Troca o AppRun do linuxdeploy por tools/release/appimage/AppRun, que não exporta PATH,
+//      LD_LIBRARY_PATH, PYTHON*, PERLLIB nem QT_PLUGIN_PATH, isola os módulos GIO do bundle e aponta o
+//      GStreamer para os plugins do bundle.
+//   6. Reempacota com o appimagetool e o runtime fixados por versão e SHA-256.
 //
 // Uso: node tools/release/fix-appimage.mjs <AppImage> [--output <arquivo>]
 // Precisa de patchelf e file no PATH e de um Linux x86_64 que execute o AppImage.
@@ -25,6 +28,7 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { GSTREAMER_HELPER_DIR, GSTREAMER_PLUGIN_DIR, GSTREAMER_PLUGINS } from './gstreamer-plugins.mjs';
 
 export const APPIMAGETOOL = Object.freeze({
   version: '1.9.1',
@@ -91,6 +95,8 @@ export const APPRUN_PATHS = Object.freeze([
   nosDoisLugares('gdk-pixbuf-2.0/2.10.0/loaders.cache'),
   nosDoisLugares('gio/modules/libgiognutls.so'),
   ['usr/share/glib-2.0/schemas'],
+  [GSTREAMER_PLUGIN_DIR],
+  [`${GSTREAMER_HELPER_DIR}/gst-plugin-scanner`],
 ].map(Object.freeze));
 
 export const APPRUN_TEMPLATE = fileURLToPath(new URL('./appimage/AppRun', import.meta.url));
@@ -168,6 +174,27 @@ function removeHostLibraries(appDir) {
   return removed;
 }
 
+// Os plugins do GStreamer são exatamente os de gstreamer-plugins.mjs. Um build sem a pasta preparada copia
+// tudo o que o sistema tiver: o que sobra sai daqui, e o que falta faz a correção parar.
+function keepGstreamerPlugins(appDir) {
+  const dir = join(appDir, GSTREAMER_PLUGIN_DIR);
+  const wanted = new Set(GSTREAMER_PLUGINS.map(({ file }) => file));
+  const missing = [...wanted].filter((file) => !existsSync(join(dir, file)));
+  if (missing.length) {
+    throw new Error(
+      `The AppImage lacks the GStreamer plugins ${missing.join(', ')} in ${GSTREAMER_PLUGIN_DIR}: build it with `
+      + 'bundle.linux.appimage.bundleMediaFramework and the folders from tools/release/gstreamer-plugins.mjs --stage',
+    );
+  }
+  const removed = [];
+  for (const entry of readdirSync(dir).sort()) {
+    if (wanted.has(entry)) continue;
+    rmSync(join(dir, entry), { recursive: true, force: true });
+    removed.push(posix.join(GSTREAMER_PLUGIN_DIR, entry));
+  }
+  return removed;
+}
+
 function fixRunpaths(appDir) {
   const changed = [];
   for (const path of bundleFiles(appDir)) {
@@ -216,6 +243,8 @@ export async function fixAppImage(input, output = input) {
 
     const removed = removeHostLibraries(appDir);
     for (const { file, reason } of removed) console.log(`removed ${file}: ${reason}`);
+    const extraPlugins = keepGstreamerPlugins(appDir);
+    for (const file of extraPlugins) console.log(`removed ${file}: plugin do GStreamer fora de gstreamer-plugins.mjs`);
     const runpaths = fixRunpaths(appDir);
     for (const { path, from, to } of runpaths) console.log(`runpath ${path}: ${from || 'none'} -> ${to}`);
     replaceAppRun(appDir);
@@ -230,8 +259,8 @@ export async function fixAppImage(input, output = input) {
     copyFileSync(packed, `${target}.partial`);
     chmodSync(`${target}.partial`, 0o755);
     renameSync(`${target}.partial`, target);
-    console.log(`PASS ${basename(target)}: ${removed.length} host libraries removed, ${runpaths.length} runpaths fixed, AppRun replaced, sha256 ${await sha256(target)}`);
-    return { removed, runpaths };
+    console.log(`PASS ${basename(target)}: ${removed.length} host libraries removed, ${GSTREAMER_PLUGINS.length} GStreamer plugins kept, ${runpaths.length} runpaths fixed, AppRun replaced, sha256 ${await sha256(target)}`);
+    return { removed, extraPlugins, runpaths };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
