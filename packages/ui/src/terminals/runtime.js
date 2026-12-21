@@ -421,35 +421,68 @@ export function persist() {
     // e maior que a conhecida, entao um `persist` do computador nao desfaz um
     // nome dado pelo celular. Cada terminal publica a apresentacao da sessao
     // dele, com os campos da propria aba.
-    if (hasBridge() && !state.demo) state.order.forEach((id, order) => {
-      const session = state.sessions.get(id);
-      if (!session) return;
-      session.terminals.forEach((terminal, tabOrder) => {
-        if (terminal.ptyId == null) return;
-        const presentation = { name: session.name, subtitle: session.subtitle, color: session.color, icon: session.icon, pinned: session.pinned, order, ...tabPresentation(session, terminal, tabOrder) };
-        const identity = terminalIdentity(terminal);
-        const signature = JSON.stringify([identity, presentation]);
-        if (terminal.publishedPresentation === signature) return;
-        // A reconexao troca a identidade mas nao o PTY: a mesma apresentacao
-        // para o mesmo PTY, ja publicada, adotada ou recusada, nao sai de novo
-        // sozinha. No celular cada publicacao pede autorizacao.
-        const settled = settledPresentationKey(terminal, presentation);
-        if (terminal.settledPresentation === settled) return;
-        const request = {};
-        terminal.presentationRequest = request;
-        invoke('pty_presentation', { id: terminal.ptyId, presentation }).then((revision) => {
-          if (terminal.presentationRequest !== request || terminalIdentity(terminal) !== identity) return;
-          terminal.publishedPresentation = signature;
-          terminal.settledPresentation = settled;
-          if (typeof revision === 'number') terminal.presentationRevision = revision;
-        }).catch(() => {
-          // No celular, recusada com a conexao de pe, pela pessoa que cancelou
-          // a autorizacao ou pelo computador: so um gesto novo tenta de novo.
-          if (!isTauri() && terminal.presentationRequest === request && remote.state().status === 'connected') terminal.settledPresentation = settled;
-        });
-      });
-    });
+    if (hasBridge() && !state.demo) publishPresentations();
   }, 120);
+}
+
+// Apresentacoes que ainda nao sairam, uma por terminal. A reconexao troca a
+// identidade mas nao o PTY: a mesma apresentacao para o mesmo PTY, ja
+// publicada, adotada ou recusada, nao sai de novo sozinha.
+function pendingPresentations() {
+  const pending = [];
+  state.order.forEach((id, order) => {
+    const session = state.sessions.get(id);
+    if (!session) return;
+    session.terminals.forEach((terminal, tabOrder) => {
+      if (terminal.ptyId == null) return;
+      const presentation = { name: session.name, subtitle: session.subtitle, color: session.color, icon: session.icon, pinned: session.pinned, order, ...tabPresentation(session, terminal, tabOrder) };
+      const identity = terminalIdentity(terminal);
+      const signature = JSON.stringify([identity, presentation]);
+      if (terminal.publishedPresentation === signature) return;
+      const settled = settledPresentationKey(terminal, presentation);
+      if (terminal.settledPresentation === settled) return;
+      pending.push({ terminal, presentation, identity, signature, settled });
+    });
+  });
+  return pending;
+}
+
+// Pedido de apresentacao do celular que espera resposta. No celular cada
+// publicacao pede autorizacao e o app mostra um pedido por vez: sai uma de
+// cada vez e nenhuma enquanto outra espera, senao cancelar uma revelaria a
+// seguinte, e a varredura mandaria de novo a que esta na tela.
+let presentationGate = null;
+
+function publishPresentations() {
+  const phone = !isTauri();
+  if (phone && presentationGate) return;
+  const pending = pendingPresentations();
+  (phone ? pending.slice(0, 1) : pending).forEach((entry) => sendPresentation(entry, phone));
+}
+
+function sendPresentation({ terminal, presentation, identity, signature, settled }, phone) {
+  // A mesma apresentacao do mesmo PTY nunca tem dois pedidos em voo.
+  if (terminal.presentationInFlight?.key === settled) return;
+  const request = {};
+  terminal.presentationRequest = request;
+  terminal.presentationInFlight = { key: settled, request };
+  if (phone) presentationGate = request;
+  invoke('pty_presentation', { id: terminal.ptyId, presentation }).then((revision) => {
+    if (terminal.presentationRequest !== request || terminalIdentity(terminal) !== identity) return;
+    terminal.publishedPresentation = signature;
+    terminal.settledPresentation = settled;
+    if (typeof revision === 'number') terminal.presentationRevision = revision;
+    // A proxima da fila, como a outra aba da mesma sessao, sai agora.
+    if (phone) persist();
+  }).catch(() => {
+    // No celular, recusada com a conexao de pe, pela pessoa que cancelou a
+    // autorizacao ou pelo computador: todas as que esperavam ficam
+    // resolvidas, e so um gesto novo pede de novo.
+    if (phone && remote.state().status === 'connected') pendingPresentations().forEach((entry) => { entry.terminal.settledPresentation = entry.settled; });
+  }).finally(() => {
+    if (terminal.presentationInFlight?.request === request) terminal.presentationInFlight = null;
+    if (presentationGate === request) presentationGate = null;
+  });
 }
 
 function rememberRecent(cwd) {

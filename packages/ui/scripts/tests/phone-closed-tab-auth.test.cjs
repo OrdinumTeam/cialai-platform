@@ -59,7 +59,7 @@ async function runtimeSource() {
 async function phone() {
   const { createSensitiveAuthorizer } = await import('@cialai/protocol/sensitive');
   const fixture = {
-    calls: [], prompts: [], listeners: {}, remoteSubs: [], lockSubs: [],
+    calls: [], prompts: [], listeners: {}, remoteSubs: [], lockSubs: [], screen: Promise.resolve(), unlocked: false,
     remote: { status: 'connected', features: ['terminal-mobile-v1'] },
     // A pessoa responde a cada pedido de autorização.
     answer: () => true,
@@ -83,11 +83,21 @@ async function phone() {
     },
   };
   const authorizer = createSensitiveAuthorizer({
-    requireSensitive: async (level, reason) => {
-      fixture.prompts.push(`${reason}:${fixture.current}`);
-      if (!fixture.answer(level, reason)) throw new Error('Ação cancelada');
+    // Como o app: um pedido por vez na tela, e a sessão autorizada não pede
+    // de novo até o bloqueio. A resposta pode demorar, como a pessoa diante
+    // do pedido.
+    requireSensitive: (level, reason) => {
+      const ask = async () => {
+        if (level === 'session' && fixture.unlocked) return;
+        fixture.prompts.push(`${reason}:${fixture.current}`);
+        if (!(await fixture.answer(level, reason))) throw new Error('Ação cancelada');
+        if (level === 'session') fixture.unlocked = true;
+      };
+      const turn = fixture.screen.then(ask);
+      fixture.screen = turn.catch(() => {});
+      return turn;
     },
-    onLock: (fn) => { fixture.lockSubs.push(fn); return () => {}; },
+    onLock: (fn) => { fixture.lockSubs.push(() => { fixture.unlocked = false; fn(); }); return () => {}; },
   });
   const timers = new Map();
   let next = 0;
@@ -128,6 +138,7 @@ async function phone() {
     context.runtime.hostTerminal('t_dois', host()); await settle(); await tick();
     fixture.prompts.length = 0;
     fixture.calls.length = 0;
+    fixture.unlocked = false;
   };
   return { runtime: context.runtime, fixture, tick, poll, reconnect, open };
 }
@@ -194,4 +205,35 @@ test('trocar de aba por gesto continua pedindo a vista da aba nova', async () =>
   await open();
   runtime.activateTerminal('s_beta'); await settle();
   assert.deepEqual(claims(fixture), [1]);
+});
+
+test('com o pedido aberto na tela, as varreduras não mandam outro igual, e cancelar não revela outro', async () => {
+  const { runtime, fixture, poll, open } = await phone();
+  await open();
+  const waiting = [];
+  fixture.answer = () => new Promise((resolve) => waiting.push(resolve));
+  const asked = () => fixture.prompts.filter((prompt) => prompt.startsWith('computer_change')).length;
+  const published = () => fixture.calls.filter((call) => call.cmd === 'pty_presentation');
+  runtime.renameSession('s_beta', 'beta nova'); await settle();
+  // A pessoa demora diante do pedido: várias varreduras passam.
+  for (let round = 0; round < 6; round += 1) await poll();
+  assert.equal(asked(), 1, 'um pedido só, mesmo com duas abas e seis varreduras');
+  assert.equal(waiting.length, 1);
+  // Cancelar encerra o pedido: nada aparece em seguida nem nas varreduras.
+  waiting.shift()(false); await settle();
+  for (let round = 0; round < 6; round += 1) await poll();
+  assert.equal(asked(), 1, 'cancelar não revela outro pedido');
+  assert.equal(waiting.length, 0);
+  assert.deepEqual(published(), []);
+  // Um nome novo pede uma vez e, autorizado, chega ao computador nas duas abas.
+  runtime.renameSession('s_beta', 'beta de novo'); await settle();
+  for (let round = 0; round < 3; round += 1) await poll();
+  assert.equal(asked(), 2);
+  assert.equal(waiting.length, 1);
+  waiting.shift()(true); await settle();
+  for (let round = 0; round < 3; round += 1) await poll();
+  assert.equal(asked(), 2, 'a outra aba sai sem pedir de novo, com a sessão já autorizada');
+  assert.deepEqual(published().map((call) => [call.args.id, call.args.presentation.name]), [[1, 'beta de novo'], [2, 'beta de novo']]);
+  for (let round = 0; round < 3; round += 1) await poll();
+  assert.equal(published().length, 2, 'publicada, não sai de novo');
 });
