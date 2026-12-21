@@ -1,21 +1,21 @@
 ## Cialai {{version}} preview
 
-A session now holds several terminals in tabs, in the same folder, each with its own agent. The card shows one chip per terminal and the state of the most urgent one, and Cialai plays a sound when a terminal finishes, asks for approval or fails out of your view. The pairing QR is now a link, drawn with the Cialai mascot, that the phone camera opens straight in the app.
+Cialai gets more sounds and lets each alert play your own file, up to 10 seconds. The state of each terminal is now drawn by shape, always in the session colour: an arc runs along the border while it works, and an exclamation mark, a check and an x mark a request, a delivery and a failure. The tab strip is always shown, each tab with an agent shows the plan usage, and Preferences opens in a larger sheet with tabs.
 
 **macOS is signed with the Ordinum Developer ID and notarized by Apple.** **The Windows installers are not signed with a code signing certificate yet**, so SmartScreen warns you before the first launch. In app updates are verified with the Cialai updater key on every system.
 
 ### What is new
 
-* **Tabs in a session.** A session is the folder, with one or more terminals in tabs above the terminal. Each tab has its own agent, history and resume plan. Tabs can be dragged, renamed with a double click and closed, with a confirmation when a process is running. With a single tab nothing changes.
-* **The plus menu.** ⌘T on macOS, or Ctrl Shift T on Windows and Linux, opens the menu that creates a Claude Code, Codex or Terminal tab in the same folder, and also a new session. ⌃Tab and ⌃⇧Tab move between tabs on the three systems. On macOS, ⌥⌘1 to ⌥⌘9 pick a tab and ⇧⌘T reopens the last closed one.
-* **Chips on the card.** With more than one terminal the card shows one chip per terminal, with the agent icon and its state. The state line follows the most urgent terminal, and CPU and memory add up all of them. Clicking a chip opens that tab.
-* **Reopen a closed tab.** A closed tab comes back with its history and its agent conversation while the app stays open.
-* **Tabs on the phone.** The session screen shows the same tabs as pills, and swiping the terminal sideways changes tab.
-* **Alert sound.** A short sound plays when a terminal delivers an answer, asks for approval or fails in another tab, in another session or with another app in front. What is in view stays silent. Preferences gained an Alerts section with a master switch, one per kind, the volume and a button to hear each sound. On the phone the sound starts off.
-* **A QR the camera understands.** The mobile app also reads the pairing code as a link, so the system camera opens Cialai on the confirmation screen and sends people without the app to the store. A link never pairs by itself. On the computer the pairing dialog opens on the QR the camera understands, drawn with the Cialai pixel mascot in the centre, and offers the old QR for an app that has not updated yet.
-* **Idle terminals do no work.** A session with six idle tabs costs the same as a session with one, and on macOS and Windows switching sessions no longer resizes the shell that comes back on screen.
-* **Approval by code is on.** Confirming each new phone is on by default, and existing installations get it switched on once. It can be switched off in Preferences.
-* **Going back to 0.7 keeps your sessions.** The new format lives under its own key and the old key keeps a mirror that 0.7 opens. Only the history of the extra tabs is left behind.
+* **More sounds.** An agent started working, the terminal bell, a notification from the program itself and a disconnected terminal can play a sound. The four are off by default and switch on one by one in the Alerts tab of Preferences.
+* **Your own sound.** Each alert plays the Cialai sound or a file you choose, up to 10 seconds and 10 MB, in WAV, MP3, FLAC, Ogg or AIFF. Cialai keeps a copy, so the original file can move. A long sound stops when you reach the terminal that called.
+* **State by shape.** Chips, tabs and phone pills always keep the session colour. A working terminal has an arc running along its border, a request shows an exclamation mark, a delivery shows a check and a failure shows an x. The marks are still, and reduced motion also stops the arc.
+* **The tab strip is always there.** Every local session opens with the strip and the plus button, even with a single terminal.
+* **Plan usage on the tab.** Each tab with Claude Code or Codex shows how much of the plan is used.
+* **Seen means seen.** A terminal only counts as seen when there was a key, click or touch in the window in the last 3 minutes, so the sound plays when you are away from the desk.
+* **Palette by urgency.** With an empty query, ⌘K lists the sessions that need you first.
+* **Awake while an agent works.** The computer does not sleep while an agent works, also with Cialai minimized. The display may sleep, and closing the lid still sleeps the machine. It is on by default and can be switched off in Preferences.
+* **Preferences in tabs.** A larger sheet with General, Terminal, Alerts, Agents, Network and power, and Advanced. No option changed name or value.
+* **Fixes.** Restarting a terminal asks first. A history restored a second time opens at the end. The phone goes back to the computer name after an authorization is cancelled. The CPU on the card is a share of the whole machine, from 0 to 100%. On Linux, returning to a session sends one resize to the shell, and the AppImage no longer closes when it plays a sound.
 
 Broto has its own version, 0.2.2, and release tag `broto-v0.2.2`. Its Windows and Linux installers and its Android APK are separate from the Cialai host installers below. Visit https://cialai.com.br/broto for downloads. Connecting a Broto by QR needs Cialai 0.6.0 on the computer and on the phone and Broto 0.2.0. Opening the Broto QR with the phone camera needs Cialai 0.8.0 on the phone and Broto 0.2.2.
 
@@ -32,7 +32,7 @@ Earlier versions are listed at https://github.com/OrdinumTeam/cialai-platform/tr
 | Fedora, openSUSE and derivatives | `Cialai_x86_64.rpm` |
 | Other Linux distributions | `Cialai_amd64.AppImage` |
 
-The phone apps follow this version. `Cialai_android_universal.apk` 0.8.0 is attached to this release and is on the website. The Google Play version arrives after the store reviews it, and the iPhone app goes to TestFlight and to App Store review as build 22. The Android app also stops crashing when it comes back from the background too quickly with a computer connected.
+The phone apps are unchanged in this preview. `Cialai_android_universal.apk` on the website stays at 0.8.0, and the iPhone app stays on build 22, the one sent to TestFlight and to App Store review. The phone page comes from the computer, so it already shows the new chips and tabs.
 
 ### Install
 

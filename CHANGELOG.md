@@ -63,7 +63,6 @@ The format follows Keep a Changelog, and the project intends to use Semantic Ver
 * A Linux check of the tunnel, `tools/check/linux-tunnel.mjs`, builds the sidecar for Linux, runs it in an Ubuntu 22.04 container with Avahi and D-Bus, and fails unless `net.start` opens the direct listener and `pair.begin` answers with a payload
 * The iOS app adopts the UIScene lifecycle. An app linked against the iOS 27 SDK must use scenes or UIKit stops it at launch, which is how the 0.2.10 build 12 compiled with Xcode 27 fell on every iPhone. A config plugin declares the scene manifest, moves the window creation from the app delegate to a scene delegate and forwards opened URLs through the scene, so the app can be built with Xcode 26 or 27
 * The Linux AppImage no longer aborts on current distributions such as Arch Linux with Mesa 26 and recent Ubuntu. The system Mesa stack and its base libraries now come from the host, the WebKit helpers find the bundled libraries on their own, the bundled GLib ignores the host GIO modules and the launcher no longer exports `LD_LIBRARY_PATH`, `PYTHONHOME`, `PYTHONPATH`, `PERLLIB` or `QT_PLUGIN_PATH`. The updater signature is made over the final AppImage
-* The Linux AppImage no longer closes when it plays a sound, such as the alert of a terminal out of view or an audio file opened in the editor. The bundled GStreamer, from Ubuntu 22.04, looked for plugins in a folder that does not exist on Arch Linux and that holds only newer, incompatible plugins on Ubuntu 24.04 and later, so WebKit found no audio output and aborted. The AppImage now carries the audio plugins listed in `tools/release/gstreamer-plugins.mjs`, the launcher points GStreamer to them only, and terminals do not inherit those variables
 
 ### Security
 
@@ -74,6 +73,32 @@ The format follows Keep a Changelog, and the project intends to use Semantic Ver
 ### Release status
 
 Version 1.0.0 has not been published. Signed installers, native mobile archives, physical device testing, store review and the external release gates remain pending.
+
+## 0.8.1 · 2026-12-21
+
+### Added
+
+* Four new alert sounds, all off by default: an agent started working, the terminal bell, a notification sent by the program itself and a terminal that disconnected. The disconnect sound waits 5 s, so a short drop stays silent
+* Each alert plays the Cialai sound or a file chosen on the computer, up to 10 s and 10 MB, in WAV, MP3, FLAC, Ogg Vorbis or AIFF. The desktop decodes it with Symphonia and keeps a 16 bit mono WAV copy in the app data, so every system plays the same file. A new sound cuts the previous one, and reaching the terminal that called stops a long one
+* Each tab with Claude Code or Codex shows how much of the plan window is used
+* The computer stays awake while an agent works in a local terminal, also with the window hidden. The display may sleep and closing the lid still sleeps the machine. The option is on by default and lives in Preferences
+
+### Changed
+
+* The state of a terminal is drawn by shape, always in the session colour, on the card chip, the tab and the phone pill: an arc runs along the border while it works, and an exclamation mark, a check and an x mark approval, delivery and failure. The marks are still; reduced motion also stops the arc
+* The tab strip is always shown in a local session, with the plus button, even with a single terminal
+* A terminal only counts as seen when there was a key, click, touch or scroll in the window in the last 3 minutes, so a sound plays when the window is in front and nobody is looking. Automatic replies of the terminal do not count
+* With an empty query the ⌘K palette lists sessions by urgency, in the same order as the chips
+* Preferences opens in a larger sheet with six tabs: General, Terminal, Alerts, Agents, Network and power, and Advanced. No option changed name or value
+* The CPU on the session card is a share of the whole machine, from 0 to 100%, and its tooltip lists CPU and memory per tab. The per core value still drives the busy state
+
+### Fixed
+
+* The Linux AppImage no longer closes when it plays a sound, such as the alert of a terminal out of view or an audio file opened in the editor. The bundled GStreamer, from Ubuntu 22.04, looked for plugins in a folder that does not exist on Arch Linux and that holds only newer, incompatible plugins on Ubuntu 24.04 and later, so WebKit found no audio output and aborted. The AppImage now carries the audio plugins listed in `tools/release/gstreamer-plugins.mjs`, the launcher points GStreamer to them only, and terminals do not inherit those variables
+* Restarting a terminal asks for confirmation
+* A short history restored a second time, after the shell of that tab was reopened, opens at the end instead of an almost empty screen
+* After the person cancels the authorization of a new name, the phone goes back to the name the computer keeps
+* On Linux, returning to a session from its card sends a single resize to the shell, after the fit settles across frames
 
 ## 0.8.0 · 2026-12-21
 
