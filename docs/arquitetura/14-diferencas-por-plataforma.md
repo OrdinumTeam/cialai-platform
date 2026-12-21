@@ -213,7 +213,7 @@ transferência.
 | Gerenciador de arquivos | Finder | Gerenciador padrão | Explorer |
 | Observação de arquivos | kqueue | notify | notify |
 | Lixeira | API do sistema | API do sistema | API do sistema |
-| Áudio e vídeo no editor | O que o WebKit do sistema toca: MP4, MOV, M4A, AAC, MP3, WAV e FLAC; WebM e Ogg dependem da versão do macOS | O que os plugins do GStreamer instalados tocam; H.264 e AAC costumam pedir o `gst-libav` | O que o WebView2 toca: MP4, WebM, Ogg, M4A, MP3, WAV e FLAC |
+| Áudio e vídeo no editor | O que o WebKit do sistema toca: MP4, MOV, M4A, AAC, MP3, WAV e FLAC; WebM e Ogg dependem da versão do macOS | No deb e no rpm, o que os plugins do GStreamer instalados tocam; H.264 e AAC costumam pedir o `gst-libav`. No AppImage, o WAV, com os plugins embutidos | O que o WebView2 toca: MP4, WebM, Ogg, M4A, MP3, WAV e FLAC |
 | Comando `cialai` | `~/.local/bin/cialai` | `~/.local/bin/cialai` | `%LOCALAPPDATA%\Programs\Cialai\bin\cialai.cmd` |
 
 ### Comando cialai no terminal
@@ -374,6 +374,7 @@ Arch com Mesa 26 e no Ubuntu recente.
 | O RUNPATH de todo ELF do bundle aponta para `usr/lib` | O `WebKitWebProcess` e o `WebKitNetworkProcess` tinham `RUNPATH=$ORIGIN` numa pasta sem bibliotecas e só achavam a `libwebkit2gtk` embutida pelo `LD_LIBRARY_PATH`; sem ele, carregavam a do sistema |
 | AppRun próprio, em `tools/release/appimage/AppRun` | O AppRun do linuxdeploy exportava `PATH`, `LD_LIBRARY_PATH`, `PYTHONHOME`, `PYTHONPATH`, `PERLLIB` e `QT_PLUGIN_PATH`, herdados pelos terminais. O novo define só tema, módulos e dados do GTK, GdkPixbuf e GSettings do bundle |
 | `GIO_MODULE_DIR` aponta para os módulos GIO do bundle e `GIO_EXTRA_MODULES` sai do ambiente; `GTK_PATH` fica só com o bundle | A GLib 2.72 embutida carregava o `libgvfsdbus.so` do sistema e falhava com `undefined symbol: g_task_set_static_name`. O TLS do WebKit vem do `libgiognutls.so` embutido |
+| Os plugins do GStreamer listados em `tools/release/gstreamer-plugins.mjs` entram no bundle pelo `bundleMediaFramework` do Tauri, com a pasta preparada antes do build; `GST_PLUGIN_SYSTEM_PATH_1_0`, `GST_PLUGIN_PATH_1_0` e `GST_PLUGIN_SCANNER_1_0` apontam só para eles | O GStreamer 1.20 embutido procurava plugins em `/usr/lib/x86_64-linux-gnu/gstreamer-1.0`, que não existe no Arch e, no Ubuntu 24.04 ou mais novo, só tem plugins de um GStreamer mais novo, que ele recusa. Sem o `autoaudiosink`, o `WebKitWebProcess` abortava no primeiro som, como o alerta de um terminal fora de vista |
 | Reempacotamento com appimagetool 1.9.1 e o runtime estático `20251108` do type2-runtime, fixados por SHA 256 | O runtime estático abre sem `libfuse2` instalado |
 
 Continuam no bundle o WebKitGTK 4.1, o JavaScriptCore, a libsoup, a ICU 70, o

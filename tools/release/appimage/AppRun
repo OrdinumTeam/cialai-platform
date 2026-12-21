@@ -56,6 +56,14 @@ export XDG_DATA_DIRS="$APPDIR/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/s
 export GIO_MODULE_DIR="$gio_dir"
 unset GIO_EXTRA_MODULES
 
+# O GStreamer do bundle, 1.20 do Ubuntu 22.04, procuraria plugins em /usr/lib/x86_64-linux-gnu/gstreamer-1.0: a
+# pasta não existe no Arch e, no Ubuntu 24.04 ou mais novo, só tem plugins de um GStreamer mais novo, que ele
+# recusa. Sem o autoaudiosink o WebKitWebProcess aborta no primeiro som. Valem só os plugins e o scanner que o
+# fix-appimage confere; os terminais não herdam estas variáveis, porque elas apontam para dentro do bundle.
+export GST_PLUGIN_SYSTEM_PATH_1_0="$plain/gstreamer-1.0"
+export GST_PLUGIN_PATH_1_0="$plain/gstreamer-1.0"
+export GST_PLUGIN_SCANNER_1_0="$plain/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner"
+
 # O WebKitGTK do bundle, do Ubuntu 22.04, cai no backend Wayland do GTK: tauri-apps/tauri#8541. Pelo X11,
 # nativo ou XWayland, a janela também continua posicionável para a animação de abertura.
 # CIALAI_GDK_BACKEND troca o backend para diagnóstico.

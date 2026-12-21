@@ -313,6 +313,14 @@ mod tests {
         );
         // Fora das listas conhecidas: sai pelo filtro geral.
         put("PWD", bundle("/usr").into());
+        put(
+            "GST_PLUGIN_PATH_1_0",
+            bundle("/usr/lib/gstreamer-1.0").into(),
+        );
+        put(
+            "GST_PLUGIN_SCANNER_1_0",
+            bundle("/usr/lib/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner").into(),
+        );
         put("HOME", "/home/ana".into());
         put("DISPLAY", ":0".into());
         put("LANG", "pt_BR.UTF-8".into());
@@ -334,6 +342,8 @@ mod tests {
             "QT_PLUGIN_PATH",
             "GST_PLUGIN_SYSTEM_PATH",
             "GST_PLUGIN_SYSTEM_PATH_1_0",
+            "GST_PLUGIN_PATH_1_0",
+            "GST_PLUGIN_SCANNER_1_0",
             "PWD",
         ] {
             assert!(!env.contains_key(OsStr::new(name)), "{name} ficou vazia");
