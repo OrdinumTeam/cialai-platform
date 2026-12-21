@@ -46,8 +46,10 @@ export const SCENARIOS = [
   ...['windows', 'macos'].map((os) => ({
     name: `desktop restored history tail ${os}`,
     path: `/?onboarding=skip&motion=0&restore-os=${os}#terminais`,
-    viewport: { width: 1280, height: 800 },
+    // Painel com menos linhas que o terminal estacionado fora da tela.
+    viewport: { width: 1100, height: 600 },
     init: 'packages/ui/scripts/restore-tail-bridge.js',
+    resizable: true,
     script: 'packages/ui/scripts/check-restore-tail-browser.js',
   })),
   {
@@ -100,6 +102,8 @@ async function runScenario(browser, baseUrl, scenario) {
   });
   try {
     if (scenario.init) await page.addInitScript({ path: `${root}${scenario.init}` });
+    // O roteiro maximiza e restaura a janela pedindo o tamanho novo da página.
+    if (scenario.resizable) await page.exposeFunction('__cialaiResize', (width, height) => page.setViewportSize({ width, height }));
     await page.goto(`${baseUrl}${scenario.path}`, { waitUntil: 'load' });
     if (scenario.toolbarOs) return await checkWindowToolbar(page, scenario.toolbarOs);
     let importing = Promise.resolve();

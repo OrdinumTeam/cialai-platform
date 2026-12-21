@@ -3,15 +3,21 @@
 // é o resultado lido pela máquina.
 //
 // Ao reabrir o app, toda aba volta com o fim do histórico à vista: a ativa da
-// sessão aberta, a outra aba da mesma sessão quando a pessoa a escolhe e a
+// sessão aberta, as outras abas da mesma sessão quando a pessoa as escolhe,
+// mesmo depois de a janela maximizar e voltar antes do primeiro clique, e a
 // sessão de um terminal que não estava aberta. A medida é a do buffer do
 // xterm real, que decide as linhas desenhadas: a vista no fim, a última saída
 // gravada visível e o aviso de histórico restaurado na penúltima linha, com
 // o cursor embaixo.
+//
+// Ir de uma aba com shell vivo a uma aba com a faixa de Abrir shell e voltar
+// não manda redimensionamento nenhum ao PTY vivo: a faixa reserva espaço só
+// no terminal da própria aba.
 import * as runtime from '../src/terminals/runtime.js';
 
 const TABS = 'restore-tabs';
 const ACTIVE = 't_restore_server';
+const THIRD = 't_restore_third';
 const SINGLE = 'restore-single';
 
 const pause = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -82,20 +88,43 @@ async function shrinkAndGrow(tag) {
   await pause(100);
 }
 
+// A janela maximiza e volta: o runner muda o tamanho da página.
+async function maximizeAndRestore() {
+  assert(typeof window.__cialaiResize === 'function', 'o runner não expôs a troca de tamanho da janela');
+  const { innerWidth: width, innerHeight: height } = window;
+  await window.__cialaiResize(width + 400, height + 250);
+  await until(() => window.innerHeight === height + 250, 'janela maximizada');
+  await frames(2);
+  await pause(150);
+  await window.__cialaiResize(width, height);
+  await until(() => window.innerHeight === height, 'janela de volta');
+  await frames(2);
+  await pause(150);
+}
+
+const tabOf = (tag) => document.getElementById(`terminais-termtab-${tag}`);
+const resizesOf = (id) => window.__restoreTail.calls.filter(({ cmd, args }) => cmd === 'pty_resize' && args.id === id).length;
+
 try {
-  await until(() => [ACTIVE, TABS, SINGLE].every((tag) => {
+  await until(() => [ACTIVE, TABS, THIRD, SINGLE].every((tag) => {
     const terminal = runtime.getTerminal(tag);
     return terminal?.saved && !terminal.replaying && terminal.term.buffer.active.length > 160;
-  }), 'histórico restaurado nas três abas');
+  }), 'histórico restaurado nas quatro abas');
   await shown(ACTIVE);
-  assertTail(ACTIVE, 'aba ativa ao reabrir');
+  await maximizeAndRestore();
+  assertTail(ACTIVE, 'aba ativa ao reabrir, depois de maximizar e voltar');
 
-  const tab = document.getElementById(`terminais-termtab-${TABS}`);
+  const tab = tabOf(TABS);
   assert(tab, 'faixa de abas sem a primeira aba');
   tab.click();
   await shown(TABS);
-  assertTail(TABS, 'aba inativa ao ser escolhida');
+  assertTail(TABS, 'aba inativa ao ser escolhida pela primeira vez');
+  tabOf(THIRD).click();
+  await shown(THIRD);
+  assertTail(THIRD, 'terceira aba ao ser escolhida pela primeira vez');
 
+  tab.click();
+  await shown(TABS);
   await shrinkAndGrow(TABS);
   assertTail(TABS, 'aba depois de o painel encolher e crescer');
 
@@ -115,6 +144,29 @@ try {
   await shown(ACTIVE);
   assert(term.buffer.active.viewportY === kept, `a vista subida voltou em ${term.buffer.active.viewportY}, e não em ${kept}`);
   term.scrollToBottom();
+
+  // Aba nova com shell vivo na mesma sessão. Ir à aba com a faixa e voltar,
+  // pelo atalho e pelo clique, não muda linhas nem colunas do shell vivo e
+  // não manda redimensionamento ao PTY dele.
+  const live = runtime.openTerminal(TABS);
+  assert(live, 'a aba nova não abriu');
+  await until(() => runtime.getTerminal(live)?.status === 'running' && runtime.getTerminal(live).host, 'shell vivo na aba nova');
+  await shown(live);
+  await pause(200);
+  const shell = runtime.getTerminal(live);
+  const size = [shell.term.cols, shell.term.rows];
+  const before = resizesOf(shell.ptyId);
+  for (const go of [(tag) => runtime.activateTerminal(tag), (tag) => tabOf(tag).click()]) {
+    go(ACTIVE);
+    await shown(ACTIVE);
+    assertTail(ACTIVE, 'aba com a faixa ao lado do shell vivo');
+    go(live);
+    await shown(live);
+    await pause(200);
+  }
+  const sent = resizesOf(shell.ptyId) - before;
+  assert(sent === 0, `ir à aba com a faixa e voltar mandou ${sent} redimensionamentos ao PTY vivo`);
+  assert(shell.term.cols === size[0] && shell.term.rows === size[1], `o shell vivo mudou de ${size.join('x')} para ${shell.term.cols}x${shell.term.rows}`);
 
   runtime.selectSession(SINGLE);
   await shown(SINGLE);

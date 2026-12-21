@@ -1345,11 +1345,17 @@ function atTail(term) {
   return buffer.viewportY >= buffer.baseY;
 }
 
-// Cada pedido pode parar antes do fim enquanto a barra de rolagem do xterm
-// guarda a medida velha; o pedido seguinte ja a encontra em dia.
+// A barra de rolagem do xterm guarda a medida do desenho velho e so a refaz
+// quando a vista anda. O pedido do fim para no limite velho; parado ali sem
+// andar, nada a refaz. Um passo acima move a vista e refaz a medida, e o
+// pedido seguinte chega ao fim.
 function revealTail(terminal) {
   const { term } = terminal;
-  for (let attempt = 0; attempt < 3 && !atTail(term); attempt += 1) term.scrollToBottom();
+  for (let attempt = 0; attempt < 3 && !atTail(term); attempt += 1) {
+    const before = term.buffer.active.viewportY;
+    term.scrollToBottom();
+    if (!atTail(term) && term.buffer.active.viewportY === before && before > 0) term.scrollLines(-1);
+  }
 }
 
 // Fora da tela o xterm para de desenhar e adia o redimensionamento do

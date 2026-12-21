@@ -179,16 +179,19 @@ function TerminalPane({ session, onCloseSession, onChangeDir, findOpen, onFindCl
   // A faixa do pe, com Reabrir ou Abrir shell, fica por cima do terminal. O
   // xterm encaixa acima dela, e a ultima linha do historico nunca fica atras
   // da faixa. A altura vem da faixa, que quebra em duas linhas no painel
-  // estreito.
+  // estreito. A reserva fica no elemento do proprio terminal e viaja com ele:
+  // o painel e de todas as abas, e a reserva nele encolhia o shell vivo da
+  // aba seguinte, que ia ao PTY duas vezes a cada troca.
   useEffect(() => {
     const pane = paneRef.current;
-    if (!pane) return undefined;
+    const element = terminal.term.element;
+    if (!pane || !element) return undefined;
     const bar = pane.querySelector(':scope > .terminais-terminal__end');
     const apply = () => {
       const space = bar ? `${Math.ceil(bar.getBoundingClientRect().height)}px` : '';
-      if (pane.style.getPropertyValue('--terminais-end-space') === space) return;
-      if (space) pane.style.setProperty('--terminais-end-space', space);
-      else pane.style.removeProperty('--terminais-end-space');
+      if (element.style.getPropertyValue('--terminais-end-space') === space) return;
+      if (space) element.style.setProperty('--terminais-end-space', space);
+      else element.style.removeProperty('--terminais-end-space');
       fitAndResize(terminal.id);
     };
     apply();
