@@ -135,8 +135,9 @@ jobs:
     timeout-minutes: 25
     steps:
       # Mesa, WebKitGTK e GVfs do Arch, a combinação do relatório de 14/09/2026; o git serve ao checkout.
+      # A alsa-lib vem em todo Arch com som e é o que o plugin de ALSA do bundle pede ao sistema.
       - name: Pacotes de desktop do Arch
-        run: pacman -Syu --noconfirm --needed git mesa webkit2gtk-4.1 gvfs xorg-server-xvfb xorg-xauth xorg-xwininfo imagemagick procps-ng
+        run: pacman -Syu --noconfirm --needed git mesa webkit2gtk-4.1 gvfs alsa-lib xorg-server-xvfb xorg-xauth xorg-xwininfo imagemagick procps-ng
 
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

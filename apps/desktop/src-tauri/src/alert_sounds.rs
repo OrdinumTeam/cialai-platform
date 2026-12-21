@@ -617,11 +617,17 @@ mod tests {
 
     #[test]
     fn import_checks_size_before_reading_and_keeps_the_name() {
+        // O Windows recusa caractere de controle no nome do arquivo; a limpeza
+        // do nome é conferida direto, e o arquivo usa um nome que todo sistema aceita.
+        assert_eq!(
+            clean_name("Sino do\u{7} estúdio.wav"),
+            "Sino do estúdio.wav"
+        );
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("Sino do\u{7} estúdio.wav");
+        let path = dir.path().join("Sino do estúdio.wav");
         fs::write(&path, tone(16_000, 0.3, 1, 0.4)).unwrap();
         let (converted, name) = import(&path).unwrap();
-        assert_eq!(name, "Sino do estúdio.wav", "sem caractere de controle");
+        assert_eq!(name, "Sino do estúdio.wav");
         assert!(converted.duration_ms() >= 299);
         let other = dir.path().join("som.m4a");
         fs::write(&other, b"x").unwrap();
