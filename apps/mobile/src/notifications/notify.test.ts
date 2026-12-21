@@ -1,6 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
+import { t } from '../i18n';
 import { nativeNotice, noticeAttachment, noticeRequest, onNoticeOpened, presentNotices } from './notify';
 
 const mockNative = {
@@ -182,7 +183,8 @@ describe('sound on notices', () => {
     const notify = freshNotify();
     await onPlatformAsync('android', () => notify.presentNotices([approval, { ...withImage, key: 'quiet' }], true));
     expect(channelIds()).toEqual(['activity', 'attention', 'alert']);
-    expect(mocked.setNotificationChannelAsync).toHaveBeenCalledWith('alert', { name: 'Avisos com som', importance: 4 });
+    // O nome vem do catálogo no idioma da máquina que roda o teste.
+    expect(mocked.setNotificationChannelAsync).toHaveBeenCalledWith('alert', { name: t('mobile.notify.channel.alert'), importance: 4 });
     expect(mockNative.presentNotice.mock.calls.map(([notice]) => (notice as { channel: string }).channel)).toEqual(['alert', 'attention']);
     // O canal com som é criado uma vez.
     await onPlatformAsync('android', () => notify.presentNotices([{ ...approval, key: 'loud2' }], true));
