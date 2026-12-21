@@ -38,3 +38,13 @@ test('uso e sessoes compartilhadas espacam no ocioso e voltam na atividade', asy
   assert.equal(sessionsPollDue({ polledAt: now - 1000, now, idle: true }), false);
   assert.equal(sessionsPollDue({ polledAt: now - SESSIONS_IDLE_MS, now, idle: true }), true);
 });
+
+test('estar à vista pede interação nos últimos 180 s, ABA-18', async () => {
+  const { recentlyInteracted, VIEW_INTERACTION_MS } = await load();
+  const now = 1_000_000_000;
+  assert.equal(VIEW_INTERACTION_MS, 180_000);
+  assert.equal(recentlyInteracted(now - 179_000, now), true, 'com 179 s ainda está à vista');
+  assert.equal(recentlyInteracted(now - 181_000, now), false, 'com 181 s a pessoa saiu');
+  assert.equal(recentlyInteracted(now, now), true);
+  assert.equal(recentlyInteracted(now + 5000, now), true, 'relógio que voltou não tira ninguém da vista');
+});

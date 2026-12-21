@@ -287,7 +287,7 @@ pub(super) fn dispatch(
             terminals.subscribed_cwd(id, conn.key())?;
             result
         }
-        "pty_metrics" => value(commands::pty_metrics(app.state())),
+        "pty_metrics" => value(commands::pty_metrics(app.clone(), app.state())),
         "ai_usage" => value(commands::ai_usage(app.clone(), app.state(), app.state())),
         "pty_write" => {
             let data: String = arg(&args, "data")?;

@@ -8,7 +8,7 @@ import { fmtCpu, fmtMemory } from './files.js';
 
 export function shownMetrics(activity) {
   if (!activity) return '';
-  const cpu = activity.available && activity.cpu != null ? fmtCpu(activity.cpu) : '';
+  const cpu = activity.available && activity.cpu != null ? fmtCpu(activity.cpu, activity.cores) : '';
   const memory = activity.available && activity.memory > 0 ? fmtMemory(activity.memory) : '';
   return `${activity.available ? 1 : 0}|${cpu}|${memory}`;
 }

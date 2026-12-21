@@ -91,11 +91,12 @@ for (const contract of [
 
 // Rede: sem servidor; nome do computador, aprovação por código e vigília.
 const network = sanitizePreferences({ network: { controlUrl: 'https://headscale.exemplo.com', userId: '42', userName: 'alice', desktopName: 'Mac', requireApproval: 1, keepAwakeWhilePaired: 'sim' } }).network;
-assert.deepEqual(network, { desktopName: 'Mac', requireApproval: true, keepAwakeWhilePaired: true });
+assert.deepEqual(network, { desktopName: 'Mac', requireApproval: true, keepAwakeWhilePaired: true, keepAwakeWhileAgentWorks: true });
 for (const contract of [
   /network\.desktopName/,
   /network\.requireApproval/,
   /network\.keepAwakeWhilePaired/,
+  /network\.keepAwakeWhileAgentWorks/,
   /maxLength=\{DESKTOP_NAME_MAX\}/,
 ]) assert.match(preferences, contract, `contrato de rede ausente em Preferences.jsx: ${contract}`);
 assert.doesNotMatch(preferences, /controlUrl|userName|apiKey|NetworkSetup/);
@@ -103,7 +104,7 @@ assert.doesNotMatch(preferences, /controlUrl|userName|apiKey|NetworkSetup/);
 // Rust: fundo normalizado, aplicado ao salvar e caminhos por sistema.
 const prefs = read('apps/desktop/src-tauri/src/prefs.rs');
 assert.match(prefs, /pub fn backdrop\(&self\) -> &str/);
-assert.match(prefs, /pub struct NetworkPreferences \{\s*pub desktop_name: String,\s*pub require_approval: bool,\s*pub keep_awake_while_paired: bool,\s*\}/);
+assert.match(prefs, /pub struct NetworkPreferences \{\s*pub desktop_name: String,\s*pub require_approval: bool,\s*pub keep_awake_while_paired: bool,\s*(?:\/\/\/[^\n]*\n\s*)*pub keep_awake_while_agent_works: bool,\s*\}/);
 assert.match(prefs, /from = "StoredNetworkPreferences"/);
 assert.match(prefs, /fn old_preferences_file_drops_headscale_fields\(\)/);
 assert.match(prefs, /pub fn computer_name\(\) -> String/);

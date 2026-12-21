@@ -28,7 +28,7 @@ const mocks = {
   layout: 'export const getLayout = () => ({ fontSize: 13 }); export const subscribeLayout = () => () => {};',
   remote: 'export const state = () => fixture.remote; export const subscribeState = (fn) => { fixture.remoteSubs.push(fn); return () => {}; };',
   shell: 'export const isPhone = () => true; export const onShellLock = (fn) => { fixture.lockSubs.push(fn); return () => {}; }; export const isMobileShell = () => true;',
-  'alert-sound': 'export const notifyTerminalEvent = () => Promise.resolve(null);',
+  'alert-sound': 'export const notifyTerminalEvent = () => Promise.resolve(null); export const stopAlertSoundFor = () => {};',
 };
 
 let bundled = null;
@@ -171,6 +171,8 @@ test('cancelar a autorização de uma mudança encerra o pedido: ele não volta 
   for (let round = 0; round < 4; round += 1) await poll();
   assert.equal(fixture.prompts.filter((prompt) => prompt.startsWith('computer_change')).length, asked.length, 'depois de cancelar, nenhuma varredura pede de novo');
   assert.equal(fixture.calls.some((call) => call.cmd === 'pty_presentation'), false);
+  // A página volta ao nome que o computador tem, sem recarregar, COR-4.
+  assert.equal(runtime.getSession('s_beta').name, 'beta', 'o nome recusado sai da tela');
   // Um gesto novo pede de novo, e autorizado chega ao computador.
   fixture.answer = () => true;
   runtime.renameSession('s_beta', 'beta de novo'); await settle();

@@ -53,14 +53,41 @@ function summedMetrics(terminals) {
   let available = false;
   let cpu = null;
   let memory = null;
+  let cores = null;
   for (const terminal of terminals) {
     const activity = terminal.activity;
     if (!activity?.available) continue;
     available = true;
     if (activity.cpu != null) cpu = (cpu ?? 0) + activity.cpu;
     if (activity.memory > 0) memory = (memory ?? 0) + activity.memory;
+    // Os terminais de uma sessão são do mesmo computador.
+    if (cores == null && activity.cores > 0) cores = activity.cores;
   }
-  return { available, cpu, memory };
+  return { available, cpu, memory, cores };
+}
+
+// Dica do CPU e da memória do card, COR-5: o total em núcleos, que mostra o
+// processo preso num núcleo que a porcentagem da máquina esconde, e, com
+// várias abas, uma linha por aba com o que ela pesa.
+export function metricsBreakdown(session, { title = (terminal) => terminal.id, cpu, cores, memory, labels }) {
+  const lines = [];
+  const summary = sessionSummary(session);
+  if (summary.metrics.available && summary.metrics.cpu != null) {
+    const shown = cpu(summary.metrics.cpu, summary.metrics.cores);
+    lines.push(summary.metrics.cores > 0 ? `${labels.cpu} ${shown}, ${cores(summary.metrics.cpu)}` : `${labels.cpu} ${shown}`);
+  }
+  const terminals = sessionTerminals(session);
+  if (terminals.length > 1) {
+    for (const terminal of terminals) {
+      const activity = terminal.activity;
+      if (!activity?.available) continue;
+      const parts = [];
+      if (activity.cpu != null) parts.push(`${labels.cpu} ${cpu(activity.cpu, activity.cores)}`);
+      if (activity.memory > 0) parts.push(`${labels.memory} ${memory(activity.memory)}`);
+      if (parts.length) lines.push(`${title(terminal)}: ${parts.join(', ')}`);
+    }
+  }
+  return lines.join('\n');
 }
 
 export function sessionSummary(session) {

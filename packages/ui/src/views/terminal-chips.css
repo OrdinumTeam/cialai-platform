@@ -4,8 +4,9 @@
    aprovado. Entra por Terminais.css, antes das regras de la: as classes daqui
    sao todas novas e nao disputam peso com as do card.
 
-   O chip e um botao de verdade: icone do agente e, no canto, a bolinha de
-   estado. A bolinha usa os tons semanticos; o trabalho usa o tom da sessao.
+   O chip e um botao de verdade: icone do agente e a marca de estado, pela
+   ABA-17 da 0.8.1. A forma diz o estado e a cor e sempre a da sessao: o arco
+   corre pela borda no trabalho; exclamacao, check e x ficam parados no canto.
    No celular o alvo de toque cresce por um pseudo-elemento ate 44 px, sem
    mudar o desenho. */
 
@@ -32,13 +33,7 @@
 .terminal-chip:focus-visible{outline:none;box-shadow:0 0 0 3px var(--mac-accent-ring)}
 .terminal-chip.is-active{background:color-mix(in srgb,var(--session-accent,var(--mac-accent)) 18%,transparent);color:var(--session-accent-text,var(--mac-accent-text));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--session-accent,var(--mac-accent)) 45%,transparent)}
 .terminal-chip.is-active:focus-visible{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--session-accent,var(--mac-accent)) 45%,transparent),0 0 0 3px var(--mac-accent-ring)}
-.terminal-chip__badge{position:absolute;top:-2px;right:-2px;width:9px;height:9px;border-radius:50%;box-shadow:0 0 0 2px var(--terminal-chip-ring);pointer-events:none}
-.terminal-chip__badge--ok{background:var(--mac-ok)}
-.terminal-chip__badge--warn{background:var(--mac-warn)}
-.terminal-chip__badge--bad{background:var(--mac-bad)}
-.terminal-chip__badge--accent{background:var(--session-accent,var(--terminais-accent,var(--mac-accent)))}
-.terminal-chip__badge.is-pulse{animation:macPulse 1.6s ease-in-out infinite}
-.terminal-chip__badge.is-breath{animation:macBreathe 1.8s ease-in-out infinite}
+.terminal-chip__badge{position:absolute;top:-4px;right:-4px;border-radius:50%;background:var(--terminal-chip-ring);pointer-events:none}
 .terminal-chips__more{display:inline-flex;align-items:center;flex:0 0 auto;height:24px;padding:0 7px;border-radius:8px;background:var(--mac-surface-3,var(--mac-surface-2));font-size:11px;font-weight:500;color:var(--mac-label-3);font-variant-numeric:tabular-nums}
 /* Card recolhido: os chips descem para uma linha propria, sob o nome. */
 .terminais-card.is-collapsed .terminal-chips{margin:3px 0 0}
@@ -53,10 +48,7 @@
 [data-form-factor="phone"] .terminal-chip--phone::after{content:'';position:absolute;inset:-6px -2px}
 [data-form-factor="phone"] .terminal-chip--phone:active{background:var(--session-accent-soft,var(--phone-primary-soft));color:var(--phone-text)}
 [data-form-factor="phone"] .terminal-chip--phone:focus-visible{box-shadow:0 0 0 2px var(--session-accent-ring,var(--mac-accent-ring))}
-[data-form-factor="phone"] .terminal-chip--phone .terminal-chip__badge{width:10px;height:10px}
-[data-form-factor="phone"] .terminal-chip--phone .terminal-chip__badge--ok{background:var(--phone-success)}
-[data-form-factor="phone"] .terminal-chip--phone .terminal-chip__badge--warn{background:var(--phone-warning)}
-[data-form-factor="phone"] .terminal-chip--phone .terminal-chip__badge--bad{background:var(--phone-danger)}
+[data-form-factor="phone"] .terminal-chip--phone .terminal-chip__badge{width:14px;height:14px}
 [data-form-factor="phone"] .terminal-chips--phone .terminal-chips__more{height:32px;padding:0 9px;border-radius:10px;background:var(--phone-surface-muted);font-size:13px;color:var(--phone-text-3)}
 [data-form-factor="phone"] .phone-session__who{display:flex;align-items:center;gap:6px;min-width:0;padding-left:18px;font-size:13px;line-height:18px;color:var(--phone-text-3)}
 [data-form-factor="phone"] .phone-session__who span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -79,22 +71,32 @@
 [data-form-factor="phone"] .phone-tab.is-active .terminal-glyph{color:var(--session-accent-text)}
 [data-form-factor="phone"] :is(.phone-tab,.phone-tabs__add):active{background:var(--session-accent-soft,var(--phone-primary-soft))}
 [data-form-factor="phone"] :is(.phone-tab,.phone-tabs__add):focus-visible{outline:none;box-shadow:0 0 0 2px var(--session-accent-ring,var(--mac-accent-ring))}
-[data-form-factor="phone"] .phone-tab__dot{flex:0 0 auto;width:9px;height:9px;border-radius:50%}
-[data-form-factor="phone"] .phone-tab__dot--ok{background:var(--phone-success)}
-[data-form-factor="phone"] .phone-tab__dot--warn{background:var(--phone-warning);box-shadow:0 0 0 3px var(--phone-warning-soft)}
-[data-form-factor="phone"] .phone-tab__dot--bad{background:var(--phone-danger)}
-[data-form-factor="phone"] .phone-tab__dot--accent{background:var(--session-accent)}
-[data-form-factor="phone"] .phone-tab__dot.is-pulse{animation:macPulse 1.6s ease-in-out infinite}
-[data-form-factor="phone"] .phone-tab .terminais-activity.phone-tab__bars{width:13px;height:12px}
-[data-form-factor="phone"] .phone-tab .terminais-activity.phone-tab__bars i{width:3px;background:var(--session-accent)}
+[data-form-factor="phone"] .phone-tab__mark{width:13px;height:13px}
 [data-form-factor="phone"] .phone-tabs__caption{flex:none;margin:-2px 0;padding:0;font-size:11px;line-height:14px;text-align:center;color:var(--phone-text-3)}
 [data-form-factor="phone"] .phone-settings{display:flex;flex-direction:column;gap:4px;min-width:min(320px,70vw)}
 [data-form-factor="phone"] .phone-tab-agents{margin:4px 0 8px}
 
+/* ── marca de estado, ABA-17 ─────────────────────────────────────────── */
+/* Vale no chip, na aba da faixa e na pilula do celular. O arco e um anel da
+   borda de quem o contem: um quadrado maior gira por dentro com um gradiente
+   conico, e a mascara deixa ver so o anel. Gira por transform, sem pintar a
+   cada quadro e sem depender de @property. */
+.terminal-arc{position:absolute;inset:0;border-radius:inherit;padding:1.6px;overflow:hidden;pointer-events:none;
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;
+          mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.terminal-arc::before{content:'';position:absolute;left:50%;top:50%;width:150%;aspect-ratio:1;transform:translate(-50%,-50%);
+  background:conic-gradient(from 0deg,transparent 0 58%,var(--session-accent,var(--mac-accent)) 100%);
+  animation:terminalArc 1.4s linear infinite}
+@keyframes terminalArc{to{transform:translate(-50%,-50%) rotate(360deg)}}
+.terminal-mark{display:inline-flex;flex:0 0 auto;width:12px;height:12px;color:var(--session-accent,var(--mac-accent))}
+.terminal-mark svg{display:block;width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round}
+
+/* Movimento reduzido: o arco vira um contorno parado. As outras marcas ja
+   sao paradas, entao os estados seguem diferentes sem movimento. */
 @media (prefers-reduced-motion:reduce){
-  .terminal-chip__badge.is-pulse,.terminal-chip__badge.is-breath,[data-form-factor="phone"] .phone-tab__dot.is-pulse{animation:none}
+  .terminal-arc::before{animation:none;background:var(--session-accent,var(--mac-accent));opacity:.6}
 }
-[data-motion="none"] :is(.terminal-chip__badge,.phone-tab__dot){animation:none}
+[data-motion="none"] .terminal-arc::before{animation:none;background:var(--session-accent,var(--mac-accent));opacity:.6}
 
 /* Engrenagem das preferencias na lista do celular: botao discreto ao lado dos
    dois rosas, como no prototipo, porque abre ajuste e nao cria nada. */

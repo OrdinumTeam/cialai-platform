@@ -51,18 +51,28 @@ pub fn set_preferences(
     prefs: State<'_, PrefsState>,
     mut next: Preferences,
 ) -> Result<Preferences, String> {
-    let previous = prefs.get();
-    let previous_backdrop = previous.window.backdrop().to_string();
-    // O bloco da Barra de IA so muda pelos comandos `notch_*`: o dialogo de
-    // Preferencias monta o objeto do zero e o zeraria.
-    next.notch = previous.notch;
-    // O mesmo vale para o perfil ativo de cada agente: ele so muda por
-    // `agent_profile_select`.
-    next.agents = previous.agents;
-    // A versao do bloco de rede e so do Rust. Sem ela, desligar a aprovacao
-    // por codigo gravaria um arquivo que a proxima abertura religaria.
-    next.network_revision = previous.network_revision;
-    next.save(&app)?;
+    // Leitura, copia dos blocos que so o Rust muda e gravacao com a trava
+    // segura do comeco ao fim: um som escolhido enquanto a pessoa salva nao
+    // se perde, ABA-15.
+    let previous_backdrop = prefs.update(|current| {
+        let previous_backdrop = current.window.backdrop().to_string();
+        // O bloco da Barra de IA so muda pelos comandos `notch_*`: o dialogo
+        // de Preferencias monta o objeto do zero e o zeraria.
+        next.notch = current.notch.clone();
+        // O mesmo vale para o perfil ativo de cada agente: ele so muda por
+        // `agent_profile_select`.
+        next.agents = current.agents.clone();
+        // O som proprio de cada aviso so muda por `alert_sound_choose` e
+        // `alert_sound_reset`: a pagina nunca aponta um arquivo, ABA-15.
+        next.alerts.files = current.alerts.files.clone();
+        // A versao do bloco de rede e so do Rust. Sem ela, desligar a
+        // aprovacao por codigo gravaria um arquivo que a proxima abertura
+        // religaria.
+        next.network_revision = current.network_revision;
+        next.save(&app)?;
+        *current = next.clone();
+        Ok(previous_backdrop)
+    })?;
     if let Some(browsers) = app.try_state::<BrowserManager>() {
         browsers.set_chromium_path(next.dev_browser.chromium_path.clone());
     }
@@ -73,8 +83,8 @@ pub fn set_preferences(
     }
     if let Some(awake) = app.try_state::<Awake>() {
         awake.set_enabled(next.network.keep_awake_while_paired);
+        awake.set_agent_enabled(next.network.keep_awake_while_agent_works);
     }
-    prefs.set(next.clone());
     Ok(next)
 }
 
@@ -290,9 +300,16 @@ pub fn pty_spawn(
 
 /// Medicoes reais de cada sessao viva: CPU e memoria da arvore de processos,
 /// processo em primeiro plano, agente reconhecido e diretorio atual do shell.
+///
+/// A mesma amostra avisa a vigilia quando algum agente local esta ocupado,
+/// pela decisao 085.
 #[tauri::command(async)]
-pub fn pty_metrics(terminals: State<'_, TerminalManager>) -> Vec<SessionMetrics> {
-    terminals.metrics()
+pub fn pty_metrics(app: AppHandle, terminals: State<'_, TerminalManager>) -> Vec<SessionMetrics> {
+    let metrics = terminals.metrics();
+    if let Some(awake) = app.try_state::<Awake>() {
+        awake.agents_busy(crate::workspace::terminal::any_agent_busy(&metrics));
+    }
+    metrics
 }
 
 /// Texto digitado ou colado. Com `binary`, cada char e um byte, para os

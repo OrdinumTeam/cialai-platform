@@ -397,13 +397,13 @@ async function renderMulti(session, { touch = false, selected = false, collapsed
 }
 
 // Um terminal da sessão `multi`, no formato que o runtime guarda.
-function tab(id, { agent = null, turn = null, cpu = 2, memory = 64 * 1048576, title = '', customTitle = false, status = 'running', attention = null, exitCode = null } = {}) {
+function tab(id, { agent = null, turn = null, cpu = 2, cores = 1, memory = 64 * 1048576, title = '', customTitle = false, status = 'running', attention = null, exitCode = null } = {}) {
   const foreground = agent ? { pid: 1, agent, command: agent.toLowerCase(), stopped: false, cwd: CWD } : null;
   return {
     id, sessionId: 'multi', status, exitCode, cwd: CWD, title, customTitle, attention,
     agentTurn: turn ? { state: turn } : null, jobStartedAt: null, lastOutputAt: 0, outputAgeMs: null,
     metricsAt: null, evidenceSince: null, spawnToken: null,
-    activity: { available: true, cpu, memory, agent, foreground, shellCwd: CWD },
+    activity: { available: true, cpu, cores, memory, agent, foreground, shellCwd: CWD },
   };
 }
 function multiSession(terminals, activeTerminalId = terminals[0].id, extra = {}) {
@@ -437,9 +437,11 @@ test('com várias abas o card mostra o estado da mais urgente, qual aba é e um 
   assert.match(labels[0], /^Abas na sessão, /);
   assert.match(labels[1], /^Revisão do protocolo, Aguardando você/);
   assert.match(labels[2], /^projeto, /, 'o terminal sem agente leva o nome da pasta');
-  assert.match(html, /terminal-chip__badge--warn is-pulse/, 'a aprovação pulsa');
-  assert.match(html, /terminal-chip__badge--accent is-breath/, 'o trabalho respira no tom da sessão');
+  assert.match(html, /terminal-mark terminal-mark--exclaim terminal-chip__badge/, 'a aprovação mostra a exclamação, ABA-17');
+  assert.match(html, /class="terminal-arc"/, 'o trabalho mostra o arco na borda do chip');
+  assert.doesNotMatch(html, /is-pulse|is-breath|badge--(warn|ok|bad|accent)/, 'nenhum estado troca a cor nem pisca');
   assert.match(html, /<em>CPU<\/em> 36%/, 'CPU soma as abas');
+  assert.match(html, /terminais-card__metrics" title="CPU 36%, 0,4 núcleo\nAbas na sessão: CPU 30%, Mem 512 MB\nRevisão do protocolo: CPU 5,0%, Mem 256 MB/, 'a dica diz de qual aba vem o peso, COR-5');
   assert.match(html, /<em>Mem<\/em> 800 MB/, 'memória soma as abas');
   assert.doesNotMatch(html, /terminais-card__running-row|terminais-card__agent-row|terminais-card__close/);
   assert.match(html, /role="group" aria-label="Terminais de cialai-platform"/);

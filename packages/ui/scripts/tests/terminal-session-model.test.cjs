@@ -54,14 +54,14 @@ test('o resumo aponta o terminal mais urgente e soma CPU e memoria medidas', asy
   assert.equal(summary.terminal, asking);
   assert.equal(summary.state, 'approval');
   assert.equal(summary.count, 3);
-  assert.deepEqual(summary.metrics, { available: true, cpu: 3.5, memory: 100 });
+  assert.deepEqual(summary.metrics, { available: true, cpu: 3.5, memory: 100, cores: null }, 'sem o número de núcleos, o card mostra núcleos, COR-5');
   // Ativo ausente cai na primeira aba; objeto sem lista e a propria sessao.
   assert.equal(activeTerminal({ terminals: [quiet, asking], activeTerminalId: 'sumiu' }), quiet);
   const flat = { id: 'plano', status: 'running' };
   assert.equal(activeTerminal(flat), flat);
   assert.deepEqual(sessionTerminals(flat), [flat]);
   assert.equal(sessionSummary(flat).terminal, flat);
-  assert.deepEqual(sessionSummary({ terminals: [{ id: 'a', activity: null }] }).metrics, { available: false, cpu: null, memory: null });
+  assert.deepEqual(sessionSummary({ terminals: [{ id: 'a', activity: null }] }).metrics, { available: false, cpu: null, memory: null, cores: null });
 });
 
 test('a resposta entregue vista deixa de ser nova so para o mesmo turno', async () => {

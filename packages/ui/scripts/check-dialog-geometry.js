@@ -58,11 +58,14 @@ function medirPapel(tamanho, onde) {
   return paper;
 }
 
+// O Esc vai ao papel, que sobe pelo portal ate o React. Mandado ao documento
+// ele nunca fechava, e ate a 0.8.0 o pareamento era medido em cima das
+// Preferencias ainda abertas sem ninguem perceber, porque as duas eram md.
 async function fechar() {
   const paper = document.querySelector('.MuiDialog-paper');
   if (!paper) return;
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  await until(() => !document.querySelector('.MuiDialog-paper'), 'fechar dialogo').catch(() => {});
+  paper.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await until(() => !document.querySelector('.MuiDialog-paper'), 'fechar dialogo');
 }
 
 async function main() {
@@ -74,12 +77,20 @@ async function main() {
   const contas = document.querySelectorAll('.notch-prefs__profile').length;
   assert(contas === 12, `a medicao precisa das 12 contas do cenario, vieram ${contas}`);
 
+  // Desde a 0.8.1 Preferencias e grande, de altura fixa e em abas, ABA-21:
+  // o papel nao pula ao trocar de aba, e quem rola e o painel da aba.
   await assentar('.MuiDialog-paper', 'Preferencias');
-  const paper = medirPapel('md', 'Preferencias');
+  const paper = medirPapel('lg', 'Preferencias');
+  assert(paper.getAttribute('data-modal-height') === 'fixed', 'Preferencias: o papel deveria ter altura fixa');
+  const tetoFixo = Math.min(TETO, window.innerHeight - FOLGA_Y);
+  assert(Math.abs(paper.getBoundingClientRect().height - tetoFixo) <= 1, `Preferencias: altura ${Math.round(paper.getBoundingClientRect().height)}px, esperada ${Math.round(tetoFixo)}px`);
   const corpo = paper.querySelector('.MuiDialogContent-root');
   assert(corpo, 'Preferencias: sem corpo de dialogo');
-  assert(corpo.scrollHeight > corpo.clientHeight, 'Preferencias: com 12 contas o corpo deveria rolar por dentro');
   assert(getComputedStyle(corpo).containerType === 'inline-size', 'o corpo da folha precisa ser contêiner de consulta');
+  const aba = [...paper.querySelectorAll('.mac-prefs__body')].find((painel) => !painel.hidden);
+  assert(aba, 'Preferencias: sem painel de aba visivel');
+  assert(aba.scrollHeight > aba.clientHeight, 'Preferencias: com 12 contas o painel da aba deveria rolar por dentro');
+  assert(corpo.scrollHeight <= corpo.clientHeight + 1, 'Preferencias: quem rola e o painel da aba, nao o corpo');
 
   // As secoes medem a folha, e nao a janela. O gatilho e a largura do corpo do
   // dialogo; a largura da janela nao tem nada a ver com isso. Ancorar aqui e o
@@ -108,6 +119,7 @@ async function main() {
   window.dispatchEvent(new CustomEvent('cialai:pair-device'));
   await until(() => document.querySelector('.mac-pair'), 'folha de pareamento');
   await assentar('.MuiDialog-paper', 'Pareamento');
+  assert(document.querySelectorAll('.MuiDialog-paper').length === 1, 'Pareamento: outra folha continua aberta');
   const folhaPar = medirPapel('md', 'Pareamento').querySelector('.MuiDialogContent-root');
   const grade = getComputedStyle(document.querySelector('.mac-pair')).gridTemplateColumns;
   if (folhaPar.getBoundingClientRect().width > 620) {
@@ -136,7 +148,7 @@ async function main() {
   assert(Math.abs(sem.width - LARGURA.md) <= 1, `sem emotion: papel com ${Math.round(sem.width)}px de largura`);
   assert(sem.top >= -1 && sem.bottom <= window.innerHeight + 1 && sem.left >= -1, `sem emotion: folha fora da janela, topo ${Math.round(sem.top)} esquerda ${Math.round(sem.left)}`);
 
-  document.title = `PASS: Cialai dialog geometry at ${window.innerWidth}x${window.innerHeight}, ${contas} accounts in a ${LARGURA.md}px sheet, body scrolls inside, sections measure the sheet, and it survives losing the runtime styles`;
+  document.title = `PASS: Cialai dialog geometry at ${window.innerWidth}x${window.innerHeight}, ${contas} accounts in a ${LARGURA.lg}px tabbed sheet of fixed height, the tab panel scrolls inside, sections measure the sheet, and it survives losing the runtime styles`;
 }
 
 main().catch((error) => {

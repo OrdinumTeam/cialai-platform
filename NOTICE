@@ -107,3 +107,10 @@ and the Tor bundle license texts cover the separately bundled native programs.
 Broto installer and updater include aead.dev/minisign v0.3.0, MIT,
 Copyright 2021 Andreas Auernhammer. The license text ships in
 licenses/minisign-MIT.txt. https://github.com/aead/minisign/tree/v0.3.0
+
+The desktop app includes Symphonia 0.5.5, MPL-2.0, Copyright the Project
+Symphonia Developers. It decodes the sound file a person picks for an alert;
+only the WAV, AIFF, PCM, FLAC, MP3, Ogg and Vorbis parts are built in. The
+unmodified source of each Symphonia crate is at
+https://github.com/pdeljanov/Symphonia/tree/v0.5.5 and the license text at
+https://www.mozilla.org/MPL/2.0/

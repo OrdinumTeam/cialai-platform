@@ -150,6 +150,8 @@ pub struct NetworkPreferences {
     pub desktop_name: String,
     pub require_approval: bool,
     pub keep_awake_while_paired: bool,
+    /// Vigília com agente trabalhando num terminal local, decisão 085.
+    pub keep_awake_while_agent_works: bool,
 }
 
 impl Default for NetworkPreferences {
@@ -172,6 +174,7 @@ struct StoredNetworkPreferences {
     desktop_name: Option<String>,
     require_approval: bool,
     keep_awake_while_paired: bool,
+    keep_awake_while_agent_works: bool,
 }
 
 impl Default for StoredNetworkPreferences {
@@ -180,6 +183,9 @@ impl Default for StoredNetworkPreferences {
             desktop_name: None,
             require_approval: true,
             keep_awake_while_paired: false,
+            // Ligada: so vale com um agente de fato trabalhando, e a tela e a
+            // tampa seguem com a politica do sistema. Decisao 085.
+            keep_awake_while_agent_works: true,
         }
     }
 }
@@ -191,6 +197,7 @@ impl From<StoredNetworkPreferences> for NetworkPreferences {
                 .unwrap_or_else(computer_name),
             require_approval: stored.require_approval,
             keep_awake_while_paired: stored.keep_awake_while_paired,
+            keep_awake_while_agent_works: stored.keep_awake_while_agent_works,
         }
     }
 }
@@ -200,8 +207,9 @@ pub const ALERT_VOLUME_MAX: u8 = 100;
 const DEFAULT_ALERT_VOLUME: u8 = 70;
 
 /// Aviso sonoro dos terminais. A pagina decide quando tocar e gera o som; o
-/// Rust so guarda a escolha. `sound` e o interruptor geral e os tres seguintes
-/// ligam cada tipo. Tudo nasce ligado, com volume 70.
+/// Rust so guarda a escolha. `sound` e o interruptor geral e os sete seguintes
+/// ligam cada tipo. Os tres da 0.8.0 nascem ligados e os quatro da 0.8.1,
+/// pela ABA-14, nascem desligados. Volume 70.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", from = "StoredAlertsPreferences")]
 pub struct AlertsPreferences {
@@ -212,8 +220,21 @@ pub struct AlertsPreferences {
     pub delivered: bool,
     /// Erro ou saida com codigo diferente de zero.
     pub error: bool,
+    /// Agente que sai da espera ou da entrega e volta a trabalhar.
+    pub working: bool,
+    /// Sino do terminal.
+    pub bell: bool,
+    /// Aviso que o programa manda pelo OSC.
+    pub notify: bool,
+    /// Terminal em uso que cai e nao volta em 5 s.
+    pub disconnected: bool,
     /// De 0 a [`ALERT_VOLUME_MAX`], por cima do volume do sistema.
     pub volume: u8,
+    /// Som proprio por acontecimento, ABA-15. Chave presente toca o arquivo
+    /// guardado; ausente toca o som do Cialai. So muda pelos comandos
+    /// `alert_sound_*`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub files: std::collections::BTreeMap<String, crate::alert_sounds::AlertSoundFile>,
 }
 
 impl Default for AlertsPreferences {
@@ -229,7 +250,12 @@ struct StoredAlertsPreferences {
     approval: bool,
     delivered: bool,
     error: bool,
+    working: bool,
+    bell: bool,
+    notify: bool,
+    disconnected: bool,
     volume: f64,
+    files: Option<serde_json::Value>,
 }
 
 impl Default for StoredAlertsPreferences {
@@ -239,7 +265,12 @@ impl Default for StoredAlertsPreferences {
             approval: true,
             delivered: true,
             error: true,
+            working: false,
+            bell: false,
+            notify: false,
+            disconnected: false,
             volume: f64::from(DEFAULT_ALERT_VOLUME),
+            files: None,
         }
     }
 }
@@ -251,7 +282,12 @@ impl From<StoredAlertsPreferences> for AlertsPreferences {
             approval: stored.approval,
             delivered: stored.delivered,
             error: stored.error,
+            working: stored.working,
+            bell: stored.bell,
+            notify: stored.notify,
+            disconnected: stored.disconnected,
             volume: clean_alert_volume(stored.volume),
+            files: crate::alert_sounds::clean_files(stored.files.as_ref()),
         }
     }
 }
@@ -410,12 +446,76 @@ impl PrefsState {
             *guard = preferences;
         }
     }
+
+    /// Le, muda e grava com a trava segura do comeco ao fim, para dois
+    /// comandos que gravam ao mesmo tempo nao apagarem um ao outro. Nada
+    /// dentro de `change` pode chamar `get` ou `set`: a trava nao e
+    /// reentrante.
+    pub fn update<R>(
+        &self,
+        change: impl FnOnce(&mut Preferences) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let mut guard = self
+            .0
+            .lock()
+            .map_err(|_| "preferencias indisponiveis".to_string())?;
+        let mut next = guard.clone();
+        let result = change(&mut next)?;
+        *guard = next;
+        Ok(result)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    /// Dois comandos gravando ao mesmo tempo: cada `update` parte do que o
+    /// outro deixou, e um erro no meio nao muda nada, ABA-15.
+    #[test]
+    fn update_keeps_concurrent_changes_and_rolls_back_on_error() {
+        let state = PrefsState::new(Preferences::default());
+        let threads: Vec<_> = crate::alert_sounds::ALERT_KEYS
+            .iter()
+            .map(|key| {
+                let state = state.clone();
+                let key = key.to_string();
+                std::thread::spawn(move || {
+                    state
+                        .update(|next| {
+                            next.alerts.files.insert(
+                                key,
+                                crate::alert_sounds::AlertSoundFile {
+                                    name: "som.wav".into(),
+                                    duration_ms: 500,
+                                },
+                            );
+                            Ok(())
+                        })
+                        .unwrap();
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert_eq!(
+            state.get().alerts.files.len(),
+            7,
+            "nenhuma escolha se perdeu"
+        );
+        let failed: Result<(), String> = state.update(|next| {
+            next.alerts.files.clear();
+            Err("disco cheio".into())
+        });
+        assert!(failed.is_err());
+        assert_eq!(
+            state.get().alerts.files.len(),
+            7,
+            "o erro nao muda o estado"
+        );
+    }
 
     /// O bloco de contas nasce vazio, que e nao interferir, e sobrevive a um
     /// arquivo antigo que nao o tinha.
@@ -589,13 +689,34 @@ mod tests {
                 approval: true,
                 delivered: true,
                 error: true,
+                working: false,
+                bell: false,
+                notify: false,
+                disconnected: false,
                 volume: 70,
+                files: Default::default(),
             }
         );
         assert_eq!(
             serde_json::to_value(Preferences::default()).unwrap()["alerts"],
-            json!({"sound": true, "approval": true, "delivered": true, "error": true, "volume": 70})
+            json!({"sound": true, "approval": true, "delivered": true, "error": true, "working": false, "bell": false, "notify": false, "disconnected": false, "volume": 70})
         );
+        // Arquivo da 0.8.0, sem os quatro novos: ficam desligados, ABA-14.
+        let old: Preferences = serde_json::from_value(
+            json!({"alerts": {"sound": true, "approval": true, "delivered": true, "error": true, "volume": 40}}),
+        )
+        .unwrap();
+        assert!(
+            !old.alerts.working
+                && !old.alerts.bell
+                && !old.alerts.notify
+                && !old.alerts.disconnected
+        );
+        assert_eq!(old.alerts.volume, 40);
+        let on: Preferences =
+            serde_json::from_value(json!({"alerts": {"working": true, "disconnected": true}}))
+                .unwrap();
+        assert!(on.alerts.working && on.alerts.disconnected && !on.alerts.bell);
         // Arquivo antigo, sem o bloco, abre com o padrao.
         assert_eq!(
             Preferences::parse(r#"{"appearance":"dark"}"#).alerts,
@@ -681,6 +802,7 @@ mod tests {
                 desktop_name: "Mac do Estúdio".into(),
                 require_approval: true,
                 keep_awake_while_paired: true,
+                keep_awake_while_agent_works: true,
             }
         );
         let saved = serde_json::to_value(&prefs).unwrap();
@@ -692,7 +814,7 @@ mod tests {
         }
         assert_eq!(
             saved["network"],
-            json!({"desktopName": "Mac do Estúdio", "requireApproval": true, "keepAwakeWhilePaired": true})
+            json!({"desktopName": "Mac do Estúdio", "requireApproval": true, "keepAwakeWhilePaired": true, "keepAwakeWhileAgentWorks": true})
         );
         assert_eq!(Preferences::parse(&saved.to_string()), prefs);
     }
@@ -712,7 +834,15 @@ mod tests {
             assert_eq!(prefs.network.desktop_name, name);
             assert!(prefs.network.require_approval);
             assert!(!prefs.network.keep_awake_while_paired);
+            assert!(
+                prefs.network.keep_awake_while_agent_works,
+                "a vigilia com agente nasce ligada, decisao 085"
+            );
         }
+        let off: Preferences =
+            serde_json::from_value(json!({"network": {"keepAwakeWhileAgentWorks": false}}))
+                .unwrap();
+        assert!(!off.network.keep_awake_while_agent_works);
         assert_eq!(Preferences::parse("{").network.desktop_name, name);
     }
 

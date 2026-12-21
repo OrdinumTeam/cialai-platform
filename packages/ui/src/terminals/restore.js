@@ -28,22 +28,45 @@ export function restoredNotice(updatedAtMs, now = Date.now()) {
   return `\x1b[2m${text}\x1b[0m\r\n`;
 }
 
-// A volta ao estado padrao que o Rust poe no fim do historico termina
-// descendo ao pe da tela e quebrando a linha, para a linha seguinte nao cobrir
-// nada. Num historico curto isso abre um vao entre a ultima saida e o aviso,
-// e a quebra no pe empurra linhas para fora da vista. O replay tira essa
-// descida do fim e poe o cursor logo abaixo da ultima linha com algo
-// desenhado, que tambem nao cobre nada.
+// A volta ao estado padrao que o Rust grava termina descendo ao pe da tela e
+// quebrando a linha, para a linha seguinte nao cobrir nada. Ela aparece no fim
+// do historico e tambem no meio, antes da marca de Shell reaberto, cada vez
+// que o shell daquela aba volta. Num historico curto cada descida abre um vao,
+// e a quebra no pe empurra linhas para fora da vista: na segunda restauracao a
+// tela abria quase vazia, pela COR-2 da 0.8.1. O replay corta o historico em
+// cada descida e, no lugar dela, poe o cursor logo abaixo da ultima linha com
+// algo desenhado, que tambem nao cobre nada.
+//
+// So conta a descida precedida do fim comum as duas variantes da volta, com
+// e sem o Windows: ligar a quebra automatica e limpar o estilo. Uma descida
+// solta na saida de um programa fica intacta.
+const RESET_END = [0x1b, 0x5b, 0x3f, 0x37, 0x68, 0x1b, 0x5b, 0x30, 0x6d];
 const TAIL_JUMP = [0x1b, 0x5b, 0x39, 0x39, 0x39, 0x42, 0x0d, 0x0a];
+const RESET_JUMP = [...RESET_END, ...TAIL_JUMP];
 
-// Os bytes do historico sem a descida final, ou null quando ela nao esta la.
-export function withoutTailJump(bytes) {
-  const start = bytes.length - TAIL_JUMP.length;
-  if (start < 0) return null;
-  for (let index = 0; index < TAIL_JUMP.length; index += 1) {
-    if (bytes[start + index] !== TAIL_JUMP[index]) return null;
+function matchesAt(bytes, start, pattern) {
+  if (start < 0 || start + pattern.length > bytes.length) return false;
+  for (let index = 0; index < pattern.length; index += 1) {
+    if (bytes[start + index] !== pattern[index]) return false;
   }
-  return bytes.subarray(0, start);
+  return true;
+}
+
+// Os pedacos do historico entre as descidas da volta ao estado padrao, sem
+// elas. Sem descida nenhuma, o historico inteiro num pedaco so. Um historico
+// que termina na volta deixa um ultimo pedaco vazio.
+export function historyPieces(bytes) {
+  const pieces = [];
+  let from = 0;
+  for (let index = 0; index + RESET_JUMP.length <= bytes.length; index += 1) {
+    if (bytes[index] !== 0x1b || !matchesAt(bytes, index, RESET_JUMP)) continue;
+    const jump = index + RESET_END.length;
+    pieces.push(bytes.subarray(from, jump));
+    from = jump + TAIL_JUMP.length;
+    index = from - 1;
+  }
+  pieces.push(bytes.subarray(from));
+  return pieces;
 }
 
 // Sequencia que leva o cursor ao inicio da linha seguinte a ultima linha da

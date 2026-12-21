@@ -51,7 +51,7 @@ export const NETWORK_READY_MS = 90000;
 export const NETWORK_PROBLEM_MS = 20000;
 export const NETWORK_READY_STATES = Object.freeze(['pairable', 'accessible']);
 // Únicos campos de rede nas preferências: nenhum servidor, usuário ou chave.
-export const NETWORK_FIELDS = Object.freeze(['desktopName', 'keepAwakeWhilePaired', 'requireApproval']);
+export const NETWORK_FIELDS = Object.freeze(['desktopName', 'keepAwakeWhileAgentWorks', 'keepAwakeWhilePaired', 'requireApproval']);
 export const PAIR_QR_PREFIX = 'CIALAI2.';
 export const PAIR_QR_MS = 20000;
 const PAIR_QR_PAYLOAD = new RegExp(`^${PAIR_QR_PREFIX.replace('.', '\\.')}[A-Za-z0-9_-]+$`);

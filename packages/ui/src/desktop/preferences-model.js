@@ -42,6 +42,7 @@ export const DEFAULT_PREFERENCES = Object.freeze({
     desktopName: null,
     requireApproval: true,
     keepAwakeWhilePaired: false,
+    keepAwakeWhileAgentWorks: true,
   }),
   notch: DEFAULT_NOTCH_PREFERENCES,
   // Som de aviso dos terminais, decisão 084. Mesmo bloco `alerts` do Rust;
@@ -227,4 +228,24 @@ export function addUniquePath(paths, path) {
 
 export function removePath(paths, path) {
   return strings(paths).filter((item) => item !== path);
+}
+
+// As seis abas da folha, pela ABA-21 da 0.8.1. A ordem e a da coluna. Os
+// atalhos que levavam a uma secao, como o da Barra de IA, abrem a aba certa.
+export const PREFERENCE_TABS = Object.freeze(['general', 'terminal', 'alerts', 'agents', 'network', 'advanced']);
+const SECTION_TABS = Object.freeze({ alerts: 'alerts', notch: 'agents', agents: 'agents', skill: 'agents', network: 'network' });
+export function preferenceTabFor(section) {
+  return SECTION_TABS[section] || PREFERENCE_TABS[0];
+}
+
+// Setas trocam de aba e Home e End vao as pontas, como num tablist do
+// sistema. Devolve a aba nova, ou null quando a tecla nao e de navegacao.
+export function nextPreferenceTab(current, key) {
+  const index = Math.max(0, PREFERENCE_TABS.indexOf(current));
+  const last = PREFERENCE_TABS.length - 1;
+  if (key === 'ArrowDown' || key === 'ArrowRight') return PREFERENCE_TABS[index === last ? 0 : index + 1];
+  if (key === 'ArrowUp' || key === 'ArrowLeft') return PREFERENCE_TABS[index === 0 ? last : index - 1];
+  if (key === 'Home') return PREFERENCE_TABS[0];
+  if (key === 'End') return PREFERENCE_TABS[last];
+  return null;
 }

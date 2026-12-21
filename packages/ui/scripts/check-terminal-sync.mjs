@@ -28,7 +28,7 @@ const mocks = {
   remote: 'export const state = () => fixture.remoteState; export const subscribeState = handler => {fixture.remoteListener=handler; return () => {};};',
   shell: 'export const isPhone = () => !fixture.desktop; export const onShellLock = () => () => {}; export const isMobileShell = () => false;',
   // O som de aviso fica de fora: os testes leem o que o runtime pediu.
-  'alert-sound': 'export const notifyTerminalEvent = (event) => { fixture.alerts.push(event); return Promise.resolve(null); };',
+  'alert-sound': 'export const notifyTerminalEvent = (event) => { fixture.alerts.push(event); return Promise.resolve(null); }; export const stopAlertSoundFor = (id) => { fixture.stopped = [...(fixture.stopped || []), id]; };',
 };
 const bundle = (entry) => build({
   entryPoints: [entry], bundle: true, write: false, format: 'iife', globalName: 'runtime',
@@ -45,7 +45,7 @@ const bundle = (entry) => build({
 const output = await bundle('src/terminals/runtime.js');
 
 function scenario({ saved = [], alive = [], desktop = true, storageEntries } = {}) {
-  let clock = 0; let timerId = 0;
+  let clock = 0; let timerId = 0; const windowListeners = {};
   const timers = new Map();
   const storageKey = desktop ? 'cialai_terminals' : 'cialai_terminals_phone';
   const initialStore = JSON.stringify({version:2, sessions:saved, selectedId:saved[0]?.id, recent:[]});
@@ -65,6 +65,8 @@ function scenario({ saved = [], alive = [], desktop = true, storageEntries } = {
     if (cmd === 'pty_spawn') { const id = Math.max(0,...this.alive.map(item=>item.id))+1; const info={id,pid:1000+id,tag:args.tag,cwd:args.cwd,cols:120,rows:32,...(args.session?{session:args.session}:{}),view:{id,cols:120,rows:32,owner:'local',leaseId:1,revision:1}}; this.alive.push(info); return {...info}; }
     if (cmd === 'pty_view_claim' || cmd === 'pty_view_renew') { const info=this.alive.find(item=>item.id===args.id); if (!info) throw new Error('exited'); info.view={id:args.id,cols:args.cols,rows:args.rows,owner:'remote',leaseId:cmd==='pty_view_claim' ? (info.view?.leaseId||0)+1 : args.leaseId,revision:(info.view?.revision||0)+1}; return {...info.view}; }
     if (cmd === 'pty_view_release') return;
+    // Como o Rust: o resize muda a medida do PTY e a da vista, sem nova revisao.
+    if (cmd === 'pty_resize') { const info=this.alive.find(item=>item.id===args.id); if (info) { info.cols=args.cols; info.rows=args.rows; if (info.view) info.view={...info.view,cols:args.cols,rows:args.rows}; } return; }
     if (cmd === 'pty_metrics') return this.metrics || [];
     if (cmd === 'ai_usage') return [];
     if (cmd === 'agent_profiles') return this.accounts || [];
@@ -79,8 +81,10 @@ function scenario({ saved = [], alive = [], desktop = true, storageEntries } = {
   const context = vm.createContext({ fixture, console, URLSearchParams, Uint8Array, ArrayBuffer, Date: FixtureDate,
     setTimeout:(fn,ms=0)=>timer(fn,ms), clearTimeout:id=>timers.delete(id),
     setInterval:(fn,ms)=>timer(fn,ms,ms), clearInterval:id=>timers.delete(id),
+    // Um quadro a cada 16 ms no relogio falso, COR-3.
+    requestAnimationFrame:fn=>timer(()=>fn(clock),16), cancelAnimationFrame:id=>timers.delete(id),
     localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)},
-    window:{location:{search:''},addEventListener(){},devicePixelRatio:1,matchMedia:()=>({addEventListener(){},removeEventListener(){}}),setInterval:(fn,ms)=>timer(fn,ms,ms),clearInterval:id=>timers.delete(id)},
+    window:{location:{search:''},addEventListener(type,fn){(windowListeners[type] ||= []).push(fn);},devicePixelRatio:1,matchMedia:()=>({addEventListener(){},removeEventListener(){}}),setInterval:(fn,ms)=>timer(fn,ms,ms),clearInterval:id=>timers.delete(id)},
     document:{hasFocus:()=>true,visibilityState:'visible',addEventListener(){},body:{appendChild(){}},createElement:()=>({isConnected:true,setAttribute(){},appendChild(child){child.parentElement=this;}})},
   });
   vm.runInContext(output.outputFiles[0].text, context);
@@ -96,7 +100,8 @@ function scenario({ saved = [], alive = [], desktop = true, storageEntries } = {
     }
     clock=until;
   }
-  return { runtime: context.runtime, fixture, advance, storage, now: () => clock, schedule: timer };
+  const fire = (type) => (windowListeners[type] || []).forEach((fn) => fn({ type }));
+  return { runtime: context.runtime, fixture, advance, storage, now: () => clock, schedule: timer, fire };
 }
 const mac = {id:1,pid:1001,tag:'mac-session',cwd:'/fixture/mac',cols:120,rows:32};
 const phone = {id:2,pid:1002,tag:'phone-session',cwd:'/fixture/phone',cols:80,rows:24};
@@ -1021,7 +1026,7 @@ test('o xterm sabe que o PTY do Windows e ConPTY, com o build do sistema', () =>
   assert.match(runtime, /windowsPty: windowsPty\(platform\(\), \{ phone: isPhone\(\) \}\)/, 'todo terminal nasce com a informacao');
   assert.match(runtime, /terminal\.deviceId = info\.deviceId \|\| null;\n\s+applyPtyMode\(terminal\);/, 'a sessao de Broto perde a informacao');
   assert.match(runtime, /function applyPtyMode\(terminal\) \{\n\s+const pty = terminal\.status === 'disconnected' && terminal\.ptyId == null \? \{\} : windowsPty\(platform\(\), \{ phone: isPhone\(\), remote: Boolean\(terminal\.deviceId\) \}\);\n(?:\s+\/\/.*\n)*\s+if \(JSON\.stringify\(terminal\.term\.options\.windowsPty \|\| \{\}\) !== JSON\.stringify\(pty\)\) terminal\.term\.options\.windowsPty = pty;/, 'so o terminal sem PTY, com o historico restaurado, deixa de abrir linhas vazias ao crescer');
-  assert.match(runtime, /function setStatus\(terminal, status\) \{\n\s+terminal\.status = status;\n\s+applyPtyMode\(terminal\);/, 'o PTY que nasce ou volta devolve o modo do ConPTY antes da primeira saida');
+  assert.match(runtime, /function setStatus\(terminal, status\) \{\n(?:\s+if \(terminal\.status === 'running' && status === 'disconnected'\) armDisconnectSound\(terminal\);\n)?\s+terminal\.status = status;\n\s+applyPtyMode\(terminal\);/, 'o PTY que nasce ou volta devolve o modo do ConPTY antes da primeira saida');
   assert.match(runtime, /terminal\.replaying = true;\n\s+applyPtyMode\(terminal\);/, 'o historico restaurado entra sem o modo do ConPTY');
 });
 
@@ -1413,6 +1418,25 @@ const shellAt = (tag, id, job) => ({id, tag, pid:1000+id, available:true, cpuPer
   foreground: job ? {pid:3000+id, name:'cargo', command:'cargo build', agent:null, stopped:false, cwd:'/fixture'} : null,
   agent:null, shellCwd:'/fixture', agentTurn:null, outputAgeMs:100});
 
+test('a janela na frente sem tecla nem clique por 180 s deixa de contar como vista, e o primeiro gesto volta, ABA-18', async () => {
+  const s = scenario({desktop:true, alive:[{...mac}]});
+  s.fixture.metrics = [agentAt(mac.tag, 1, 'busy')];
+  await s.runtime.hydrate(); await settle();
+  s.runtime.viewMounted(true);
+  s.runtime.selectSession(mac.tag);
+  s.runtime.hostTerminal(mac.tag, host());
+  await s.advance(2500);
+  const terminal = s.runtime.getTerminal(mac.tag);
+  assert.equal(s.runtime.isViewed(terminal), true, 'logo depois de abrir, a pessoa está ali');
+  s.fire('keydown');
+  await s.advance(179_000);
+  assert.equal(s.runtime.isViewed(terminal), true, 'com 179 s sem gesto ainda está à vista');
+  await s.advance(2_000);
+  assert.equal(s.runtime.isViewed(terminal), false, 'com 181 s sem gesto a pessoa saiu');
+  s.fire('pointerdown');
+  assert.equal(s.runtime.isViewed(terminal), true, 'o primeiro clique volta a contar como vista');
+});
+
 test('o som nasce na mudanca de turno de cada aba e a aba de tras da sessao a vista toca', async () => {
   const s = scenario({desktop:true, alive:[{...mac}]});
   s.fixture.metrics = [agentAt(mac.tag, 1, 'busy')];
@@ -1439,19 +1463,20 @@ test('o som nasce na mudanca de turno de cada aba e a aba de tras da sessao a vi
   await s.advance(2000);
   s.fixture.metrics = [agentAt(mac.tag, 1, 'done'), agentAt(tab, second.ptyId, 'waiting')];
   await s.advance(2000);
-  same(heard(s).slice(1), [`approval ${tab} vista`], 'pedido de aprovacao segue para a decisao com a aba a vista');
+  same(heard(s).slice(1), [`working ${tab} vista`, `approval ${tab} vista`], 'pedido de aprovacao segue para a decisao com a aba a vista');
   assert.equal(terminalState(second), 'approval');
 
-  // Do pedido de volta ao trabalho e de entregue para ocupado nao ha aviso.
+  // Do pedido e da entrega de volta ao trabalho nasce o comecou a trabalhar,
+  // ABA-14. Desligado por padrao, quem cala e a decisao, testada a parte.
   s.fixture.metrics = [agentAt(mac.tag, 1, 'busy'), agentAt(tab, second.ptyId, 'busy')];
   await s.advance(2000);
-  same(heard(s).length, 2);
+  same(heard(s).slice(3), [`working ${mac.tag} fora`, `working ${tab} vista`]);
 
   // Durante o replay do historico a mudanca chega marcada como restauracao.
   second.outputChannel.onmessage({type:'replay', offset:0, length:4});
   s.fixture.metrics = [agentAt(mac.tag, 1, 'busy'), agentAt(tab, second.ptyId, 'done')];
   await s.advance(2000);
-  same(heard(s).slice(2), [`delivered ${tab} vista restaurando`]);
+  same(heard(s).slice(5), [`delivered ${tab} vista restaurando`]);
   second.outputChannel.onmessage(new Uint8Array([104,105,104,105]));
   await settle();
 });
@@ -1471,7 +1496,7 @@ test('a queda da ponte zera o turno e a volta dela nao toca', async () => {
   same(heard(s), [], 'o estado que ja existia antes da volta nao e mudanca');
 });
 
-test('trabalho longo, erro de saida e falha ao abrir tocam; sino, OSC, trabalho curto e morte pedida nao', async () => {
+test('trabalho longo, erro de saida e falha ao abrir tocam; sino e OSC vao para a decisao; trabalho curto e morte pedida nao', async () => {
   const s = scenario({desktop:true, alive:[{...mac}, {...phone}]});
   s.fixture.metrics = [shellAt(mac.tag, 1, false), shellAt(phone.tag, 2, false)];
   await s.runtime.hydrate(); await settle();
@@ -1502,7 +1527,9 @@ test('trabalho longo, erro de saida e falha ao abrir tocam; sino, OSC, trabalho 
   terminal.term.osc[9]('9;pronto');
   terminal.term.osc[777]('notify;Claude;pronto');
   assert.equal(terminal.attention?.kind, 'notify', 'sino e OSC seguem marcando o card');
-  same(heard(s).length, 1, 'sino e OSC nunca tocam');
+  // Sem agente no terminal, sino e aviso vao na hora para a decisao, que os
+  // cala por padrao, ABA-14.
+  same(heard(s).slice(1), [`bell ${mac.tag} fora`, `notify ${mac.tag} fora`, `notify ${mac.tag} fora`]);
 
   // Fechar, reiniciar ou trocar de pasta mata o PTY de proposito. O fim pode
   // chegar pelo canal antes da resposta do pty_kill; nao e erro do programa.
@@ -1510,7 +1537,7 @@ test('trabalho longo, erro de saida e falha ao abrir tocam; sino, OSC, trabalho 
   const restarting = s.runtime.restart(phone.tag);
   other.outputChannel.onmessage({type:'exit', code:-1, signal:'SIGTERM'});
   await restarting; await settle();
-  same(heard(s).length, 1, 'morte pedida nao toca');
+  same(heard(s).length, 4, 'morte pedida nao toca');
 
   // O Rust tira a sessao da lista antes de avisar o fim.
   s.fixture.alive = s.fixture.alive.filter((item) => item.id !== 1);
@@ -1518,7 +1545,7 @@ test('trabalho longo, erro de saida e falha ao abrir tocam; sino, OSC, trabalho 
   assert.equal(terminal.status, 'exited');
   assert.equal(terminal.attention?.kind, 'error', 'o card mostra o erro pelo mesmo ponto');
   assert.equal(terminalState(terminal), 'error');
-  same(heard(s).slice(1), [`error ${mac.tag} fora`], 'saida com codigo diferente de zero toca');
+  same(heard(s).slice(4), [`error ${mac.tag} fora`], 'saida com codigo diferente de zero toca');
 
   const invoke = s.fixture.invoke;
   s.fixture.invoke = async function (cmd, args) {
@@ -1528,7 +1555,42 @@ test('trabalho longo, erro de saida e falha ao abrir tocam; sino, OSC, trabalho 
   const opened = s.runtime.openSession('/fixture/novo'); await settle();
   const failed = s.runtime.getTerminal(opened);
   assert.equal(failed.status, 'error');
-  same(heard(s).slice(2), [`error ${opened} ${s.runtime.isViewed(failed) ? 'vista' : 'fora'}`], 'falha ao abrir o shell toca');
+  same(heard(s).slice(5), [`error ${opened} ${s.runtime.isViewed(failed) ? 'vista' : 'fora'}`], 'falha ao abrir o shell toca');
+});
+
+test('sino de terminal com agente espera uma leitura de turno, ABA-14', async () => {
+  const s = scenario({desktop:true, alive:[{...mac}, {...phone}]});
+  s.fixture.metrics = [agentAt(mac.tag, 1, 'busy'), shellAt(phone.tag, 2, false)];
+  await s.runtime.hydrate(); await settle();
+  s.runtime.viewMounted(true);
+  s.runtime.selectSession(phone.tag);
+  s.runtime.hostTerminal(phone.tag, host());
+  await s.advance(2500);
+  const terminal = s.runtime.getTerminal(mac.tag);
+  terminal.term.bell();
+  same(heard(s), [], 'o sino do agente nao vai na hora');
+  assert.equal(terminal.attention?.kind, 'bell', 'o card marca na hora');
+  await s.advance(2600);
+  same(heard(s), [`bell ${mac.tag} fora`], 'depois de 2,5 s vai para a decisao, que aplica a regra dos 5 s');
+});
+
+test('terminal em uso que cai so avisa se seguir caido depois de 5 s, ABA-14', async () => {
+  const s = scenario({desktop:true, alive:[{...mac}, {...phone}]});
+  s.fixture.metrics = [shellAt(mac.tag, 1, false), shellAt(phone.tag, 2, false)];
+  await s.runtime.hydrate(); await settle();
+  s.runtime.viewMounted(true);
+  s.runtime.selectSession(phone.tag);
+  s.runtime.hostTerminal(phone.tag, host());
+  await s.advance(2500);
+  const terminal = s.runtime.getTerminal(mac.tag);
+  assert.equal(terminal.status, 'running');
+  s.fixture.remoteState = {status:'reconnecting', features:[]};
+  terminal.outputChannel.onmessage({type:'detached'});
+  assert.equal(terminal.status, 'disconnected');
+  await s.advance(4900);
+  same(heard(s), [], 'antes de 5 s nada');
+  await s.advance(200);
+  same(heard(s), [`disconnected ${mac.tag} fora`], 'seguiu caido: vai para a decisao');
 });
 
 test('no celular a sessao escolhida so fica a vista com a tela do terminal aberta', async () => {
@@ -1557,7 +1619,7 @@ test('no celular a sessao escolhida so fica a vista com a tela do terminal abert
   // ritmo de oculta, 6 s depois.
   s.fixture.metrics = [agentAt(mac.tag, 1, 'waiting')];
   await s.advance(6500); await settle();
-  same(heard(s), [`approval ${mac.tag} fora`], 'o pedido feito com a lista na tela segue como fora da vista');
+  same(heard(s), [`bell ${mac.tag} fora`, `approval ${mac.tag} fora`], 'o pedido feito com a lista na tela segue como fora da vista; o sino vai para a decisao, que o cala no celular');
 
   s.runtime.hostTerminal(mac.tag, host()); await settle();
   assert.equal(terminal.attention, null, 'abrir a tela do terminal limpa a atencao');
@@ -1795,7 +1857,9 @@ test('sessao fechada em outro cliente fica encerrada como na 0.7.3, sem cara de 
 
 // Na troca de sessão o WKWebView mede o painel uma coluna mais estreito antes
 // de assentar. O shell vivo que volta à tela não recebe essa medida de
-// passagem: o PTY só vê a medida do fim do prazo, e só quando ela mudou.
+// passagem: o PTY só vê a medida que assentou, e só quando ela mudou. Desde a
+// COR-3 a espera conta quadros depois do encaixe, com uma rede de segurança
+// de 1 s quando nenhum encaixe vem.
 test('a live shell back on screen sends only the settled size to its PTY', async () => {
   const s = scenario();
   await s.runtime.hydrate(); await settle();
@@ -1819,9 +1883,46 @@ test('a live shell back on screen sends only the settled size to its PTY', async
   assert.equal(resizes().length, before, 'cinco voltas à tela com medida de passagem não vão ao PTY');
   await show(one);
   shell.term.resize(cols - 10, rows);
-  assert.equal(resizes().length, before, 'a medida espera o prazo de assentar');
+  assert.equal(resizes().length, before, 'a medida espera assentar');
   await s.advance(500);
+  assert.equal(resizes().length, before, 'sem encaixe, a espera vai até a rede de segurança');
+  await s.advance(600);
   assert.equal(JSON.stringify(resizes().slice(before)), JSON.stringify([{ id: shell.ptyId, cols: cols - 10, rows }]), 'a medida que mudou de verdade chega ao PTY');
   shell.term.resize(cols, rows);
   assert.equal(JSON.stringify(resizes().slice(before).at(-1)), JSON.stringify({ id: shell.ptyId, cols, rows }), 'fora do prazo o redimensionamento vai na hora');
+});
+
+// COR-3: no WebKitGTK sem GPU o primeiro quadro e o encaixe chegam depois dos
+// 200 ms que a 0.8.0 esperava, e a medida de passagem ia ao shell antes da
+// final. A espera conta quadros depois do encaixe: a medida que volta igual à
+// do PTY não vai, e a que mudou vai uma vez só.
+test('um encaixe lento depois de voltar à tela não manda a medida de passagem ao PTY, COR-3', async () => {
+  const s = scenario();
+  await s.runtime.hydrate(); await settle();
+  const one = s.runtime.openSession('/fixture/um'); await settle();
+  const two = s.runtime.openSession('/fixture/dois'); await settle();
+  await s.advance(500);
+  const shell = s.runtime.getTerminal(one);
+  const show = async (id) => { s.runtime.hostTerminal(id, host()); await settle(); };
+  const resizes = () => s.fixture.calls.filter(call => call.cmd === 'pty_resize' && call.args.id === shell.ptyId).map(call => call.args);
+  s.fixture.fitSize = { cols: 80, rows: 24 };
+  await show(one); s.runtime.fitAndResize(one); await s.advance(500);
+  assert.equal(JSON.stringify(resizes().at(-1)), JSON.stringify({ id: shell.ptyId, cols: 80, rows: 24 }), 'a primeira exibição leva a medida do painel');
+  await show(two); await s.advance(500);
+  const before = resizes().length;
+  for (let round = 0; round < 3; round += 1) {
+    s.fixture.fitSize = { cols: 77, rows: 24 };
+    await show(one);
+    await s.advance(300);
+    s.fixture.fitSize = { cols: 80, rows: 24 };
+    s.runtime.fitAndResize(one);
+    await s.advance(300);
+    await show(two); await s.advance(500);
+  }
+  assert.equal(resizes().length, before, 'três voltas com encaixe lento não mandam nada: a medida final é a que o PTY já tem');
+  s.fixture.fitSize = { cols: 90, rows: 24 };
+  await show(one);
+  s.runtime.fitAndResize(one);
+  await s.advance(300);
+  assert.equal(JSON.stringify(resizes().slice(before)), JSON.stringify([{ id: shell.ptyId, cols: 90, rows: 24 }]), 'a janela mudou com o shell fora da tela: uma medida, a final');
 });

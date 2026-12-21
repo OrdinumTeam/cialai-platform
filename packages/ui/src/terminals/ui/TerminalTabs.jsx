@@ -19,15 +19,16 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FolderPlus, Pencil, Plus, RotateCcw, X } from 'lucide-react';
 import { hasBridge, invoke } from '../../lib/native.js';
-import { activateTerminal, focusSelected, isDemo, moveTerminal, renameTerminal, reopenClosedTerminal } from '../runtime.js';
+import { activateTerminal, focusSelected, isDemo, moveTerminal, renameTerminal, reopenClosedTerminal, sessionPlan } from '../runtime.js';
 import { sessionTerminals } from '../session-terminals.js';
-import { dropIndex, stripEvents, tabAgentKind, tabNumber } from '../terminal-tabs.js';
+import { dropIndex, stripEvents, tabAgentKind, tabNumber, tabUsage } from '../terminal-tabs.js';
 import { terminalEvents } from '../card-watch.js';
+import { fmtPlan } from '../files.js';
 import { tabShortcutCombo } from '../shortcut-actions.js';
 import { beginDrag, inside, onDrag, wasDragged } from '../drag.js';
 import { currentOs, label as keyLabel, shortcutLabel } from '../../lib/keys.js';
 import { translate, useI18n } from '../../shared/i18n.js';
-import { TerminalGlyph, agentLabel, terminalLook, useWatched } from './TerminalChips.jsx';
+import { agentLabel, TerminalGlyph, terminalLook, TerminalStateMark, useWatched } from './TerminalChips.jsx';
 import { openTab, tabAccount } from './PhoneTabSheets.jsx';
 import ActivityIndicator from './ActivityIndicator.jsx';
 import Menu, { anchorFromElement, anchorFromEvent } from './Menu.jsx';
@@ -65,13 +66,6 @@ function useProfiles() {
   return [profiles, refresh];
 }
 
-// Marca de estado: barras no trabalho, bolinha na aprovação, no erro e na
-// resposta nova. Parado não mostra nada.
-function StateMark({ look }) {
-  if (look.mark === 'bars') return <ActivityIndicator animated tone="ok" className="terminais-termtab__bars" />;
-  if (look.mark !== 'dot') return null;
-  return <span className={`terminais-termtab__dot terminais-termtab__dot--${look.tone}${look.pulse ? ' is-pulse' : ''}`} aria-hidden="true" />;
-}
 
 // Campo de renomear no lugar do título. Ativar a aba leva o teclado ao
 // terminal pelo runtime, às vezes depois de o campo abrir. Perder o foco para
@@ -135,9 +129,15 @@ const TerminalTab = memo(function TerminalTab({ terminal, cwd, active, number, p
   useI18n();
   const matches = useMemo(() => terminalEvents(terminal.id), [terminal.id]);
   const look = terminalLook(terminal, cwd);
-  useWatched(matches, look.key, () => terminalLook(terminal, cwd).key);
+  // O uso do plano entra na chave pelo inteiro: a aba redesenha quando o
+  // número muda, não a cada leitura do Rust, ABA-22.
+  const usage = tabUsage(terminal, terminal.activity?.agent ? sessionPlan(terminal.activity) : null);
+  const usageKey = (value) => (value ? `${value.percent}${value.stale ? 's' : ''}` : '');
+  useWatched(matches, `${look.key}|${usageKey(usage)}`, () => `${terminalLook(terminal, cwd).key}|${usageKey(tabUsage(terminal, terminal.activity?.agent ? sessionPlan(terminal.activity) : null))}`);
   const combo = number ? tabShortcutCombo('number', currentOs(), number) : null;
-  const tip = combo ? `${look.label}, ${keyLabel(combo)}` : look.label;
+  const usageText = usage ? translate('terminal.tabs.usage', { percent: fmtPlan(usage.percent) }) : null;
+  const label = usageText ? `${look.label}, ${usageText}` : look.label;
+  const tip = combo ? `${label}, ${keyLabel(combo)}` : label;
   const classes = ['terminais-termtab', `terminais-termtab--${look.state}`];
   if (active) classes.push('is-active');
   if (dragging) classes.push('is-dragging');
@@ -149,7 +149,7 @@ const TerminalTab = memo(function TerminalTab({ terminal, cwd, active, number, p
       id={tabDomId(terminal.id)}
       aria-selected={active}
       aria-controls={panelId}
-      aria-label={look.label}
+      aria-label={label}
       tabIndex={active ? 0 : -1}
       className={classes.join(' ')}
       data-terminal-tab={terminal.id}
@@ -164,7 +164,8 @@ const TerminalTab = memo(function TerminalTab({ terminal, cwd, active, number, p
       {renaming
         ? <RenameField initial={terminal.customTitle ? terminal.title : look.title} onDone={(value) => handlers.renameDone(terminal, look.title, value)} />
         : <span className="terminais-termtab__title">{look.title}</span>}
-      <StateMark look={look} />
+      {usage && !renaming ? <span className={`terminais-termtab__usage${usage.stale ? ' is-stale' : ''}`} aria-hidden="true">{fmtPlan(usage.percent)}</span> : null}
+      <TerminalStateMark look={look} className="terminais-termtab__mark" />
       <button
         type="button"
         className="terminais-termtab__close"

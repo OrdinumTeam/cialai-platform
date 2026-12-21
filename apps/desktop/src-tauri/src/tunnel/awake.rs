@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Vigília do computador enquanto um celular usa o túnel.
+//! Vigília do computador enquanto um celular usa o túnel ou um agente
+//! trabalha num terminal deste computador.
 //!
 //! Com `network.keepAwakeWhilePaired` ligado, o Cialai pede ao sistema que não
 //! durma por inatividade enquanto houver pelo menos uma sessão móvel aberta. A
 //! tela pode apagar e a tampa, o botão de energia e o comando de repouso
 //! continuam valendo. Com a preferência desligada, que é o padrão, nenhuma
-//! assertiva é criada e a política de energia do sistema fica inalterada.
+//! assertiva é criada por essa razão.
+//!
+//! Com `network.keepAwakeWhileAgentWorks`, da decisão 085 e da ABA-20, a
+//! segunda razão é um turno de agente ocupado num terminal local, lido da
+//! mesma amostra de métricas que o card mostra. Turno esperando aprovação não
+//! conta, terminal sem saída há 30 min não conta, e a vigília solta até 30 s
+//! depois da última amostra com agente ocupado. Sem amostra nova, como com a
+//! página parada, ela solta sozinha no mesmo prazo: nada segura o computador
+//! sem evidência recente.
 //!
 //! Contrato dos eventos do sidecar consumidos aqui:
 //!
@@ -25,7 +34,7 @@
 use std::collections::HashMap;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -33,7 +42,15 @@ use super::protocol::EventFrame;
 
 /// Nome da assertiva mostrado por `pmset -g assertions` e pelos inibidores do
 /// Linux. Fica em ASCII porque o `pmset` não imprime acentos em UTF-8.
-const ASSERTION_REASON: &str = "Cialai com celular conectado";
+const ASSERTION_REASON: &str = "Cialai com celular conectado ou agente trabalhando";
+/// Quanto a vigília segura depois da última amostra com agente ocupado.
+pub const AGENT_HOLD: Duration = Duration::from_secs(30);
+/// Medida do Rust com a janela escondida; menor que [`AGENT_HOLD`] para a
+/// vigilia nao piscar entre duas amostras.
+pub const AGENT_WATCH_INTERVAL: Duration = Duration::from_secs(20);
+/// Terminal com agente ocupado e sem saída há mais que isto não segura o
+/// computador: o agente provavelmente travou.
+pub const AGENT_STALE_OUTPUT: Duration = Duration::from_secs(30 * 60);
 const APP_NAME: &str = "Cialai";
 const APP_ID: &str = "br.com.ordinum.cialai";
 /// A saída do app não espera mais que isto por um barramento travado; o fim
@@ -51,6 +68,12 @@ pub trait AwakeBackend {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AwakeChange {
     Preference(bool),
+    /// Preferência `keepAwakeWhileAgentWorks`.
+    AgentPreference(bool),
+    /// Amostra de métricas com ou sem agente ocupado num terminal local.
+    AgentsBusy(bool),
+    /// Passou o prazo de alguma razão com validade.
+    Tick,
     SessionOpened(String),
     SessionClosed(String),
     DeviceRevoked(String),
@@ -88,22 +111,38 @@ pub struct AwakeState {
     enabled: bool,
     stopped: bool,
     sessions: HashMap<String, usize>,
+    agent_enabled: bool,
+    /// Última amostra com agente ocupado.
+    agent_busy_at: Option<Instant>,
 }
 
 impl AwakeState {
-    pub fn new(enabled: bool) -> Self {
+    pub fn with_agent(enabled: bool, agent_enabled: bool) -> Self {
         Self {
             enabled,
+            agent_enabled,
             ..Self::default()
         }
     }
 
-    pub fn apply(&mut self, change: AwakeChange) {
+    pub fn apply_at(&mut self, change: AwakeChange, now: Instant) {
         if self.stopped {
             return;
         }
         match change {
             AwakeChange::Preference(enabled) => self.enabled = enabled,
+            AwakeChange::AgentPreference(enabled) => {
+                self.agent_enabled = enabled;
+                if !enabled {
+                    self.agent_busy_at = None;
+                }
+            }
+            AwakeChange::AgentsBusy(busy) => {
+                if busy && self.agent_enabled {
+                    self.agent_busy_at = Some(now);
+                }
+            }
+            AwakeChange::Tick => {}
             AwakeChange::SessionOpened(device) => *self.sessions.entry(device).or_default() += 1,
             AwakeChange::SessionClosed(device) => {
                 if let Some(count) = self.sessions.get_mut(&device) {
@@ -120,13 +159,51 @@ impl AwakeState {
             AwakeChange::Shutdown => {
                 self.stopped = true;
                 self.sessions.clear();
+                self.agent_busy_at = None;
             }
+        }
+        if self
+            .agent_busy_at
+            .is_some_and(|at| now.saturating_duration_since(at) >= AGENT_HOLD)
+        {
+            self.agent_busy_at = None;
         }
     }
 
-    /// Há celular conectado, a preferência está ligada e o app não saiu.
-    pub fn wants_awake(&self) -> bool {
-        self.enabled && !self.stopped && !self.sessions.is_empty()
+    /// Há celular conectado com a preferência dele ligada, ou agente ocupado
+    /// há menos de [`AGENT_HOLD`] com a preferência dele ligada, e o app não
+    /// saiu.
+    pub fn wants_awake_at(&self, now: Instant) -> bool {
+        !self.stopped && (self.phone_holds() || self.agent_holds(now))
+    }
+
+    fn phone_holds(&self) -> bool {
+        self.enabled && !self.sessions.is_empty()
+    }
+
+    fn agent_holds(&self, now: Instant) -> bool {
+        self.agent_enabled
+            && self
+                .agent_busy_at
+                .is_some_and(|at| now.saturating_duration_since(at) < AGENT_HOLD)
+    }
+
+    /// Quando a razão do agente vence, se ela estiver valendo.
+    pub fn deadline(&self) -> Option<Instant> {
+        if self.stopped || !self.agent_enabled {
+            return None;
+        }
+        self.agent_busy_at.map(|at| at + AGENT_HOLD)
+    }
+
+    /// Razão da vigília, para o diagnóstico.
+    pub fn cause(&self, now: Instant) -> &'static str {
+        match (self.phone_holds(), self.agent_holds(now)) {
+            (true, true) => "celular conectado e agente trabalhando",
+            (true, false) => "celular conectado",
+            (false, true) => "agente trabalhando",
+            (false, false) => "nenhuma",
+        }
     }
 }
 
@@ -138,9 +215,14 @@ pub struct AwakeGuard<B: AwakeBackend> {
 }
 
 impl<B: AwakeBackend> AwakeGuard<B> {
+    #[cfg(test)]
     pub fn new(backend: B, enabled: bool) -> Self {
+        Self::with_agent(backend, enabled, false)
+    }
+
+    pub fn with_agent(backend: B, enabled: bool, agent_enabled: bool) -> Self {
         Self {
-            state: AwakeState::new(enabled),
+            state: AwakeState::with_agent(enabled, agent_enabled),
             backend,
             held: false,
         }
@@ -149,8 +231,12 @@ impl<B: AwakeBackend> AwakeGuard<B> {
     /// Uma falha ao criar a assertiva deixa a política normal de energia e é
     /// tentada de novo na próxima mudança.
     pub fn apply(&mut self, change: AwakeChange) -> Result<(), String> {
-        self.state.apply(change);
-        let wanted = self.state.wants_awake();
+        self.apply_at(change, Instant::now())
+    }
+
+    pub fn apply_at(&mut self, change: AwakeChange, now: Instant) -> Result<(), String> {
+        self.state.apply_at(change, now);
+        let wanted = self.state.wants_awake_at(now);
         if wanted && !self.held {
             self.backend.acquire()?;
             self.held = true;
@@ -163,6 +249,14 @@ impl<B: AwakeBackend> AwakeGuard<B> {
 
     pub fn is_held(&self) -> bool {
         self.held
+    }
+
+    pub fn deadline(&self) -> Option<Instant> {
+        self.state.deadline()
+    }
+
+    pub fn cause(&self) -> &'static str {
+        self.state.cause(Instant::now())
     }
 }
 
@@ -180,11 +274,20 @@ pub struct Awake {
 }
 
 impl Awake {
-    pub fn start(enabled: bool) -> Self {
-        Self::spawn(system::SystemBackend::default, enabled)
+    pub fn start(enabled: bool, agent_enabled: bool) -> Self {
+        Self::spawn_with_agent(system::SystemBackend::default, enabled, agent_enabled)
     }
 
+    #[cfg(test)]
     pub(super) fn spawn<B, F>(backend: F, enabled: bool) -> Self
+    where
+        B: AwakeBackend,
+        F: FnOnce() -> B + Send + 'static,
+    {
+        Self::spawn_with_agent(backend, enabled, false)
+    }
+
+    pub(super) fn spawn_with_agent<B, F>(backend: F, enabled: bool, agent_enabled: bool) -> Self
     where
         B: AwakeBackend,
         F: FnOnce() -> B + Send + 'static,
@@ -192,7 +295,12 @@ impl Awake {
         let (commands, receiver) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("cialai-awake".into())
-            .spawn(move || run(AwakeGuard::new(backend(), enabled), receiver));
+            .spawn(move || {
+                run(
+                    AwakeGuard::with_agent(backend(), enabled, agent_enabled),
+                    receiver,
+                )
+            });
         match worker {
             Ok(_) => Self {
                 commands: Some(commands),
@@ -212,6 +320,17 @@ impl Awake {
     /// Aplica a preferência `keepAwakeWhilePaired` em tempo de execução.
     pub fn set_enabled(&self, enabled: bool) {
         self.send(AwakeChange::Preference(enabled));
+    }
+
+    /// Aplica a preferência `keepAwakeWhileAgentWorks` em tempo de execução.
+    pub fn set_agent_enabled(&self, enabled: bool) {
+        self.send(AwakeChange::AgentPreference(enabled));
+    }
+
+    /// Resultado de uma amostra de métricas: algum agente ocupado num
+    /// terminal local, com saída nos últimos 30 min.
+    pub fn agents_busy(&self, busy: bool) {
+        self.send(AwakeChange::AgentsBusy(busy));
     }
 
     pub(super) fn observe(&self, event: &EventFrame) {
@@ -243,7 +362,25 @@ impl Awake {
 }
 
 fn run<B: AwakeBackend>(mut guard: AwakeGuard<B>, commands: mpsc::Receiver<Command>) {
-    while let Ok(command) = commands.recv() {
+    loop {
+        // Com a razão do agente valendo, acorda no prazo dela para soltar a
+        // vigília mesmo sem amostra nova.
+        let command = match guard.deadline() {
+            Some(deadline) => {
+                match commands.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(command) => command,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        apply_and_report(&mut guard, AwakeChange::Tick);
+                        continue;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            None => match commands.recv() {
+                Ok(command) => command,
+                Err(_) => break,
+            },
+        };
         match command {
             Command::Apply(change) => apply_and_report(&mut guard, change),
             Command::Stop(done) => {
@@ -261,7 +398,7 @@ fn apply_and_report<B: AwakeBackend>(guard: &mut AwakeGuard<B>, change: AwakeCha
     match guard.apply(change) {
         Err(problem) => crate::diagnostics::note(&format!("vigília indisponível: {problem}")),
         Ok(()) if !was_held && guard.is_held() => {
-            crate::diagnostics::note("vigília ativa: celular conectado")
+            crate::diagnostics::note(&format!("vigília ativa: {}", guard.cause()))
         }
         Ok(()) if was_held && !guard.is_held() => crate::diagnostics::note("vigília liberada"),
         Ok(()) => {}
@@ -686,6 +823,116 @@ mod tests {
         let calls = backend.calls.lock().unwrap().clone();
         assert_eq!(calls[0].1, calls[1].1);
         assert_ne!(calls[0].1, thread::current().id());
+    }
+
+    #[test]
+    fn agent_busy_holds_for_thirty_seconds_after_the_last_sample() {
+        let backend = Recording::default();
+        let mut guard = AwakeGuard::with_agent(backend.clone(), false, true);
+        let start = Instant::now();
+        guard
+            .apply_at(AwakeChange::AgentsBusy(true), start)
+            .unwrap();
+        assert!(guard.is_held(), "agente ocupado segura o computador");
+        guard
+            .apply_at(
+                AwakeChange::AgentsBusy(false),
+                start + Duration::from_secs(10),
+            )
+            .unwrap();
+        assert!(
+            guard.is_held(),
+            "a amostra sem agente ocupado nao solta antes de 30 s"
+        );
+        guard
+            .apply_at(
+                AwakeChange::AgentsBusy(true),
+                start + Duration::from_secs(20),
+            )
+            .unwrap();
+        guard
+            .apply_at(AwakeChange::Tick, start + Duration::from_secs(49))
+            .unwrap();
+        assert!(guard.is_held(), "a ultima amostra ocupada renova o prazo");
+        guard
+            .apply_at(AwakeChange::Tick, start + Duration::from_secs(50))
+            .unwrap();
+        assert!(
+            !guard.is_held(),
+            "30 s depois da ultima amostra ocupada solta"
+        );
+        assert_eq!(
+            guard.deadline(),
+            None,
+            "sem razao valendo, nada para acordar"
+        );
+        assert_eq!(backend.calls(), [Call::Acquire, Call::Release]);
+    }
+
+    #[test]
+    fn agent_preference_off_never_holds_and_turning_it_off_releases() {
+        let backend = Recording::default();
+        let mut guard = AwakeGuard::with_agent(backend.clone(), false, false);
+        let start = Instant::now();
+        guard
+            .apply_at(AwakeChange::AgentsBusy(true), start)
+            .unwrap();
+        assert!(!guard.is_held(), "preferencia desligada ignora o agente");
+        guard
+            .apply_at(AwakeChange::AgentPreference(true), start)
+            .unwrap();
+        guard
+            .apply_at(AwakeChange::AgentsBusy(true), start)
+            .unwrap();
+        assert!(guard.is_held());
+        guard
+            .apply_at(
+                AwakeChange::AgentPreference(false),
+                start + Duration::from_secs(1),
+            )
+            .unwrap();
+        assert!(!guard.is_held(), "desligar solta na hora");
+        assert_eq!(backend.calls(), [Call::Acquire, Call::Release]);
+    }
+
+    #[test]
+    fn phone_and_agent_share_one_assertion() {
+        let backend = Recording::default();
+        let mut guard = AwakeGuard::with_agent(backend.clone(), true, true);
+        let start = Instant::now();
+        guard.apply_at(opened("dev_phone"), start).unwrap();
+        guard
+            .apply_at(AwakeChange::AgentsBusy(true), start)
+            .unwrap();
+        assert_eq!(
+            guard.state.cause(start),
+            "celular conectado e agente trabalhando"
+        );
+        guard.apply_at(closed("dev_phone"), start).unwrap();
+        assert!(guard.is_held(), "o agente ainda segura");
+        guard
+            .apply_at(AwakeChange::Tick, start + AGENT_HOLD)
+            .unwrap();
+        assert!(!guard.is_held());
+        assert_eq!(backend.calls(), [Call::Acquire, Call::Release]);
+    }
+
+    #[test]
+    fn the_worker_releases_the_agent_hold_without_new_samples() {
+        let backend = Recording::default();
+        let shared = backend.clone();
+        let awake = Awake::spawn_with_agent(move || shared, false, true);
+        awake.agents_busy(true);
+        let deadline = Instant::now() + AGENT_HOLD + Duration::from_secs(5);
+        while backend.calls().len() < 2 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(200));
+        }
+        assert_eq!(
+            backend.calls(),
+            [Call::Acquire, Call::Release],
+            "solta sozinho no prazo"
+        );
+        awake.shutdown_blocking();
     }
 
     /// Verificação manual no macOS:

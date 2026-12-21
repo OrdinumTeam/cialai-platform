@@ -12,16 +12,9 @@ import { Plus } from 'lucide-react';
 import { activeTerminal, sessionTerminals } from '../session-terminals.js';
 import { createTabHold, swallowReleaseClick } from '../phone-tabs.js';
 import { terminalEvents } from '../card-watch.js';
-import { TerminalGlyph, terminalLook, useWatched } from './TerminalChips.jsx';
+import { TerminalGlyph, TerminalStateMark, terminalLook, useWatched } from './TerminalChips.jsx';
 import { translate, useI18n } from '../../shared/i18n.js';
 
-// Marca de estado da pílula: as barras no trabalho, a bolinha nos outros
-// estados e nada no ocioso.
-function StateMark({ look }) {
-  if (look.mark === 'bars') return <span className="terminais-activity phone-tab__bars" aria-hidden="true"><i /><i /><i /></span>;
-  if (look.mark !== 'dot') return null;
-  return <span className={`phone-tab__dot phone-tab__dot--${look.tone}${look.pulse ? ' is-pulse' : ''}`} aria-hidden="true" />;
-}
 
 const PhoneTab = memo(function PhoneTab({ terminal, cwd, active, gesture, onActivate }) {
   useI18n();
@@ -45,7 +38,7 @@ const PhoneTab = memo(function PhoneTab({ terminal, cwd, active, gesture, onActi
     >
       <TerminalGlyph kind={look.kind} size={15} />
       <span className="phone-tab__title">{look.title}</span>
-      <StateMark look={look} />
+      <TerminalStateMark look={look} className="phone-tab__mark" />
     </button>
   );
 });

@@ -29,6 +29,16 @@ export function isIdle(lastActivityAt, now) {
   return now - lastActivityAt >= IDLE_AFTER_MS;
 }
 
+// Estar à vista pede interação recente, pela ABA-18 da 0.8.1: tecla, clique,
+// toque, rolagem ou foco na janela nos últimos 180 s. Saída de terminal não
+// conta, porque a janela aberta com a pessoa longe da mesa não é leitura. Um
+// relógio que voltou não tira ninguém da vista.
+export const VIEW_INTERACTION_MS = 180_000;
+
+export function recentlyInteracted(lastInteractionAt, now) {
+  return now - lastInteractionAt < VIEW_INTERACTION_MS;
+}
+
 export function metricsDelay({ visible, idle }) {
   if (!visible) return METRICS_HIDDEN_MS;
   return idle ? METRICS_IDLE_MS : METRICS_VISIBLE_MS;

@@ -26,8 +26,9 @@ test('as preferencias de rede ficam sem servidor, usuario ou chave', async () =>
     keepAwakeWhilePaired: true,
   });
 
-  assert.deepEqual(normalized, { desktopName: 'Mac do Estúdio', requireApproval: true, keepAwakeWhilePaired: true });
-  assert.deepEqual(normalizeNetworkPreferences(null), { desktopName: null, requireApproval: true, keepAwakeWhilePaired: false }, 'Sem escolha, confirmar o celular novo vem ligado');
+  assert.deepEqual(normalized, { desktopName: 'Mac do Estúdio', requireApproval: true, keepAwakeWhilePaired: true, keepAwakeWhileAgentWorks: true });
+  assert.equal(normalizeNetworkPreferences({ keepAwakeWhileAgentWorks: false }).keepAwakeWhileAgentWorks, false, 'desligar fica desligado, ABA-20');
+  assert.deepEqual(normalizeNetworkPreferences(null), { desktopName: null, requireApproval: true, keepAwakeWhilePaired: false, keepAwakeWhileAgentWorks: true }, 'Sem escolha, confirmar o celular novo vem ligado, e a vigília do agente também');
   assert.equal(normalizeNetworkPreferences({ requireApproval: false }).requireApproval, false, 'Quem desligou a confirmacao continua com ela desligada');
   assert.deepEqual(netStartArgs(normalized), { desktopName: 'Mac do Estúdio', requireApproval: true });
   assert.deepEqual(netStartArgs({}, 'MacBook de Ana'), { desktopName: 'MacBook de Ana', requireApproval: true });

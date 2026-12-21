@@ -109,7 +109,7 @@ function DisconnectedNotice({ session, terminal }) {
 // mesmo lugar da arvore, entao aparecer e sumir nao remonta o host.
 function TerminalPane({ session, onCloseSession, onChangeDir, findOpen, onFindClose, tabMenu = null, tabActions = null }) {
   const terminal = activeTerminal(session);
-  const strip = Boolean(tabActions) && showTabStrip(session, { requested: Boolean(tabMenu) });
+  const strip = Boolean(tabActions) && showTabStrip(session);
   const paneRef = useRef(null);
   const hostRef = useRef(null);
   const [atBottom, setAtBottom] = useState(true);

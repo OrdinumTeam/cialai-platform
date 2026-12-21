@@ -29,6 +29,19 @@ export function tabAgentKind(terminal) {
   return kindOf(terminal.agent?.kind) || kindOf(terminal.saved?.resume?.agent);
 }
 
+// Uso do plano da IA na aba, ABA-22: a janela principal da conta do agente
+// que roda nela, o mesmo número do card. Recebe o plano já montado por
+// `sessionPlan` e devolve o percentual inteiro, de 0 a 100, e se a leitura
+// está velha; nulo sem agente rodando ou sem leitura. O inteiro é também a
+// chave de redesenho: a aba só redesenha quando ele muda.
+export function tabUsage(terminal, plan) {
+  if (!terminal || terminal.status !== 'running' || !terminal.activity?.agent) return null;
+  const window = plan?.windows?.[0];
+  const percent = Number(window?.percent);
+  if (!Number.isFinite(percent)) return null;
+  return { percent: Math.min(100, Math.max(0, Math.round(percent))), stale: Boolean(plan.stale) };
+}
+
 // Título que um programa escreveu por OSC 0 ou 2, limpo para a aba. O glifo
 // de progresso que o agente anima no começo sai, senão cada quadro da
 // animação viraria um título novo e redesenharia a aba.
@@ -60,14 +73,15 @@ export function tabTitle(terminal, { cwd = '', agentLabel = (kind) => kind } = {
   return folderName(terminal.activity?.shellCwd) || folderName(cwd);
 }
 
-// Marca visual de cada estado de urgência: bolinha parada, bolinha pulsando
-// ou as barras de trabalho. Ocioso não mostra nada.
+// Marca visual de cada estado de urgência, pela ABA-17 da 0.8.1: a forma diz
+// o estado e a cor é sempre a da sessão. O arco corre pela borda no trabalho;
+// exclamação, check e x ficam parados. Ocioso não mostra nada.
 const STATE_MARKS = Object.freeze({
-  approval: { tone: 'warn', mark: 'dot', pulse: true },
-  error: { tone: 'bad', mark: 'dot', pulse: false },
-  working: { tone: 'accent', mark: 'bars', pulse: false },
-  running: { tone: 'accent', mark: 'bars', pulse: false },
-  fresh: { tone: 'ok', mark: 'dot', pulse: false },
+  approval: { tone: 'session', mark: 'exclaim', pulse: false },
+  error: { tone: 'session', mark: 'cross', pulse: false },
+  working: { tone: 'session', mark: 'arc', pulse: false },
+  running: { tone: 'session', mark: 'arc', pulse: false },
+  fresh: { tone: 'session', mark: 'check', pulse: false },
   idle: { tone: 'none', mark: null, pulse: false },
 });
 
@@ -99,12 +113,11 @@ export function tabByNumber(terminals, number) {
   return list[number - 1]?.id || null;
 }
 
-// A faixa aparece com mais de um terminal ou quando a pessoa pediu uma aba,
-// com o menu do mais aberto. Sessão de um Broto tem um terminal só.
-export function showTabStrip(session, { requested = false } = {}) {
-  if (!session || session.deviceId) return false;
-  const count = Array.isArray(session.terminals) ? session.terminals.length : 1;
-  return count > 1 || Boolean(requested);
+// A faixa aparece em toda sessão local, mesmo com um terminal só, com a aba
+// única e o botão de mais ao lado, pela ABA-13 da 0.8.1. Sessão de um Broto
+// tem um terminal só e não abre aba.
+export function showTabStrip(session) {
+  return Boolean(session) && !session.deviceId;
 }
 
 // Destino de soltar uma aba arrastada: o índice final na fileira, a partir
@@ -148,6 +161,12 @@ export function closeTabDecision(session, terminal) {
   if (count <= 1) return 'session';
   if (terminal?.status === 'running' && terminal.activity?.foreground) return 'confirm';
   return 'close';
+}
+
+// Reiniciar um terminal: `confirm` com processo em primeiro plano, como o
+// fechar; `restart` direto com o shell no prompt.
+export function restartDecision(terminal) {
+  return terminal?.status === 'running' && terminal.activity?.foreground ? 'confirm' : 'restart';
 }
 
 // Eventos que redesenham a faixa inteira: só `terminals` da própria sessão,

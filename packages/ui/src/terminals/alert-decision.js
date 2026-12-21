@@ -8,18 +8,29 @@
 // nulo e nenhum temporizador precisa existir.
 //
 // Regras contra barulho:
-// - so `approval`, `delivered` e `error` tocam; sino e OSC ficam no card;
+// - `approval`, `delivered` e `error` nascem ligados; `working`, `bell`,
+//   `notify` e `disconnected`, da ABA-14 da 0.8.1, nascem desligados;
 // - a vista nao toca, e so `viewed: false` explicito conta como fora da vista;
 // - nada toca durante `replaying`, `restoring` e a abertura do app;
 // - o mesmo terminal nao toca de novo em menos de 5 s;
 // - sons de terminais diferentes dentro de 1 s viram um so, e vence
-//   aprovacao, depois erro, depois entregue. Como nada vence a aprovacao, ela
+//   aprovacao, depois erro, desconectado, aviso do programa, sino, entregue e
+//   comecou a trabalhar. Como nada vence a aprovacao, ela
 //   toca na hora e a janela so engole o que vier depois; entregue e erro
 //   esperam a janela fechar para saber se uma aprovacao chegou junto.
 
 // Da maior para a menor prioridade.
-export const ALERT_KINDS = Object.freeze(['approval', 'error', 'delivered']);
-const PRIORITY = Object.freeze({ approval: 3, error: 2, delivered: 1 });
+export const ALERT_KINDS = Object.freeze(['approval', 'error', 'disconnected', 'notify', 'bell', 'delivered', 'working']);
+const PRIORITY = Object.freeze(Object.fromEntries(ALERT_KINDS.map((kind, index) => [kind, ALERT_KINDS.length - index])));
+// Os quatro acontecimentos da ABA-14, desligados por padrao.
+export const EXTRA_ALERT_KINDS = Object.freeze(['working', 'bell', 'notify', 'disconnected']);
+// Sino e aviso de um terminal com agente esperam uma leitura de turno: se o
+// mesmo terminal trouxer aprovacao, entregue ou erro nesse prazo, toca so
+// esse, pela regra dos 5 s.
+export const ALERT_ATTENTION_DEFER_MS = 2500;
+// Queda curta nao toca: o desconectado espera as tres primeiras tentativas
+// de reconexao, de 500 ms, 1 s e 2 s.
+export const ALERT_DISCONNECT_GRACE_MS = 5000;
 const TOP_KIND = ALERT_KINDS[0];
 
 export const ALERT_REPEAT_MS = 5000;
@@ -30,13 +41,17 @@ export const ALERT_BURST_MS = 1000;
 export const ALERT_OPENING_QUIET_MS = 5000;
 export const ALERT_VOLUME_DEFAULT = 70;
 
-// Computador: tudo ligado, volume 70. Mesmo formato do bloco `alerts` do
-// `preferences.json`.
+// Computador: os tres da 0.8.0 ligados, os quatro da 0.8.1 desligados,
+// volume 70. Mesmo formato do bloco `alerts` do `preferences.json`.
 export const DEFAULT_ALERT_PREFERENCES = Object.freeze({
   sound: true,
   approval: true,
   delivered: true,
   error: true,
+  working: false,
+  bell: false,
+  notify: false,
+  disconnected: false,
   volume: ALERT_VOLUME_DEFAULT,
 });
 
@@ -50,7 +65,7 @@ export function normalizeAlertVolume(value, fallback = ALERT_VOLUME_DEFAULT) {
 }
 
 // Campo ausente ou de tipo errado fica com o padrao recebido; nada alem das
-// cinco chaves sai daqui.
+// chaves conhecidas sai daqui.
 export function normalizeAlertPreferences(value, defaults = DEFAULT_ALERT_PREFERENCES) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const flag = (key) => (typeof source[key] === 'boolean' ? source[key] : defaults[key] === true);
@@ -59,8 +74,29 @@ export function normalizeAlertPreferences(value, defaults = DEFAULT_ALERT_PREFER
     approval: flag('approval'),
     delivered: flag('delivered'),
     error: flag('error'),
+    working: flag('working'),
+    bell: flag('bell'),
+    notify: flag('notify'),
+    disconnected: flag('disconnected'),
     volume: normalizeAlertVolume(source.volume, normalizeAlertVolume(defaults.volume)),
   };
+}
+
+// Som proprio por acontecimento, ABA-15: mapa de chave para nome e duracao,
+// como o Rust grava em `alerts.files`. So entram as chaves conhecidas, nome
+// nao vazio e duracao de 1 ms a 10 s; o resto e descartado.
+export const ALERT_FILE_MAX_MS = 10_000;
+export function normalizeAlertFiles(value) {
+  const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const files = {};
+  for (const kind of ALERT_KINDS) {
+    const entry = source[kind];
+    const name = typeof entry?.name === 'string' ? entry.name.trim() : '';
+    const duration = entry?.durationMs;
+    if (!name || !Number.isInteger(duration) || duration < 1 || duration > ALERT_FILE_MAX_MS) continue;
+    files[kind] = { name, durationMs: duration };
+  }
+  return files;
 }
 
 export function createAlertRecord(openedAt = 0) {

@@ -26,7 +26,7 @@ assert.doesNotMatch(mobileStep, /<(input|select|textarea|button)\b/, 'A etapa do
 assert.match(onboarding, /step === 3 \? <MobileStep \/>/);
 assert.doesNotMatch(onboarding, /NetworkSetup|controlUrl|userName|networkIsConfigured|configureNow/, 'O assistente do Headscale saiu do onboarding');
 // Aprovação por código nasce ligada desde a 0.8.0.
-assert.match(onboarding, /network: \{\s*desktopName: null,\s*requireApproval: true,\s*keepAwakeWhilePaired: false,\s*\}/);
+assert.match(onboarding, /network: \{\s*desktopName: null,\s*requireApproval: true,\s*keepAwakeWhilePaired: false,\s*keepAwakeWhileAgentWorks: true,\s*\}/);
 assert.match(onboarding, /onClick=\{\(\) => finish\(true\)\}>\{translate\('desktop\.action\.pairPhone'\)\}/, 'Vincular celular fica disponível ao concluir');
 for (const locale of Object.keys(dictionaries)) {
   for (const key of ['desktop.onboarding.mobileAccess', 'desktop.onboarding.networkDescription', 'desktop.onboarding.factLocal', 'desktop.onboarding.factReserve', 'desktop.onboarding.factPairing']) assert.ok(dictionaries[locale][key], `Texto do celular ausente em ${locale}: ${key}`);

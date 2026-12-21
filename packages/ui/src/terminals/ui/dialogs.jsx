@@ -29,14 +29,18 @@ export function Sheet({ open, title, children, actions, onClose, size = 'xs' }) 
 export function CloseSessionDialog({ request, onCancel, onConfirm }) {
   const open = Boolean(request);
   const tab = request?.kind === 'terminal';
+  const restarting = request?.kind === 'restart';
   const running = request?.running || null;
   const dirty = request?.dirtyTabs || 0;
   let message = translate('terminal.dialog.closeDescription');
   if (running) message = translate('terminal.dialog.closeRunning', { running });
   if (tab) message = translate(request.approval ? 'terminal.dialog.closeTabApproval' : 'terminal.dialog.closeTabRunning', { running: running || translate('terminal.session.processFallback') });
+  if (restarting) message = translate(request.approval ? 'terminal.dialog.restartApproval' : 'terminal.dialog.restartRunning', { running: running || translate('terminal.session.processFallback') });
   if (dirty) message += ` ${translate(dirty === 1 ? 'terminal.dialog.oneDirty' : 'terminal.dialog.manyDirty', { count: dirty.toLocaleString(getLocale()) })}`;
   let title = translate(request?.name ? 'terminal.dialog.closeNamed' : 'terminal.dialog.closeSession', { name: request?.name });
   if (tab) title = translate('terminal.dialog.closeTabNamed', { name: request.name });
+  if (restarting) title = translate('terminal.dialog.restartNamed', { name: request.name });
+  const confirmLabel = restarting ? 'terminal.dialog.restart' : tab ? 'terminal.dialog.closeTab' : 'terminal.dialog.closeSession';
   return (
     <Sheet
       open={open}
@@ -45,7 +49,7 @@ export function CloseSessionDialog({ request, onCancel, onConfirm }) {
       actions={(
         <>
           <Button onClick={onCancel}>{translate('terminal.common.cancel')}</Button>
-          <Button variant="contained" color="error" onClick={onConfirm}>{translate(tab ? 'terminal.dialog.closeTab' : 'terminal.dialog.closeSession')}</Button>
+          <Button variant="contained" color="error" onClick={onConfirm}>{translate(confirmLabel)}</Button>
         </>
       )}
     >

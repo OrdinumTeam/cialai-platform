@@ -140,7 +140,7 @@ export function useToast() {
 // Aqui ficam so os reexports, para as views nao precisarem saber de onde vem.
 export { MODAL_WIDTH, MODAL_MAX_HEIGHT, MODAL_SIZES, modalPaperProps, modalPaperSx } from './modal-geometry.js';
 
-export function AppModal({ open, title, onClose, children, footer, maxWidth = 'sm', width, maxHeight }) {
+export function AppModal({ open, title, onClose, children, footer, maxWidth = 'sm', width, maxHeight, fixedHeight = false }) {
   return (
     <Dialog
       open={open}
@@ -150,7 +150,7 @@ export function AppModal({ open, title, onClose, children, footer, maxWidth = 's
       // efeito mexer no `padding` do `body` e mudar a largura do conteúdo
       // atrás do modal.
       disableScrollLock
-      PaperProps={modalPaperProps({ maxWidth, width, maxHeight })}
+      PaperProps={modalPaperProps({ maxWidth, width, maxHeight, fixedHeight })}
     >
       <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, fontWeight: 600 }}>
         {title}

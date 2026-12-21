@@ -26,7 +26,7 @@ const mocks = {
   layout: 'export const getLayout = () => ({ fontSize: 13 }); export const subscribeLayout = () => () => {};',
   remote: 'export const state = () => ({ status: "connected", features: ["terminal-mobile-v1"] }); export const subscribeState = () => () => {};',
   shell: 'export const isPhone = () => true; export const onShellLock = () => () => {}; export const isMobileShell = () => false;',
-  'alert-sound': 'export const notifyTerminalEvent = () => Promise.resolve(null);',
+  'alert-sound': 'export const notifyTerminalEvent = () => Promise.resolve(null); export const stopAlertSoundFor = () => {};',
 };
 
 let bundled = null;

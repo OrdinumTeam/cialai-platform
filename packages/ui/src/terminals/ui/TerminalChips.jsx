@@ -52,13 +52,36 @@ export function terminalLook(terminal, cwd = '') {
   return { kind, ...mark, title, label, key: `${kind || ''}|${mark.state}|${mark.tone}|${mark.pulse ? 1 : 0}|${title}|${label}` };
 }
 
-// O sino e o aviso por OSC pedem olhar, como no card de sempre: laranja
-// pulsando, e não o verde da resposta nova. Só a cor muda; o estado e a ordem
+// O sino e o aviso por OSC pedem olhar: mostram a exclamação de quem pede
+// ação, e não o check da resposta nova. Só a marca muda; o estado e a ordem
 // de urgência seguem os da função pura.
 const CALLING = new Set(['bell', 'notify']);
 export function attentionMark(terminal, mark) {
   if (mark.state !== 'fresh' || !CALLING.has(terminal?.attention?.kind)) return mark;
-  return { ...mark, tone: 'warn', mark: 'dot', pulse: true };
+  return { ...mark, mark: 'exclaim' };
+}
+
+// Desenho de cada marca parada, num quadro de 12 por 12, em traço da cor da
+// sessão. O ponto da exclamação é um traço de comprimento zero com ponta
+// redonda.
+const MARK_PATHS = Object.freeze({
+  exclaim: Object.freeze(['M6 2.4v4.7', 'M6 10.2v.01']),
+  check: Object.freeze(['M2.6 6.5l2.3 2.3 4.5-5.2']),
+  cross: Object.freeze(['M3 3l6 6', 'M9 3l-6 6']),
+});
+
+// Marca de estado de um terminal, a mesma no chip, na aba e na pílula: o arco
+// que corre pela borda de quem o contém, ou o desenho parado. `className` põe
+// a marca no lugar de cada um.
+export function TerminalStateMark({ look, className = '' }) {
+  if (look?.mark === 'arc') return <span className="terminal-arc" aria-hidden="true" />;
+  const paths = MARK_PATHS[look?.mark];
+  if (!paths) return null;
+  return (
+    <span className={`terminal-mark terminal-mark--${look.mark}${className ? ` ${className}` : ''}`} aria-hidden="true">
+      <svg viewBox="0 0 12 12" focusable="false">{paths.map((d) => <path key={d} d={d} />)}</svg>
+    </span>
+  );
 }
 
 // Redesenha quando um evento que `matches` aceita chega e, nos que pedem
@@ -86,15 +109,6 @@ export function useCardWatch(session, shownKey) {
   useWatched(matches, key, shownKey);
 }
 
-// Bolinha de estado do chip: parada, pulsando na aprovação e respirando no
-// trabalho. Ocioso não mostra nada.
-function StateBadge({ look }) {
-  if (!look.mark) return null;
-  const classes = ['terminal-chip__badge', `terminal-chip__badge--${look.tone}`];
-  if (look.pulse) classes.push('is-pulse');
-  if (look.mark === 'bars') classes.push('is-breath');
-  return <span className={classes.join(' ')} aria-hidden="true" />;
-}
 
 // `lookKey` é a chave do que o chip mostra, lida pela fileira quando o card
 // redesenha: com o memo, só redesenha o chip cuja aparência mudou, mesmo
@@ -117,7 +131,7 @@ export const TerminalChip = memo(function TerminalChip({ terminal, cwd, active =
       onClick={(event) => { event.stopPropagation(); onOpen(terminal.id); }}
     >
       <TerminalGlyph kind={look.kind} size={variant === 'phone' ? 15 : 13} />
-      <StateBadge look={look} />
+      <TerminalStateMark look={look} className="terminal-chip__badge" />
     </button>
   );
 });

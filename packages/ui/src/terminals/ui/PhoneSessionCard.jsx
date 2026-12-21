@@ -82,7 +82,7 @@ function PhoneSessionCard({ session, onSelect, onMenu, onClose }) {
   // Com várias abas, CPU e memória somam as que têm medida, esteja a mais
   // urgente rodando ou não.
   const measured = multi || live;
-  const cpu = measured && summary.metrics.available && summary.metrics.cpu != null ? fmtCpu(summary.metrics.cpu) : null;
+  const cpu = measured && summary.metrics.available && summary.metrics.cpu != null ? fmtCpu(summary.metrics.cpu, summary.metrics.cores) : null;
   const memory = measured && summary.metrics.available && summary.metrics.memory > 0 ? fmtMemory(summary.metrics.memory) : null;
   const measuring = live && !activity && !(multi && summary.metrics.available);
   const elapsed = terminal.jobStartedAt && live && !running?.background ? fmtElapsed(Date.now() - terminal.jobStartedAt) : null;

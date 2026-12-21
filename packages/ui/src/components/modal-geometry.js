@@ -29,19 +29,23 @@ export const MODAL_MAX_WIDTH = `calc(100vw - ${MODAL_GUTTER_X}px)`;
 /// Estilo do papel de um dialogo do estudio. A folha do celular, em
 /// mobile.css, sobrepoe largura e margem com `!important`, entao a mesma
 /// funcao serve as duas plataformas.
-export function modalPaperSx({ maxWidth = 'sm', width, maxHeight } = {}) {
+export function modalPaperSx({ maxWidth = 'sm', width, maxHeight, fixedHeight = false } = {}) {
   return {
     width: width ?? MODAL_WIDTH[maxWidth] ?? MODAL_WIDTH.sm,
     maxWidth: MODAL_MAX_WIDTH,
     maxHeight: maxHeight ?? MODAL_MAX_HEIGHT,
+    // Folha de altura fixa, como as Preferencias em abas: trocar de aba nao
+    // muda o tamanho do papel.
+    ...(fixedHeight ? { height: MODAL_MAX_HEIGHT } : {}),
   };
 }
 
 /// Marcacao do papel, lida pela folha estatica. `size` nomeia a largura; a
 /// presenca do atributo ja liga o teto de altura.
-export function modalPaperProps({ maxWidth = 'sm', width, maxHeight } = {}) {
+export function modalPaperProps({ maxWidth = 'sm', width, maxHeight, fixedHeight = false } = {}) {
   return {
     'data-modal': MODAL_WIDTH[maxWidth] ? maxWidth : 'sm',
-    sx: modalPaperSx({ maxWidth, width, maxHeight }),
+    ...(fixedHeight ? { 'data-modal-height': 'fixed' } : {}),
+    sx: modalPaperSx({ maxWidth, width, maxHeight, fixedHeight }),
   };
 }

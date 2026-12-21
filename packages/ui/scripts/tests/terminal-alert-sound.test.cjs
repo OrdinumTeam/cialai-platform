@@ -139,7 +139,23 @@ test('tres desenhos: entregue sobe, aprovacao tem tres toques, erro desce', asyn
   assert.deepEqual(tones.slice(5), [440, 329.6]);
   assert.ok(tones[6] < tones[5], 'erro desce');
   assert.ok(context.oscillators.every((oscillator) => oscillator.startAt >= context.currentTime && oscillator.stopAt > oscillator.startAt));
-  assert.deepEqual(Object.keys(mod.ALERT_SOUNDS).sort(), ['approval', 'delivered', 'error']);
+  assert.deepEqual(Object.keys(mod.ALERT_SOUNDS).sort(), ['approval', 'bell', 'delivered', 'disconnected', 'error', 'notify', 'working']);
+});
+
+test('os quatro desenhos da ABA-14: grave curto, agudo, dois iguais e tres descendo', async () => {
+  const { mod } = await engine();
+  const notes = (kind) => mod.ALERT_SOUNDS[kind].map(([frequency]) => frequency);
+  assert.equal(notes('working').length, 1);
+  assert.ok(notes('working')[0] < Math.min(...notes('delivered')), 'comecou a trabalhar e mais grave que entregue');
+  assert.ok(mod.alertSoundLengthMs('working') < mod.alertSoundLengthMs('delivered'), 'e mais curto');
+  assert.equal(notes('bell').length, 1);
+  assert.ok(notes('bell')[0] > Math.max(...notes('approval')), 'o sino e o mais agudo');
+  assert.equal(notes('notify').length, 2);
+  assert.equal(notes('notify')[0], notes('notify')[1], 'aviso do programa com dois toques iguais');
+  const down = notes('disconnected');
+  assert.equal(down.length, 3);
+  assert.ok(down[0] > down[1] && down[1] > down[2], 'desconectado desce');
+  for (const kind of ['working', 'bell', 'notify', 'disconnected']) assert.ok(mod.alertSoundLengthMs(kind) <= mod.alertSoundLengthMs('approval'), `${kind} não passa do som de aprovação`);
 });
 
 test('volume de 0 a 100 escala o ganho; zero nao cria contexto', async () => {
@@ -277,7 +293,7 @@ test('aparelho: a pagina do celular le o interruptor do layout e nasce desligada
   assert.equal(mod.readAlertPreferences().sound, false);
   layout.setLayout({ alertSound: true });
   assert.equal(mod.readAlertPreferences().sound, true);
-  assert.deepEqual(mod.readAlertPreferences(), { sound: true, approval: true, delivered: true, error: true, volume: 70 });
+  assert.deepEqual(mod.readAlertPreferences(), { sound: true, approval: true, delivered: true, error: true, working: false, bell: false, notify: false, disconnected: false, volume: 70 }, 'os quatro da ABA-14 nao tocam na pagina do celular');
   layout.setLayout({ alertSound: 'sim' });
   assert.equal(layout.getLayout().alertSound, false, 'so verdadeiro liga');
   assert.equal(typeof mod.notifyTerminalEvent, 'function');
@@ -473,4 +489,164 @@ test('WAV de 16 bits, um canal, com cabecalho certo e amostra cortada em 1', asy
   assert.equal(view.getUint16(34, true), 16);
   assert.equal(view.getUint32(40, true), 8);
   assert.deepEqual([0, 1, 2, 3].map((index) => view.getInt16(44 + index * 2, true)), [0, 16384, -32767, 32767]);
+});
+
+/* ── som próprio por acontecimento, ABA-15 ───────────────────────── */
+
+// Contexto falso que também decodifica e toca um buffer.
+function withBuffers(audio) {
+  const sources = [];
+  const proto = audio.FakeAudioContext.prototype;
+  proto.decodeAudioData = function decode(data) {
+    if (!data || data.byteLength === 0) return Promise.reject(new Error('vazio'));
+    return Promise.resolve({ duration: 3, bytes: data.byteLength });
+  };
+  proto.createBufferSource = function source() {
+    const node = { connect: () => {}, disconnect: () => { node.disconnected = true; }, start: () => { node.started = true; }, stop: (at) => { node.stopAt = at; } };
+    sources.push(node);
+    return node;
+  };
+  const createGain = proto.createGain;
+  proto.createGain = function gain() {
+    const node = createGain.call(this);
+    node.gain.linearRampToValueAtTime = (value, at) => { node.ramp = [value, at]; };
+    return node;
+  };
+  return sources;
+}
+
+async function fileEngine({ load: loader, usePrerendered = () => false } = {}) {
+  const mod = await load();
+  const clock = fakeClock();
+  const audio = fakeAudio();
+  const sources = withBuffers(audio);
+  const events = fakeEvents();
+  const clips = fakeClips();
+  const revoked = [];
+  const sound = mod.createAlertSound({
+    getAudioContext: () => audio.FakeAudioContext,
+    getOfflineAudioContext: () => clips.FakeOfflineAudioContext,
+    createMediaElement: clips.createMediaElement,
+    createClipUrl: clips.createClipUrl,
+    revokeClipUrl: (url) => revoked.push(url),
+    loadFile: loader,
+    usePrerendered,
+    events,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+  return { mod, clock, audio, sources, clips, revoked, sound };
+}
+
+test('o arquivo próprio toca pelo contexto com o volume da preferência e avisa o fim', async () => {
+  const asked = [];
+  const { audio, sources, sound } = await fileEngine({ load: async (kind) => { asked.push(kind); return new Uint8Array([1, 2, 3, 4]); } });
+  let ended = 0;
+  assert.equal(await sound.play('bell', 40, { file: true, onEnd: () => { ended += 1; } }), true);
+  assert.deepEqual(asked, ['bell'], 'o WAV vem do Rust na hora de tocar');
+  const [context] = audio.instances;
+  assert.equal(context.oscillators.length, 0, 'nenhum tom do Cialai');
+  assert.equal(sources.length, 1);
+  assert.ok(sources[0].started);
+  assert.ok(Math.abs(context.gains.at(-1).values[0] - 0.4) < 1e-9, 'volume 40');
+  assert.equal(sound.playingFile, true);
+  sources[0].onended();
+  assert.equal(ended, 1);
+  assert.equal(sound.playingFile, false);
+});
+
+test('um som novo corta o arquivo que tocava com saída curta', async () => {
+  const { mod, audio, sources, sound } = await fileEngine({ load: async () => new Uint8Array([9, 9]) });
+  await sound.play('notify', 70, { file: true });
+  const [context] = audio.instances;
+  const cut = context.gains.at(-1);
+  assert.equal(await sound.play('approval', 70), true);
+  assert.deepEqual(cut.ramp, [0, context.currentTime + mod.ALERT_CUT_FADE_S], 'o anterior desce a zero em 60 ms');
+  assert.ok(sources[0].stopAt > context.currentTime);
+  assert.equal(context.oscillators.length, 3 * 2, 'e a aprovação toca');
+  await sound.play('notify', 70, { file: true });
+  sound.stop();
+  assert.ok(sources[1].stopAt > context.currentTime, 'parar corta também');
+});
+
+test('arquivo sumido ou ilegível toca o som do Cialai', async () => {
+  for (const loader of [async () => { throw new Error('missing'); }, async () => null, async () => new Uint8Array([])]) {
+    const { audio, sources, sound } = await fileEngine({ load: loader });
+    assert.equal(await sound.play('delivered', 70, { file: true }), true);
+    assert.equal(sources.length, 0);
+    assert.deepEqual(mainTones(audio.instances[0]), [880, 1318.5], 'o desenho de entregue');
+  }
+});
+
+test('Linux: o arquivo próprio vai inteiro num elemento de mídia e solta a URL no fim', async () => {
+  const { clips, revoked, sound, clock } = await fileEngine({ load: async () => new Uint8Array([5, 6, 7]), usePrerendered: () => true });
+  let ended = 0;
+  assert.equal(await sound.play('working', 50, { file: true, onEnd: () => { ended += 1; } }), true);
+  const [element] = clips.elements;
+  assert.equal(element.url, 'blob:clip-1');
+  assert.deepEqual([...clips.urls[0]], [5, 6, 7]);
+  assert.ok(Math.abs(element.volume - 0.5) < 1e-9);
+  assert.equal(clips.offline.length, 0, 'nada de tom renderizado');
+  sound.stop();
+  await clock.advance(100);
+  assert.equal(element.src, null, 'cortado, o elemento solta o áudio');
+  assert.deepEqual(revoked, ['blob:clip-1']);
+  assert.equal(ended, 1);
+});
+
+test('aparelho: chegar ao terminal que chamou para o som de arquivo; outro terminal não', async () => {
+  const mod = await load();
+  assert.equal(typeof mod.stopAlertSoundFor, 'function');
+  assert.equal(typeof mod.setAlertFiles, 'function');
+  assert.deepEqual(mod.setAlertFiles({ bell: { name: 'sino.mp3', durationMs: 900 }, extra: { name: 'x', durationMs: 1 }, error: { name: 'longo', durationMs: 20_000 } }), { bell: { name: 'sino.mp3', durationMs: 900 } }, 'só chaves conhecidas e até 10 s');
+  mod.setAlertFiles({});
+  const clock = fakeClock(1_000_000);
+  const played = [];
+  const seen = {};
+  const alerts = mod.createTerminalAlerts({
+    sound: { play: (kind, _volume, options) => { played.push(kind); seen.options = options; return true; } },
+    preferences: () => ({ sound: true, approval: true, delivered: true, error: true, volume: 70 }),
+    now: clock.now, openedAt: 0, setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+  });
+  await alerts.notify({ kind: 'approval', terminalId: 'a', viewed: false });
+  assert.deepEqual(played, ['approval']);
+  assert.deepEqual(alerts.lastTerminals, ['a'], 'o som representa o terminal a');
+  assert.deepEqual(seen.options, { terminals: ['a'] }, 'o motor recebe os terminais que o som representa');
+});
+
+test('só o aviso é cortado ao chegar ao terminal que chamou; a prévia das Preferências não', async () => {
+  const { sources, sound } = await fileEngine({ load: async () => new Uint8Array([1, 2]) });
+  await sound.play('bell', 70, { file: true, terminals: ['a'] });
+  assert.equal(sound.stopFor('b'), false, 'outro terminal não corta');
+  assert.equal(sources[0].stopAt, undefined);
+  assert.equal(sound.stopFor('a'), true, 'o terminal que chamou corta');
+  assert.ok(sources[0].stopAt > 0);
+  await sound.play('bell', 70, { file: true });
+  assert.equal(sound.stopFor('a'), false, 'a prévia não representa terminal nenhum');
+  assert.equal(sources[1].stopAt, undefined);
+});
+
+test('Linux: arquivo recusado pelo elemento de mídia toca o som do Cialai', async () => {
+  const mod = await load();
+  const clock = fakeClock();
+  const audio = fakeAudio();
+  const clips = fakeClips();
+  let calls = 0;
+  const createMediaElement = (url) => {
+    const element = clips.createMediaElement(url);
+    calls += 1;
+    if (calls === 1) element.play = () => Promise.reject(new Error('NotSupportedError'));
+    return element;
+  };
+  const sound = mod.createAlertSound({
+    getAudioContext: () => audio.FakeAudioContext,
+    getOfflineAudioContext: () => clips.FakeOfflineAudioContext,
+    createMediaElement, createClipUrl: clips.createClipUrl, revokeClipUrl: () => {},
+    loadFile: async () => new Uint8Array([7]), usePrerendered: () => true,
+    events: fakeEvents(), setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+  });
+  assert.equal(await sound.play('approval', 70, { file: true }), true, 'o som do Cialai sai no lugar');
+  assert.equal(clips.offline.length, 1, 'o desenho da aprovação foi renderizado');
+  assert.equal(clips.elements.length, 2);
+  assert.equal(clips.elements[0].src, null, 'o elemento recusado foi solto');
 });

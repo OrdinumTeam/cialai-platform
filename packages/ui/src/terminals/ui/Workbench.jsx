@@ -25,7 +25,8 @@ import {
 } from '../runtime.js';
 import { SESSION_ICONS } from '../session-icons.js';
 import { activeTerminal, sessionTerminals, terminalState } from '../session-terminals.js';
-import { closeTabDecision, folderSession, tabNumber, tabTitle } from '../terminal-tabs.js';
+import { urgencyRank } from '../urgency.js';
+import { closeTabDecision, folderSession, restartDecision, tabNumber, tabTitle } from '../terminal-tabs.js';
 import { runTabCommand } from '../tab-commands.js';
 import { closeTab, installEditorWatch, newUntitled, openDiff, openFile, reconvertTab, refreshPreview, reloadTab, restoreTabs, saveTab, setTabMode, viewAsPdf } from '../editor.js';
 import { copyPort, openBrowserTab, reconcileBrowsers, stopBrowser } from '../browser/runtime.js';
@@ -61,6 +62,12 @@ function swatch(color) {
   return function Swatch() {
     return <span className="terminais-menu__swatch" style={{ background: color }} aria-hidden="true" />;
   };
+}
+
+// Posição da sessão na ordem de urgência, pelo terminal mais urgente dela:
+// a paleta com a busca vazia ordena as sessões por aqui, ABA-19.
+function sessionUrgency(session) {
+  return Math.min(...sessionTerminals(session).map((terminal) => urgencyRank(terminalState(terminal))));
 }
 
 export default function Workbench() {
@@ -318,6 +325,24 @@ export default function Workbench() {
   const requestCloseTerminalRef = useRef(requestCloseTerminal);
   requestCloseTerminalRef.current = requestCloseTerminal;
 
+  // Reiniciar um terminal. Com processo em primeiro plano pede confirmação no
+  // mesmo diálogo do fechar, como o fechar já pede; com o shell no prompt
+  // reinicia direto.
+  const requestRestartTerminal = useCallback((session, terminal) => {
+    if (!session || !terminal) return;
+    if (restartDecision(terminal) === 'restart') { restart(terminal.id).then(() => setTimeout(focusSelected, 30)).catch(() => {}); return; }
+    const running = runningLabel(terminal);
+    setCloseRequest({
+      kind: 'restart',
+      id: terminal.id,
+      name: sessionTerminals(session).length > 1 ? tabTitle(terminal, { cwd: session.cwd, agentLabel }) : session.name,
+      running: running?.text || translate('terminal.session.processFallback'),
+      approval: terminalState(terminal) === 'approval',
+    });
+  }, []);
+  const requestRestartTerminalRef = useRef(requestRestartTerminal);
+  requestRestartTerminalRef.current = requestRestartTerminal;
+
   // Ações da faixa de abas num objeto estável: a faixa é memoizada e só
   // redesenha nos eventos de abas da própria sessão.
   const tabActions = useMemo(() => ({
@@ -427,7 +452,7 @@ export default function Workbench() {
       },
       { id: 'dir', label: translate('terminal.menu.changeFolder'), icon: FolderSearch, run: () => changeDirectory(session.id).catch((error) => notify(error.message, 'warning')) },
       { separator: true },
-      { id: 'restart', label: translate('terminal.menu.restartTerminal'), icon: RotateCcw, run: () => restart(terminal.id) },
+      { id: 'restart', label: translate('terminal.menu.restartTerminal'), icon: RotateCcw, run: () => requestRestartTerminalRef.current(session, terminal) },
       ['failed', 'sent'].includes(terminal.resumeState) && terminal.saved?.resume
         ? { id: 'resume', label: translate('terminal.restore.retry'), icon: RotateCcw, run: () => reopen(terminal.id) }
         : null,
@@ -676,7 +701,7 @@ export default function Workbench() {
     ];
     orderedSessions().forEach((session) => {
       const state = describe(session);
-      items.push({ id: `terminais:go:${session.id}`, kind: translate('terminal.palette.sessions'), label: translate(session.subtitle ? 'terminal.palette.goToSubtitle' : 'terminal.palette.goTo', { name: session.name, subtitle: session.subtitle }), hint: state.label, icon: SquareTerminal, glyph: <SessionIcon session={session} size={15} />, className: 'session-scope', style: accentStyle(session), run: () => { shell.navigate('terminais'); selectSession(session.id); setTimeout(focusSelected, 80); } });
+      items.push({ id: `terminais:go:${session.id}`, urgency: sessionUrgency(session), kind: translate('terminal.palette.sessions'), label: translate(session.subtitle ? 'terminal.palette.goToSubtitle' : 'terminal.palette.goTo', { name: session.name, subtitle: session.subtitle }), hint: state.label, icon: SquareTerminal, glyph: <SessionIcon session={session} size={15} />, className: 'session-scope', style: accentStyle(session), run: () => { shell.navigate('terminais'); selectSession(session.id); setTimeout(focusSelected, 80); } });
     });
     if (sessionsNeedingAttention().length) {
       items.push({ id: 'terminais:attention', kind: translate('terminal.palette.sessions'), label: translate('terminal.session.attentionNext'), icon: Bell, run: () => { shell.navigate('terminais'); selectNextAttention(); } });
@@ -713,7 +738,7 @@ export default function Workbench() {
     if (current) items.push({ id: 'terminais:docgraph', kind: translate('terminal.palette.studio'), label: translate('terminal.palette.openDocGraph', { name: current.name }), shortcut: shortcutLabel('Mod+Shift+D'), icon: Network, run: () => { shell.navigate('terminais'); openDocGraphTab(current.id); } });
     items.push({ id: 'terminais:sessions', kind: translate('terminal.palette.studio'), label: translate(sessionsCollapsed ? 'terminal.palette.showSessions' : 'terminal.palette.hideSessions'), shortcut: shortcutLabel('Mod+Shift+J'), icon: PanelLeft, run: () => showPanel('sessions', sessionsCollapsed) });
     items.push({ id: 'terminais:focus', kind: translate('terminal.palette.studio'), label: translate(layout.focus ? 'terminal.work.exitFocus' : 'terminal.work.focusMode'), icon: Maximize2, run: toggleFocus });
-    if (current) items.push({ id: 'terminais:restart', kind: translate('terminal.palette.studio'), label: translate('terminal.palette.restartNamed', { name: current.name }), icon: RotateCcw, run: () => restart(currentTerminal.id) });
+    if (current) items.push({ id: 'terminais:restart', kind: translate('terminal.palette.studio'), label: translate('terminal.palette.restartNamed', { name: current.name }), icon: RotateCcw, run: () => requestRestartTerminalRef.current(current, currentTerminal) });
     if (current && currentTerminal.status !== 'disconnected') {
       items.push({ id: 'terminais:browser', kind: translate('terminal.palette.studio'), label: translate('terminal.browser.openForSession', { name: current.name }), shortcut: shortcutLabel('Mod+Shift+B'), icon: Globe, run: () => { shell.navigate('terminais'); openBrowserTab(current.id); } });
       if (current.browser?.status === 'ready') {
@@ -969,6 +994,7 @@ export default function Workbench() {
           setCloseRequest(null);
           if (!request?.id) return;
           if (request.kind === 'terminal') closeTerminal(request.id).then(() => setTimeout(focusSelected, 30)).catch(() => {});
+          else if (request.kind === 'restart') restart(request.id).then(() => setTimeout(focusSelected, 30)).catch(() => {});
           else closeSession(request.id);
         }}
       />

@@ -110,6 +110,9 @@ export function normalizeNetworkPreferences(value = {}) {
     desktopName: cleanDesktopName(config.desktopName),
     requireApproval: config.requireApproval == null ? true : Boolean(config.requireApproval),
     keepAwakeWhilePaired: Boolean(config.keepAwakeWhilePaired),
+    // Vigília com agente trabalhando, decisão 085: ausente vale verdadeiro,
+    // como no Rust, e só um falso explícito desliga.
+    keepAwakeWhileAgentWorks: config.keepAwakeWhileAgentWorks == null ? true : Boolean(config.keepAwakeWhileAgentWorks),
   };
 }
 

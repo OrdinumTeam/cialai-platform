@@ -10,7 +10,7 @@ mod credentials;
 mod protocol;
 mod supervisor;
 
-pub use awake::Awake;
+pub use awake::{AGENT_STALE_OUTPUT, AGENT_WATCH_INTERVAL, Awake};
 pub use protocol::RpcProblem;
 pub use supervisor::{BridgeSession, Supervisor};
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AppWindow, FilePlus2, Monitor, Moon, PanelLeft, PanelRight, PanelRightClose, RefreshCw, Search, Settings, SquareTerminal, Sun, UsersRound } from 'lucide-react';
-import { collectPaletteItems } from './palette-registry.js';
+import { collectPaletteItems, emptyQueryOrder } from './palette-registry.js';
 import { currentOs, shortcutLabel } from '../lib/keys.js';
 import { toggleShortcut } from '../notch/model.js';
 import { setTerminalTheme } from '../terminals/terminal-theme.js';
@@ -20,6 +20,9 @@ function score(item, query) {
 }
 function rank(items, rawQuery) {
   const query = normalize(rawQuery.trim());
+  // Com a busca vazia, as sessoes vem na ordem de urgencia; com texto, a
+  // pontuacao de sempre.
+  if (!query) return emptyQueryOrder(items);
   return items.map((item, order) => ({ item, order, points: score(item, query) })).filter((entry) => entry.points > 0).sort((a, b) => b.points - a.points || a.order - b.order).map((entry) => entry.item);
 }
 

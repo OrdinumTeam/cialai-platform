@@ -62,7 +62,7 @@ import { buildTheme, terminalFont, watchTerminalTheme } from './theme.js';
 import { windowsPty } from './pty-compat.js';
 import { baseName, fmtElapsed, fs, isInside, shellQuote } from './files.js';
 import { nextElapsedChangeMs, shownMetrics } from './shown-metrics.js';
-import { isIdle, metricsDelay, sessionsPollDue, SESSIONS_POLL_MS, usageDue } from './cadence.js';
+import { isIdle, metricsDelay, recentlyInteracted, SESSIONS_POLL_MS, sessionsPollDue, usageDue } from './cadence.js';
 import { createPathLinkProvider } from './path-link-provider.js';
 import { portablePath } from '../lib/paths.js';
 import { getLayout, subscribeLayout } from './layout.js';
@@ -81,7 +81,7 @@ import { consumeOutput, beginReplay } from './replay.js';
 import { reattachDelay, resumeOffset, settledAttempt, shouldReattachOnPoll } from './reattach.js';
 import { OUTPUT_WINDOW_MS, deriveActivity } from './activity-state.js';
 import { untaggedOwner } from './pty-adoption.js';
-import { belowLastDrawn, createResumeCoordinator, restoredNotice, savedSize, waitForPrompt, withoutTailJump } from './restore.js';
+import { belowLastDrawn, createResumeCoordinator, historyPieces, restoredNotice, savedSize, waitForPrompt } from './restore.js';
 import { installTerminalClipboard } from './clipboard.js';
 import { currentOs } from '../lib/keys.js';
 import { TerminalViewport } from './viewport.js';
@@ -97,7 +97,8 @@ import { agentTitleText } from './terminal-tabs.js';
 import { resolveSessionAccent } from './session-accent.js';
 import { activeTerminal, sessionSummary, sessionTerminals, turnMark } from './session-terminals.js';
 import { cleanAgent, cleanTitle, emptyStore, hashText, mirrorText, readStores, storeText, validTag } from './session-store.js';
-import { notifyTerminalEvent } from './alert-sound.js';
+import { notifyTerminalEvent, stopAlertSoundFor } from './alert-sound.js';
+import { ALERT_ATTENTION_DEFER_MS, ALERT_DISCONNECT_GRACE_MS } from './alert-decision.js';
 export { SESSION_COLORS };
 export { activeTerminal, sessionSummary, sessionTerminals };
 
@@ -115,9 +116,8 @@ export const CLOSED_TERMINALS_LIMIT = 10;
 const ACK_THRESHOLD = 32 * 1024;
 const ACK_DELAY_MS = 100;
 const FIT_DEBOUNCE_MS = 50;
-// Shell vivo que volta à tela passa por medidas de passagem enquanto o layout
-// assenta. Neste prazo o PTY espera e recebe só a medida que ficou.
-const HOST_SETTLE_MS = 200;
+// Prazo da rede de seguranca da espera de quem volta a tela, COR-3.
+const HOST_HOLD_FALLBACK_MS = 1000;
 // Metricas e uso do plano seguem o ritmo de cadence.js: 2 s com a secao
 // visivel, 6 s em segundo plano e mais espacado no modo ocioso. O uso do plano
 // e lido junto das metricas enquanto ha um agente rodando, para o numero
@@ -177,6 +177,9 @@ const state = {
   // Ultimo sinal de atividade: tecla, clique, rolagem, saida de terminal ou
   // mudanca de turno. Sem sinal por um minuto, as amostras se espacam.
   lastActivityAt: Date.now(),
+  // Última tecla, clique, toque, rolagem ou foco da pessoa, sem a saída dos
+  // terminais: é ela que diz se um terminal está à vista, ABA-18.
+  lastInteractionAt: Date.now(),
   metricsIdle: false,
   sessionsPolledAt: 0,
   // Forma da lista na ultima varredura que redesenhou, e o relogio do tempo
@@ -477,8 +480,14 @@ function sendPresentation({ terminal, presentation, identity, signature, settled
   }).catch(() => {
     // No celular, recusada com a conexao de pe, pela pessoa que cancelou a
     // autorizacao ou pelo computador: todas as que esperavam ficam
-    // resolvidas, e so um gesto novo pede de novo.
-    if (phone && remote.state().status === 'connected') pendingPresentations().forEach((entry) => { entry.terminal.settledPresentation = entry.settled; });
+    // resolvidas, e so um gesto novo pede de novo. A pagina volta ao que o
+    // computador tem: a revisao abaixo de zero faz a proxima varredura
+    // adotar a apresentacao publicada, mesmo a de revisao zero, COR-4.
+    if (phone && remote.state().status === 'connected') {
+      const refused = pendingPresentations();
+      refused.forEach((entry) => { entry.terminal.settledPresentation = entry.settled; });
+      [terminal, ...refused.map((entry) => entry.terminal)].forEach((entry) => { entry.presentationRevision = -1; });
+    }
   }).finally(() => {
     if (terminal.presentationInFlight?.request === request) terminal.presentationInFlight = null;
     if (presentationGate === request) presentationGate = null;
@@ -966,6 +975,9 @@ function createTerminalRecord(session, { id, title = '', customTitle = false, ag
     if (terminal.inputTransform && !terminal.pasting) data = terminal.inputTransform(data);
     if (!data) return;
     if (terminal.attention) clearAttention(terminal);
+    // Atividade, nao presenca: o xterm responde sozinho a consultas como
+    // ESC[6n, e essas respostas nao podem manter o terminal visto. A presenca
+    // vem dos gestos captados na janela, ABA-18.
     noteActivity();
     writeTerminal(terminal, data);
   }));
@@ -983,9 +995,7 @@ function createTerminalRecord(session, { id, title = '', customTitle = false, ag
     if (terminal.applyingView) return;
     if (terminal.ptyId == null || terminal.status !== 'running') return;
     if (isTauri()) {
-      if (terminal.hostHold) return;
-      terminal.viewport?.track({ cols, rows });
-      invoke('pty_resize', { id: terminal.ptyId, cols, rows }).catch(() => {});
+      if (!terminal.hostHold) sendPtySize(terminal);
     } else terminal.viewport?.resize({ cols, rows }).catch(() => {});
   }));
   // Sino e notificacoes: o unico jeito honesto de saber que um programa no
@@ -1139,6 +1149,7 @@ function handleMessage(terminal, token, message) {
 // inteira so redesenha quando o terminal e o que a sessao mostra; uma aba
 // fora da vista chega ao card pelo resumo.
 function setStatus(terminal, status) {
+  if (terminal.status === 'running' && status === 'disconnected') armDisconnectSound(terminal);
   terminal.status = status;
   applyPtyMode(terminal);
   if (status !== 'exited') terminal.exitRequested = false;
@@ -1365,23 +1376,33 @@ function replayHistory(terminal, bytes, saved) {
   applyPtyMode(terminal);
   if (size) resizeRenderer(terminal, size);
   terminal.sizeHeld = Boolean(size);
-  // O aviso fica logo abaixo da ultima linha desenhada, e nao no pe da tela:
-  // num historico curto, as linhas ficam no alto e nenhuma sai da vista.
-  const body = withoutTailJump(bytes);
-  return new Promise((resolve) => term.write(body || bytes, () => {
-    const lead = body ? belowLastDrawn(term.buffer.active, term.rows) : '';
-    term.write(`${lead}${restoredNotice(saved.updatedAtMs)}`, () => {
-      terminal.replaying = false;
-      terminal.sizeHeld = false;
-      if (size) resizeRenderer(terminal, current);
-      fitNow(terminal);
-      // O historico abre no fim, com o aviso a vista, na aba ativa e na que
-      // so vai aparecer depois.
-      terminal.followTail = true;
-      if (terminal.host) settleTail(terminal);
-      resolve();
-    });
-  }));
+  // Cada volta do shell gravada no historico desceria ao pe da tela. O replay
+  // escreve um pedaco por vez e, antes do seguinte, poe o cursor logo abaixo
+  // da ultima linha desenhada: num historico curto, as linhas ficam no alto,
+  // o aviso logo abaixo delas e nenhuma sai da vista.
+  const pieces = historyPieces(bytes);
+  return new Promise((resolve) => {
+    const finish = () => {
+      term.write(restoredNotice(saved.updatedAtMs), () => {
+        terminal.replaying = false;
+        terminal.sizeHeld = false;
+        if (size) resizeRenderer(terminal, current);
+        fitNow(terminal);
+        // O historico abre no fim, com o aviso a vista, na aba ativa e na que
+        // so vai aparecer depois.
+        terminal.followTail = true;
+        if (terminal.host) settleTail(terminal);
+        resolve();
+      });
+    };
+    const next = (index) => {
+      if (index >= pieces.length) { finish(); return; }
+      const lead = index > 0 ? belowLastDrawn(term.buffer.active, term.rows) : '';
+      if (!lead && !pieces[index].length) { next(index + 1); return; }
+      term.write(lead, () => term.write(pieces[index], () => next(index + 1)));
+    };
+    next(0);
+  });
 }
 
 // O ConPTY redesenha a tela quando o terminal ganha linhas, e o xterm que
@@ -1656,7 +1677,7 @@ function viewportFor(terminal) {
   terminal.viewport?.invalidate();
   terminal.viewport = new TerminalViewport({
     id: terminal.ptyId, invoke,
-    apply: (view) => resizeRenderer(terminal, view),
+    apply: (view) => { terminal.ptySize = { cols: view.cols, rows: view.rows }; resizeRenderer(terminal, view); },
     changed: () => emitSoon({ type: 'viewport', id: terminal.sessionId }),
   });
   return terminal.viewport;
@@ -1680,6 +1701,8 @@ function applyTerminalInfo(terminal, info) {
   terminal.ptyId = info.id;
   terminal.pid = pid;
   terminal.shellFlavor = info.shellFlavor || terminal.shellFlavor || platform().defaultShellFlavor;
+  const known = info.view || info;
+  terminal.ptySize = known.cols && known.rows ? { cols: known.cols, rows: known.rows } : null;
   if (info.view) viewportFor(terminal)?.receive(info.view);
   else if (info.cols && info.rows && !terminal.viewport?.owned) resizeRenderer(terminal, info);
 }
@@ -1750,6 +1773,9 @@ export function isViewed(target) {
   const terminal = Array.isArray(target.terminals) ? null : target;
   const sessionId = terminal ? terminal.sessionId ?? terminal.id : target.id;
   if (!(state.viewMounted && state.viewVisible && state.windowFocused && state.selectedId === sessionId)) return false;
+  // A janela na frente com a pessoa longe da mesa não é leitura: sem
+  // interação nos últimos 180 s, nada está à vista, pela ABA-18.
+  if (!recentlyInteracted(state.lastInteractionAt, Date.now())) return false;
   // No celular a lista cobre a sessao escolhida, que continua escolhida depois
   // de voltar: so conta a tela do terminal, a unica que hospeda o xterm.
   if (isPhone()) {
@@ -1772,8 +1798,39 @@ function signalAttention(terminal, kind, message) {
   terminal.attention = { kind, message, at: Date.now() };
   emitTerminalActivity(terminal);
   emitSessions();
-  // Sino e OSC ficam so no card; o fim de um trabalho comum tambem toca.
+  // O fim de um trabalho comum toca como entregue. Sino e OSC tocam so quando
+  // a pessoa ligou, pela ABA-14; desligados, ficam so no card.
   if (kind === 'finished') soundAlert(terminal, 'delivered');
+  else if (kind === 'bell' || kind === 'notify') attentionSound(terminal, kind);
+}
+
+// Sino e aviso de um terminal com agente esperam uma leitura de turno, para a
+// aprovacao, o entregue ou o erro do mesmo terminal tocarem no lugar deles:
+// tocado um desses, a regra dos 5 s cala o sino. Sem agente, tocam na hora.
+function attentionSound(terminal, kind) {
+  if (!(terminal.activity?.agent || terminal.agentTurn)) {
+    soundAlert(terminal, kind);
+    return;
+  }
+  if (terminal.attentionSoundTimer) clearTimeout(terminal.attentionSoundTimer);
+  terminal.attentionSoundTimer = setTimeout(() => {
+    terminal.attentionSoundTimer = null;
+    if (state.terminals.get(terminal.id) !== terminal) return;
+    soundAlert(terminal, kind);
+  }, ALERT_ATTENTION_DEFER_MS);
+}
+
+// Terminal em uso que cai so toca se seguir caido depois de 5 s: a queda
+// curta, que a reconexao resolve, nao faz barulho. A abertura do app e o
+// replay nao contam, e terminal fechado pela pessoa nao passa por aqui.
+function armDisconnectSound(terminal) {
+  if (!state.hydrated || terminal.replaying) return;
+  if (terminal.disconnectSoundTimer) clearTimeout(terminal.disconnectSoundTimer);
+  terminal.disconnectSoundTimer = setTimeout(() => {
+    terminal.disconnectSoundTimer = null;
+    if (state.terminals.get(terminal.id) !== terminal || terminal.status !== 'disconnected') return;
+    soundAlert(terminal, 'disconnected');
+  }, ALERT_DISCONNECT_GRACE_MS);
 }
 
 // Som de aviso, decisao 084. Nasce nos mesmos pontos que mudam o que card,
@@ -1802,6 +1859,9 @@ export function clearAttention(target) {
 // como visto, para a ordem de urgencia.
 function markSeen(terminal) {
   if (!terminal) return;
+  // O som comprido de um arquivo proprio para quando a pessoa chega ao
+  // terminal que chamou, ABA-15.
+  stopAlertSoundFor(terminal.id);
   const turn = terminal.agentTurn;
   if (turn?.state === 'done') {
     const mark = turnMark(turn);
@@ -1930,6 +1990,9 @@ function applyMetrics(list) {
     const next = {
       available: Boolean(metrics.available),
       cpu: metrics.cpuPercent ?? null,
+      // Núcleos do computador que mediu, para a tela mostrar o CPU de 0 a
+      // 100%, COR-5. O valor por núcleo acima segue decidindo o estado.
+      cores: Number.isInteger(metrics.cpuCores) && metrics.cpuCores > 0 ? metrics.cpuCores : null,
       memory: metrics.memoryBytes ?? null,
       processes: metrics.processes || 0,
       foreground,
@@ -1998,6 +2061,8 @@ function applyMetrics(list) {
     if (turnWas && turnNow !== turnWas) {
       if (turnNow === 'waiting') soundAlert(terminal, 'approval');
       else if (turnWas === 'busy' && turnNow === 'done') soundAlert(terminal, 'delivered');
+      // Saiu da espera ou da entrega e voltou a trabalhar, ABA-14.
+      else if (turnNow === 'busy' && (turnWas === 'waiting' || turnWas === 'done')) soundAlert(terminal, 'working');
     }
     // O explorador acompanha o diretorio do shell do terminal ativo quando a
     // sessao pediu.
@@ -2260,6 +2325,15 @@ function ensureMetrics() {
 // Sinal de atividade: tecla, clique, rolagem, saida de terminal, foco da
 // janela ou mudanca de turno de um agente. Fora do modo ocioso so anota a hora;
 // dentro dele, antecipa a proxima amostra para ja, e o ritmo volta ao normal.
+// Gesto da pessoa. Quem volta depois de mais de 180 s longe passa a ver de
+// novo o terminal da tela, que perde a marca sem tocar som.
+function noteInteraction() {
+  const away = !recentlyInteracted(state.lastInteractionAt, Date.now());
+  state.lastInteractionAt = Date.now();
+  noteActivity();
+  if (away) onViewedChange();
+}
+
 function noteActivity() {
   state.lastActivityAt = Date.now();
   if (!state.metricsIdle) return;
@@ -2291,11 +2365,11 @@ function ensureWatchers() {
   if (typeof window !== 'undefined' && !state.focusWatcher) {
     state.focusWatcher = true;
     watchPixelRatio();
-    window.addEventListener('focus', () => { state.windowFocused = true; noteActivity(); onViewedChange(); });
+    window.addEventListener('focus', () => { state.windowFocused = true; state.lastInteractionAt = Date.now(); noteActivity(); onViewedChange(); });
     window.addEventListener('blur', () => { state.windowFocused = false; });
     // Qualquer gesto na janela tira o app do modo ocioso: cards, menus,
     // explorador e editor contam, nao so o terminal.
-    for (const type of ['keydown', 'pointerdown', 'wheel']) window.addEventListener(type, noteActivity, { capture: true, passive: true });
+    for (const type of ['keydown', 'pointerdown', 'wheel']) window.addEventListener(type, noteInteraction, { capture: true, passive: true });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') noteActivity();
       state.viewVisible = state.viewMounted && document.visibilityState === 'visible';
@@ -2870,9 +2944,11 @@ function disposeTerminal(terminal) {
   terminal.spawnToken = null;
   if (terminal.ackTimer) clearTimeout(terminal.ackTimer);
   if (terminal.fitTimer) clearTimeout(terminal.fitTimer);
-  if (terminal.hostHold) clearTimeout(terminal.hostHold.timer);
+  terminal.hostHold = false;
   if (terminal.activityTimer) clearTimeout(terminal.activityTimer);
   if (terminal.idleTimer) clearTimeout(terminal.idleTimer);
+  if (terminal.attentionSoundTimer) clearTimeout(terminal.attentionSoundTimer);
+  if (terminal.disconnectSoundTimer) clearTimeout(terminal.disconnectSoundTimer);
   if (terminal.reattachTimer) clearTimeout(terminal.reattachTimer);
   terminal.viewport?.invalidate();
   terminal.outputChannel?.dispose?.();
@@ -2980,34 +3056,55 @@ function parkTerminalRecord(terminal) {
   if (terminal.host && !terminal.tailRender) terminal.followTail = atTail(terminal.term);
   terminal.tailRender?.dispose();
   terminal.tailRender = null;
+  terminal.hostHold = false;
+  terminal.holdToken = (terminal.holdToken || 0) + 1;
   terminal.viewport?.release();
   unloadWebgl(terminal);
   if (terminal.term.element) parking().appendChild(terminal.term.element);
   terminal.host = null;
 }
 
-// Na troca de sessão o WKWebView mede o painel novo uma coluna mais estreito
-// antes de assentar, e o shell levava dois SIGWINCH a cada troca. O PTY fica
-// com a medida que tinha ao sair da tela e só recebe a do fim do prazo, se ela
-// mudou de verdade.
-function holdHostResize(terminal) {
-  if (terminal.hostHold) clearTimeout(terminal.hostHold.timer);
-  const { cols, rows } = terminal.hostHold || terminal.term;
-  const timer = setTimeout(() => {
-    terminal.hostHold = null;
-    if (terminal.ptyId == null || terminal.status !== 'running') return;
-    const { cols: nextCols, rows: nextRows } = terminal.term;
-    if (nextCols === cols && nextRows === rows) return;
-    terminal.viewport?.track({ cols: nextCols, rows: nextRows });
-    invoke('pty_resize', { id: terminal.ptyId, cols: nextCols, rows: nextRows }).catch(() => {});
-  }, HOST_SETTLE_MS);
-  terminal.hostHold = { cols, rows, timer };
+// Na troca de sessão o webview mede o painel novo uma coluna mais estreito
+// antes de assentar, e o shell levava dois SIGWINCH a cada troca. Shell vivo
+// que volta à tela: o PTY só recebe a medida que passou dois quadros sem
+// mudar depois de um encaixe, e nada se ela for a que ele já tem. Conta
+// quadros, não milissegundos: no WebKitGTK sem GPU o primeiro quadro chegava
+// depois do prazo de 200 ms da 0.8.0, e a espera agora cresce junto, COR-3.
+function settleHold(terminal) {
+  const token = (terminal.holdToken || 0) + 1;
+  terminal.holdToken = token;
+  const { cols, rows } = terminal.term;
+  if (terminal.ptySize?.cols === cols && terminal.ptySize?.rows === rows) { terminal.hostHold = false; return; }
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (terminal.holdToken !== token || !terminal.hostHold) return;
+    terminal.hostHold = false;
+    sendPtySize(terminal);
+  }));
+}
+
+function sendPtySize(terminal) {
+  if (terminal.ptyId == null || terminal.status !== 'running') return;
+  const { cols, rows } = terminal.term;
+  if (terminal.ptySize?.cols === cols && terminal.ptySize?.rows === rows) return;
+  terminal.ptySize = { cols, rows };
+  terminal.viewport?.track({ cols, rows });
+  invoke('pty_resize', { id: terminal.ptyId, cols, rows }).catch(() => {});
 }
 
 function hostTerminalRecord(terminal, element) {
   // Ja na tela, a pessoa pode ter subido a vista: vale a posicao de agora.
   if (terminal.host && !terminal.tailRender) terminal.followTail = atTail(terminal.term);
-  if (isTauri() && terminal.host !== element && terminal.status === 'running' && terminal.ptyId != null) holdHostResize(terminal);
+  if (isTauri() && terminal.host !== element && terminal.status === 'running' && terminal.ptyId != null) {
+    terminal.hostHold = true;
+    // Rede de seguranca: sem encaixe nenhum depois de entrar na tela, como
+    // na mesma caixa de antes, a espera fecha sozinha e o PTY recebe a
+    // medida do xterm se ela for outra. Nao corre com um encaixe ja contando
+    // quadros, que troca o `holdToken`.
+    const token = terminal.holdToken || 0;
+    setTimeout(() => {
+      if (terminal.hostHold && (terminal.holdToken || 0) === token) settleHold(terminal);
+    }, HOST_HOLD_FALLBACK_MS);
+  }
   if (state.hostedId && state.hostedId !== terminal.id) {
     const previous = state.terminals.get(state.hostedId);
     if (previous) parkTerminalRecord(previous);
@@ -3043,6 +3140,7 @@ function fitAndResizeTerminal(terminal) {
   terminal.fitTimer = setTimeout(() => {
     terminal.fitTimer = null;
     fitNow(terminal);
+    if (terminal.hostHold && terminal.host) settleHold(terminal);
   }, FIT_DEBOUNCE_MS);
 }
 

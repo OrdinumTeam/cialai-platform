@@ -44,6 +44,9 @@ tauri-plugin-notification = "2"
 # O cache do Claude Desktop grava o corpo em zstd e nenhum dos tres sistemas
 # traz decoder que um app assinado possa chamar.
 zstd = "0.13"
+# Som proprio dos avisos, ABA-15 da 0.8.1: o arquivo escolhido vira WAV no
+# Rust, porque o webview do AppImage so le WAV. Rust puro, MPL-2.0.
+symphonia = { version = "0.5.5", default-features = false, features = ["wav", "aiff", "pcm", "flac", "mp3", "ogg", "vorbis"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

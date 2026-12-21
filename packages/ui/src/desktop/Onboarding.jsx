@@ -25,6 +25,7 @@ const DEFAULT_PREFS = {
     desktopName: null,
     requireApproval: true,
     keepAwakeWhilePaired: false,
+    keepAwakeWhileAgentWorks: true,
   },
 };
 

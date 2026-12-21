@@ -20,9 +20,9 @@
 
 import React, { memo, useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Bell, CheckCircle2, ChevronDown, ChevronUp, MoreHorizontal, Pin, Power, Sparkles, XCircle } from 'lucide-react';
-import { fmtCost, fmtCpu, fmtElapsed, fmtMemory, fmtPlan, fmtResetAt, shortPath } from '../files.js';
+import { fmtCores, fmtCost, fmtCpu, fmtElapsed, fmtMemory, fmtPlan, fmtResetAt, shortPath } from '../files.js';
 import { describe, revealTerminal, runningLabel, sessionPlan, sessionProfileLabel, sessionUsage, toggleCollapsed } from '../runtime.js';
-import { sessionSummary } from '../session-terminals.js';
+import { metricsBreakdown, sessionSummary } from '../session-terminals.js';
 import { sessionAccentStyle } from '../session-accent.js';
 import { shownMetrics } from '../shown-metrics.js';
 import { wasDragged } from '../drag.js';
@@ -167,6 +167,18 @@ export function multiCardKey(session) {
   ].join('|');
 }
 
+// Dica da linha de CPU e memória, COR-5: o total em núcleos e, com várias
+// abas, o que cada uma pesa.
+function metricsTitle(session) {
+  return metricsBreakdown(session, {
+    title: (terminal) => terminalLook(terminal, session.cwd).title,
+    cpu: fmtCpu,
+    cores: fmtCores,
+    memory: fmtMemory,
+    labels: { cpu: translate('terminal.common.cpu'), memory: translate('terminal.common.memory') },
+  }) || undefined;
+}
+
 // Corpo do card de uma sessao com varios terminais: subtitulo, a linha de
 // estado do terminal mais urgente com o tempo dele, qual aba e, a atencao
 // pendente, os chips e CPU e memoria somadas.
@@ -175,7 +187,7 @@ function MultiTerminalBody({ session, summary, status, selected, touch, onOpen }
   const look = terminalLook(terminal, session.cwd);
   const elapsed = terminal.jobStartedAt && terminal.status === 'running' ? fmtElapsed(Date.now() - terminal.jobStartedAt) : null;
   const attention = terminal.attention;
-  const cpu = summary.metrics.available && summary.metrics.cpu != null ? fmtCpu(summary.metrics.cpu) : null;
+  const cpu = summary.metrics.available && summary.metrics.cpu != null ? fmtCpu(summary.metrics.cpu, summary.metrics.cores) : null;
   const memory = summary.metrics.available && summary.metrics.memory > 0 ? fmtMemory(summary.metrics.memory) : null;
   return <>
     {session.subtitle ? <div className="terminais-card__subtitle">{session.subtitle}</div> : null}
@@ -196,7 +208,7 @@ function MultiTerminalBody({ session, summary, status, selected, touch, onOpen }
     ) : null}
     <TerminalChips session={session} showActive={selected && !touch} onOpen={onOpen} />
     {cpu != null || memory != null ? (
-      <div className="terminais-card__metrics">
+      <div className="terminais-card__metrics" title={metricsTitle(session)}>
         {cpu != null ? <span><em>{translate('terminal.common.cpu')}</em> {cpu}</span> : null}
         {memory != null ? <span><em>{translate('terminal.common.memory')}</em> {memory}</span> : null}
       </div>
@@ -248,7 +260,7 @@ function SessionCard({
   const status = describe(terminal);
   const running = runningLabel(terminal);
   const activity = terminal.activity;
-  const cpu = summary.metrics.available && summary.metrics.cpu != null ? fmtCpu(summary.metrics.cpu) : null;
+  const cpu = summary.metrics.available && summary.metrics.cpu != null ? fmtCpu(summary.metrics.cpu, summary.metrics.cores) : null;
   const memory = summary.metrics.available && summary.metrics.memory > 0 ? fmtMemory(summary.metrics.memory) : null;
   const metricsUnavailable = terminal.status === 'running' && activity && !activity.available;
   // O uso e do agente, entao acompanha o nome dele na linha do que esta
@@ -410,7 +422,7 @@ function SessionCard({
         </div>
       ) : null}
       {terminal.status === 'running' ? (
-        <div className="terminais-card__metrics">
+        <div className="terminais-card__metrics" title={metricsTitle(session)}>
           {cpu != null ? <span><em>{translate('terminal.common.cpu')}</em> {cpu}</span> : null}
           {memory != null ? <span><em>{translate('terminal.common.memory')}</em> {memory}</span> : null}
           {metricsUnavailable ? <span className="terminais-card__metrics-off">{translate('terminal.session.metricsUnavailable')}</span> : null}

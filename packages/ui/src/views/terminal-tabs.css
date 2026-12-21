@@ -33,17 +33,15 @@ html[data-shell="desktop"] .terminais-termtab__glyph{width:14px;height:14px;colo
 html[data-shell="desktop"] .terminais-termtab:hover .terminais-termtab__glyph{color:var(--mac-label-2)}
 html[data-shell="desktop"] .terminais-termtab.is-active .terminais-termtab__glyph{color:var(--mac-accent-text)}
 html[data-shell="desktop"] .terminais-termtab__title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* Uso do plano da IA, ABA-22: numero pequeno depois do titulo, na cor do
+   texto secundario; leitura velha fica apagada. */
+html[data-shell="desktop"] .terminais-termtab__usage{flex:none;font-size:10.5px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--mac-label-3)}
+html[data-shell="desktop"] .terminais-termtab.is-active .terminais-termtab__usage{color:var(--mac-label-2)}
+html[data-shell="desktop"] .terminais-termtab__usage.is-stale{opacity:.5}
 
-/* Marca de estado: barras no tom da sessao, bolinha nos tons semanticos.
-   A aprovacao pulsa pelo mesmo macPulse dos avisos. */
-html[data-shell="desktop"] .terminais-termtab__bars{flex:0 0 auto}
-html[data-shell="desktop"] .terminais-termtab__bars i{background:var(--mac-accent)}
-html[data-shell="desktop"] .terminais-termtab__dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%}
-html[data-shell="desktop"] .terminais-termtab__dot--warn{background:var(--mac-warn);box-shadow:0 0 0 3px color-mix(in srgb,var(--mac-warn) 22%,transparent)}
-html[data-shell="desktop"] .terminais-termtab__dot--bad{background:var(--mac-bad)}
-html[data-shell="desktop"] .terminais-termtab__dot--ok{background:var(--mac-ok)}
-html[data-shell="desktop"] .terminais-termtab__dot--accent{background:var(--mac-accent)}
-html[data-shell="desktop"] .terminais-termtab__dot.is-pulse{animation:macPulse 1.6s ease-in-out infinite}
+/* Marca de estado, ABA-17: o arco corre pela borda da aba no trabalho, e
+   exclamacao, check e x ficam parados depois do titulo, na cor da sessao.
+   As regras comuns estao em terminal-chips.css. */
 
 /* Fechar: visivel na aba ativa e ao passar o mouse; nas outras o lugar fica
    reservado, para o titulo nao pular. */
@@ -75,5 +73,3 @@ html[data-shell="desktop"] .terminais-menu__key{font:inherit;font-size:11.5px;fo
 html[data-shell="desktop"] .terminais-menu__item.is-active .terminais-menu__key{color:inherit;opacity:.75}
 html[data-shell="desktop"] .terminais-termtabs__menu{min-width:252px}
 
-@media (prefers-reduced-motion:reduce){html[data-shell="desktop"] .terminais-termtab__dot.is-pulse{animation:none}}
-html[data-shell="desktop"][data-motion="none"] .terminais-termtab__dot.is-pulse{animation:none}

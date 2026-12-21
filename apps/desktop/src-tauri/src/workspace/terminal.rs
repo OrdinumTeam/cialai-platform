@@ -335,6 +335,38 @@ pub struct SessionMetrics {
     /// `None` quando a sessao ainda nao produziu nada.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_age_ms: Option<u64>,
+    /// Nucleos logicos deste computador. A pagina divide o CPU por ele para
+    /// mostrar o uso em relacao a maquina inteira, pela COR-5 da 0.8.1; o
+    /// valor por nucleo continua o mesmo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_cores: Option<u16>,
+}
+
+/// Nucleos logicos do computador, lidos uma vez.
+pub fn cpu_cores() -> Option<u16> {
+    static CORES: std::sync::OnceLock<Option<u16>> = std::sync::OnceLock::new();
+    *CORES.get_or_init(|| {
+        std::thread::available_parallelism()
+            .ok()
+            .and_then(|count| u16::try_from(count.get()).ok())
+    })
+}
+
+/// Algum terminal desta amostra tem agente com turno ocupado e saida recente.
+/// Turno esperando aprovacao nao conta, e terminal sem saida ha mais de
+/// [`crate::tunnel::AGENT_STALE_OUTPUT`] tambem nao: o agente que
+/// travou nao segura o computador. Decisao 085.
+pub fn any_agent_busy(metrics: &[SessionMetrics]) -> bool {
+    let stale = crate::tunnel::AGENT_STALE_OUTPUT.as_millis();
+    metrics.iter().any(|sample| {
+        sample
+            .agent_turn
+            .as_ref()
+            .is_some_and(|turn| turn.state == agent_state::TurnState::Busy)
+            && sample
+                .output_age_ms
+                .is_some_and(|age| u128::from(age) < stale)
+    })
 }
 
 enum Message {
@@ -2232,6 +2264,7 @@ impl TerminalManager {
                     agent_turn: None,
                     agent_session_id: None,
                     output_age_ms,
+                    cpu_cores: cpu_cores(),
                 });
                 continue;
             };
@@ -2340,6 +2373,7 @@ impl TerminalManager {
                 agent_turn,
                 agent_session_id,
                 output_age_ms,
+                cpu_cores: cpu_cores(),
             });
         }
         samples.retain(|member, _| alive.contains(member));
@@ -2929,6 +2963,69 @@ fn validate_view_size(cols: u16, rows: u16) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn metrics_carry_the_logical_cores_and_the_awake_reads_busy_agents() {
+        let cores = super::cpu_cores().expect("nucleos do computador");
+        assert!(cores >= 1);
+        assert_eq!(
+            Some(cores as usize),
+            std::thread::available_parallelism()
+                .ok()
+                .map(|count| count.get())
+        );
+        let sample =
+            |state: Option<super::agent_state::TurnState>, age: Option<u64>| SessionMetrics {
+                id: 1,
+                tag: "t".into(),
+                pid: Some(1),
+                available: true,
+                cpu_percent: Some(449.0),
+                memory_bytes: Some(1),
+                processes: 1,
+                foreground: None,
+                agent: Some("Claude Code".into()),
+                agent_profile: None,
+                agent_config_dir: None,
+                agent_profile_name: None,
+                shell_cwd: None,
+                agent_turn: state.map(|state| AgentTurn {
+                    state,
+                    since_ms: 1,
+                    waiting_for: None,
+                }),
+                agent_session_id: None,
+                output_age_ms: age,
+                cpu_cores: Some(10),
+            };
+        let json = serde_json::to_value(sample(None, None)).unwrap();
+        assert_eq!(
+            json["cpuCores"], 10,
+            "a pagina recebe os nucleos junto das metricas"
+        );
+        assert_eq!(
+            json["cpuPercent"], 449.0,
+            "o valor por nucleo continua o mesmo"
+        );
+        use super::agent_state::TurnState;
+        assert!(super::any_agent_busy(&[sample(
+            Some(TurnState::Busy),
+            Some(1_000)
+        )]));
+        assert!(
+            !super::any_agent_busy(&[sample(Some(TurnState::Waiting), Some(1_000))]),
+            "esperando aprovacao nao segura o computador"
+        );
+        assert!(
+            !super::any_agent_busy(&[sample(Some(TurnState::Busy), Some(31 * 60 * 1000))]),
+            "sem saida ha 30 min nao conta"
+        );
+        assert!(!super::any_agent_busy(&[sample(
+            Some(TurnState::Busy),
+            None
+        )]));
+        assert!(!super::any_agent_busy(&[sample(None, Some(10))]));
+    }
+
     use super::*;
 
     #[cfg(unix)]

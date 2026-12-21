@@ -20,6 +20,13 @@
 // toca num elemento de midia, que sai inteiro da saida dormindo e a solta
 // quando acaba. O `blob:` ja e permitido em `media-src`.
 //
+// Som proprio, ABA-15 da 0.8.1: o Rust guarda um WAV por acontecimento e a
+// pagina o le por `alert_sound_read` na hora de tocar, sem cache, para o
+// audio decodificado sair da memoria com o fim do som. No macOS e no Windows
+// ele toca pelo mesmo contexto dos tons; no Linux, pelo elemento de midia. Um
+// som novo corta o anterior com uma saida curta, e qualquer falha toca o som
+// do Cialai no lugar.
+//
 // `notifyTerminalEvent` e a entrada do runtime: junta a decisao de
 // `alert-decision.js`, as preferencias do aparelho e o motor.
 
@@ -27,6 +34,7 @@ import {
   createAlertRecord,
   decideAlert,
   DEFAULT_ALERT_PREFERENCES,
+  normalizeAlertFiles,
   normalizeAlertPreferences,
   normalizeAlertVolume,
   PHONE_ALERT_PREFERENCES,
@@ -38,6 +46,13 @@ export const ALERT_SOUNDS = Object.freeze({
   delivered: Object.freeze([[880, 0, 0.55], [1318.5, 0.13, 0.8]]),
   approval: Object.freeze([[987.8, 0, 0.32], [987.8, 0.17, 0.32], [1318.5, 0.34, 0.7]]),
   error: Object.freeze([[440, 0, 0.45], [329.6, 0.18, 0.7]]),
+  // ABA-14 da 0.8.1: comecou a trabalhar com um toque curto e grave, sino com
+  // um toque agudo, aviso do programa com dois toques iguais e desconectado
+  // com tres toques descendo.
+  working: Object.freeze([[392, 0, 0.3]]),
+  bell: Object.freeze([[1760, 0, 0.4]]),
+  notify: Object.freeze([[1174.7, 0, 0.28], [1174.7, 0.2, 0.5]]),
+  disconnected: Object.freeze([[784, 0, 0.3], [622.3, 0.16, 0.3], [493.9, 0.32, 0.65]]),
 });
 // Ganho do volume 100. O volume da preferencia escala daqui para baixo, por
 // cima do volume do sistema.
@@ -116,6 +131,27 @@ function browserClipUrl(bytes) {
   return URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
 }
 
+function browserRevokeUrl(url) {
+  try { URL.revokeObjectURL(url); } catch (_error) { /* ja solto */ }
+}
+
+// WAV guardado pelo Rust para o acontecimento, ou nulo fora do app.
+async function browserLoadFile(kind) {
+  if (typeof window === 'undefined' || !window.__TAURI_INTERNALS__) return null;
+  const { invoke } = await import('../lib/native.js');
+  return invoke('alert_sound_read', { key: kind });
+}
+
+function arrayBufferOf(bytes) {
+  if (bytes instanceof ArrayBuffer) return bytes;
+  if (ArrayBuffer.isView(bytes)) return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  if (Array.isArray(bytes)) return Uint8Array.from(bytes).buffer;
+  return null;
+}
+
+// Saida curta do som que e cortado por outro.
+export const ALERT_CUT_FADE_S = 0.06;
+
 // PCM de 16 bits, um canal.
 export function encodeAlertWav(samples, rate = ALERT_CLIP_RATE) {
   const bytes = new ArrayBuffer(44 + samples.length * 2);
@@ -162,6 +198,8 @@ export function createAlertSound({
   getOfflineAudioContext = browserOfflineAudioContext,
   createMediaElement = browserMediaElement,
   createClipUrl = browserClipUrl,
+  revokeClipUrl = browserRevokeUrl,
+  loadFile = browserLoadFile,
   usePrerendered = linuxDesktop,
   events = typeof window !== 'undefined' ? window : null,
   setTimer = (callback, ms) => setTimeout(callback, ms),
@@ -176,6 +214,15 @@ export function createAlertSound({
   // Um WAV por desenho, feito no primeiro uso; falha sai do cache.
   const clips = new Map();
   let clipsPlaying = 0;
+  // Som de arquivo tocando agora, com o jeito de corta-lo.
+  let current = null;
+
+  function stopCurrent() {
+    const playing = current;
+    current = null;
+    if (!playing) return;
+    try { playing.stop(); } catch (_error) { /* ja parou */ }
+  }
 
   function open() {
     if (context && context.state !== 'closed') return context;
@@ -294,46 +341,192 @@ export function createAlertSound({
     return true;
   }
 
+  // Contexto pronto para tocar, ou nulo quando o pedido foi passado para
+  // tras ou o sistema pede um gesto.
+  async function runningContext(mine) {
+    if (suspending) {
+      await suspending;
+      if (mine !== ticket) return null;
+    }
+    const ready = open();
+    if (!ready) return null;
+    if (ready.state !== 'running') {
+      let ok = false;
+      try { ok = await waitRunning(ready); } catch (_error) { ok = false; }
+      if (!ok) {
+        armUnlock();
+        return null;
+      }
+      if (mine !== ticket || ready !== context || ready.state !== 'running') return null;
+    }
+    return ready;
+  }
+
+  // Linux: o WAV vai inteiro para um elemento de midia.
+  function playFileElement(data, level, mine, onEnd) {
+    let url;
+    let element;
+    try {
+      url = createClipUrl(new Uint8Array(data));
+      element = createMediaElement(url);
+    } catch (_error) { element = null; }
+    if (!element) {
+      if (url) revokeClipUrl(url);
+      return Promise.resolve(null);
+    }
+    let released = false;
+    const release = (ended) => {
+      if (released) return;
+      released = true;
+      clipsPlaying -= 1;
+      element.removeEventListener('ended', onEnded);
+      element.removeEventListener('error', onFailed);
+      try { element.pause?.(); } catch (_error) { /* ja parado */ }
+      try { element.removeAttribute('src'); element.load(); } catch (_error) { /* ja solto */ }
+      revokeClipUrl(url);
+      if (current?.element === element) current = null;
+      if (ended && onEnd) onEnd();
+    };
+    const onEnded = () => release(true);
+    const onFailed = () => release(true);
+    clipsPlaying += 1;
+    element.addEventListener('ended', onEnded);
+    element.addEventListener('error', onFailed);
+    element.volume = level / 100;
+    const handle = {
+      element,
+      stop: () => {
+        // Tres degraus em 60 ms, para o corte nao estalar.
+        const steps = 3;
+        for (let step = 1; step <= steps; step += 1) {
+          setTimer(() => { try { element.volume = (level / 100) * (1 - step / steps); } catch (_error) { /* solto */ } }, (ALERT_CUT_FADE_S * 1000 * step) / (steps + 1));
+        }
+        setTimer(() => release(true), ALERT_CUT_FADE_S * 1000);
+      },
+    };
+    return Promise.resolve(element.play()).then(() => {
+      if (mine !== ticket) { release(false); return false; }
+      current = handle;
+      disarmUnlock();
+      return true;
+    }, () => {
+      release(false);
+      // Recusado o arquivo, o som do Cialai ainda tenta, como promete o
+      // cabecalho; um pedido mais novo e que passa na frente.
+      return mine === ticket ? null : false;
+    });
+  }
+
+  // macOS e Windows: o mesmo contexto dos tons, com um ganho para o volume.
+  async function playFileContext(data, level, mine, onEnd) {
+    const ready = await runningContext(mine);
+    if (!ready) return mine === ticket ? null : false;
+    let buffer;
+    try { buffer = await ready.decodeAudioData(data); } catch (_error) { return null; }
+    if (mine !== ticket || ready !== context) return false;
+    const source = ready.createBufferSource();
+    const gain = ready.createGain();
+    source.buffer = buffer;
+    gain.gain.setValueAtTime(level / 100, ready.currentTime);
+    source.connect(gain);
+    gain.connect(ready.destination);
+    let ended = false;
+    const handle = {
+      stop: () => {
+        const at = ready.currentTime;
+        try {
+          gain.gain.setValueAtTime(gain.gain.value, at);
+          gain.gain.linearRampToValueAtTime(0, at + ALERT_CUT_FADE_S);
+          source.stop(at + ALERT_CUT_FADE_S + 0.01);
+        } catch (_error) { /* ja parou */ }
+      },
+    };
+    source.onended = () => {
+      if (ended) return;
+      ended = true;
+      source.disconnect();
+      gain.disconnect();
+      if (current === handle) current = null;
+      if (onEnd) onEnd();
+    };
+    source.start();
+    current = handle;
+    disarmUnlock();
+    scheduleSuspend(Math.ceil((buffer.duration || 0) * 1000));
+    return true;
+  }
+
+  // Devolve se o arquivo tocou, falso quando outro pedido passou na frente e
+  // nulo quando nao deu e o som do Cialai deve tocar.
+  async function playFile(kind, level, mine, onEnd, terminals) {
+    let bytes;
+    try { bytes = await loadFile(kind); } catch (_error) { return null; }
+    if (mine !== ticket) return false;
+    const data = bytes ? arrayBufferOf(bytes) : null;
+    if (!data || !data.byteLength) return null;
+    const played = await (usePrerendered() ? playFileElement(data, level, mine, onEnd) : playFileContext(data, level, mine, onEnd));
+    if (played && current) current.terminals = terminals;
+    return played;
+  }
+
   // Devolve se o som saiu. Nunca lanca erro: aviso sonoro nao derruba nada.
-  async function play(kind, volume) {
+  // Com `file`, toca o arquivo guardado do acontecimento e, se ele faltar,
+  // o som do Cialai. `onEnd` avisa o fim, para o botao de ouvir voltar.
+  async function play(kind, volume, { file = false, onEnd = null, terminals = [] } = {}) {
     const pattern = ALERT_SOUNDS[kind];
     const level = normalizeAlertVolume(volume);
     if (!pattern || level <= 0) return false;
     // So o pedido mais recente toca quando o contexto volta; os outros, e
-    // qualquer um com o contexto bloqueado, sao pulados.
+    // qualquer um com o contexto bloqueado, sao pulados. Um som novo corta o
+    // arquivo que estiver tocando.
     const mine = ++ticket;
-    if (usePrerendered()) {
-      const played = await playClip(kind, level, mine);
+    stopCurrent();
+    if (file) {
+      const played = await playFile(kind, level, mine, onEnd, terminals);
       if (played !== null) return played;
       if (mine !== ticket) return false;
     }
-    if (suspending) {
-      await suspending;
+    if (usePrerendered()) {
+      const played = await playClip(kind, level, mine);
+      if (played !== null) {
+        if (played && onEnd) setTimer(onEnd, alertSoundLengthMs(kind));
+        return played;
+      }
       if (mine !== ticket) return false;
     }
-    const current = open();
-    if (!current) return false;
-    if (current.state !== 'running') {
-      let ready = false;
-      try { ready = await waitRunning(current); } catch (_error) { ready = false; }
-      if (!ready) {
-        armUnlock();
-        return false;
-      }
-      if (mine !== ticket || current !== context || current.state !== 'running') return false;
-    }
+    const ready = await runningContext(mine);
+    if (!ready) return false;
     try {
-      emit(current, pattern, (level / 100) * ALERT_PEAK_GAIN);
+      emit(ready, pattern, (level / 100) * ALERT_PEAK_GAIN);
     } catch (_error) {
       return false;
     }
     disarmUnlock();
     scheduleSuspend(alertSoundLengthMs(kind));
+    if (onEnd) setTimer(onEnd, alertSoundLengthMs(kind));
+    return true;
+  }
+
+  // Corta o som de arquivo que estiver tocando, com a saida curta.
+  function stop() {
+    ticket += 1;
+    stopCurrent();
+  }
+
+  // Para o som de arquivo de um aviso quando a pessoa chega a um dos
+  // terminais que ele representa. A previa das Preferencias nao representa
+  // terminal nenhum e nunca e cortada por isso.
+  function stopFor(terminalId) {
+    if (!current?.terminals?.includes(String(terminalId))) return false;
+    stop();
     return true;
   }
 
   return {
     play,
+    stop,
+    stopFor,
+    get playingFile() { return current != null; },
     get state() { return context ? context.state : 'none'; },
     get listening() { return unlockArmed; },
     get pendingTimer() { return suspendTimer != null; },
@@ -355,6 +548,8 @@ export function createTerminalAlerts({
   let record = createAlertRecord(openedAt);
   let timer = null;
   let timerAt = null;
+  // Terminais que o ultimo som representou: chegar a um deles para o som.
+  let lastTerminals = [];
 
   function schedule(wakeAt) {
     if (wakeAt == null) {
@@ -379,7 +574,10 @@ export function createTerminalAlerts({
       const result = decideAlert({ ...event, prefs, record });
       record = result.record;
       schedule(result.wakeAt);
-      if (result.sound) Promise.resolve(sound.play(result.sound, prefs.volume)).catch(() => {});
+      if (result.sound) {
+        lastTerminals = Object.entries(record.played || {}).filter(([, at]) => at === event.now).map(([id]) => id);
+        Promise.resolve(sound.play(result.sound, prefs.volume, { terminals: lastTerminals })).catch(() => {});
+      }
       return result.sound;
     } catch (_error) {
       return null;
@@ -392,6 +590,7 @@ export function createTerminalAlerts({
     },
     get record() { return record; },
     get pendingTimer() { return timer != null; },
+    get lastTerminals() { return lastTerminals; },
   };
 }
 
@@ -400,6 +599,8 @@ export function createTerminalAlerts({
 const SILENT = Object.freeze({ ...DEFAULT_ALERT_PREFERENCES, sound: false });
 const OPENED_AT = Date.now();
 let desktopPreferences = null;
+// Arquivos proprios do computador, ABA-15. A pagina do celular nao usa.
+let desktopFiles = {};
 let desktopLoading = null;
 let engine = null;
 let alerts = null;
@@ -415,6 +616,16 @@ export function setAlertPreferences(value) {
   return desktopPreferences;
 }
 
+// Mapa de arquivos proprios, devolvido pelos comandos `alert_sound_*`.
+export function setAlertFiles(value) {
+  desktopFiles = normalizeAlertFiles(value);
+  return desktopFiles;
+}
+
+function usesFile(kind) {
+  return desktopShell() && Boolean(desktopFiles[kind]);
+}
+
 // Computador: bloco `alerts` do `preferences.json`, lido uma vez pelo
 // `get_preferences` no primeiro acontecimento e depois mantido pelas
 // Preferencias. Fora do app, a previa usa o padrao. Leitura falha conta como
@@ -426,7 +637,10 @@ function desktopAlertPreferences() {
     desktopLoading = import('../lib/native.js')
       .then(({ invoke }) => invoke('get_preferences'))
       .then((prefs) => {
-        if (!desktopPreferences) desktopPreferences = normalizeAlertPreferences(prefs?.alerts);
+        if (!desktopPreferences) {
+          desktopPreferences = normalizeAlertPreferences(prefs?.alerts);
+          desktopFiles = normalizeAlertFiles(prefs?.alerts?.files);
+        }
         return desktopPreferences;
       })
       .catch(() => SILENT)
@@ -453,7 +667,7 @@ function deviceEngine() {
 function deviceAlerts() {
   if (!alerts) {
     alerts = createTerminalAlerts({
-      sound: { play: (kind, volume) => deviceEngine().play(kind, volume) },
+      sound: { play: (kind, volume, { terminals = [] } = {}) => deviceEngine().play(kind, volume, { file: usesFile(kind), terminals }) },
       preferences: readAlertPreferences,
       openedAt: OPENED_AT,
     });
@@ -470,7 +684,19 @@ export function notifyTerminalEvent({ kind, terminalId, viewed, restoring = fals
   return deviceAlerts().notify({ kind, terminalId, viewed, restoring, now });
 }
 
-// Botao de ouvir das Preferencias: toca na hora, sem passar pela decisao.
-export function previewAlertSound(kind, volume) {
-  return deviceEngine().play(kind, volume);
+// Botao de ouvir das Preferencias: toca na hora, sem passar pela decisao, o
+// arquivo proprio quando houver. `onEnd` avisa o fim, para o botao voltar.
+export function previewAlertSound(kind, volume, { onEnd = null } = {}) {
+  return deviceEngine().play(kind, volume, { file: usesFile(kind), onEnd });
+}
+
+// Para o som de arquivo que estiver tocando.
+export function stopAlertSound() {
+  if (engine) engine.stop();
+}
+
+// Chegar ao terminal que chamou para o som comprido, ABA-15.
+export function stopAlertSoundFor(terminalId) {
+  if (!engine || terminalId == null) return;
+  engine.stopFor(terminalId);
 }

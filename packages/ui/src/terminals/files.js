@@ -215,8 +215,26 @@ export function fmtMemory(bytes) {
   return `${(value / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
-export function fmtCpu(percent) {
+// CPU do card em relacao a maquina inteira, pela COR-5 da 0.8.1. O Rust mede
+// como porcentagem de um nucleo; com `cores`, a tela divide por ele e fica de
+// 0 a 100%. Sem o numero de nucleos, mostra o valor em nucleos, e nunca uma
+// porcentagem acima de 100.
+export function fmtCpu(percent, cores) {
   if (percent == null || !Number.isFinite(percent)) return null;
+  const count = Number(cores);
+  if (!(Number.isInteger(count) && count > 0)) return fmtCores(percent);
+  return fmtPercent(Math.min(100, Math.max(0, percent) / count));
+}
+
+// Valor em nucleos, com uma casa: 449% vira 4,5 nucleos.
+export function fmtCores(percent) {
+  if (percent == null || !Number.isFinite(percent)) return null;
+  const value = Math.max(0, percent) / 100;
+  const text = value.toLocaleString(getLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return translate(value <= 1 ? 'terminal.metrics.coresOne' : 'terminal.metrics.coresMany', { value: text });
+}
+
+function fmtPercent(percent) {
   const value = Math.max(0, percent);
   if (value < 0.5) return '0%';
   if (value < 10) return `${value.toLocaleString(getLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;

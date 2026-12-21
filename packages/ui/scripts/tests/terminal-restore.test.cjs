@@ -30,13 +30,61 @@ function screen(rows, { text = {}, painted = {} } = {}) {
   return { baseY: 7, getLine: (index) => line(index - 7) };
 }
 
-test('o replay tira do fim so a descida ao pe que o Rust acrescenta', async () => {
-  const { withoutTailJump } = await load();
-  const jump = [0x1b, 0x5b, 0x39, 0x39, 0x39, 0x42, 0x0d, 0x0a];
-  const body = Uint8Array.from([...Buffer.from('saida\x1b[0m'), ...jump]);
-  assert.deepEqual([...withoutTailJump(body)], [...Buffer.from('saida\x1b[0m')]);
-  assert.equal(withoutTailJump(Uint8Array.from(Buffer.from('saida\r\n'))), null, 'sem a descida, nada muda');
-  assert.equal(withoutTailJump(new Uint8Array(3)), null);
+// A volta ao estado padrao gravada pelo Rust, igual a `TERMINAL_RESET` de
+// journal.rs fora do Windows, e a marca de Shell reaberto que vem depois dela.
+const RESET = '\x1b[?2026l\x1b[?1049l\x1b7\x1b[r\x1b8\x1b[?25h\x1b[?1l\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l\x1b[?1004l\x1b[?2004l\x1b[<u\x1b[>4;0m\x1b[?7h\x1b[0m\x1b[999B\r\n';
+const WINDOWS_RESET = '\x1b[?1049l\x1b7\x1b[r\x1b8\x1b[?25h\x1b[?1l\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l\x1b[?1004l\x1b[?2004l\x1b[>4;0m\x1b[?7h\x1b[0m\x1b[999B\r\n';
+const reopened = (n) => `${RESET}\x1b[2mShell reaberto ${n}\x1b[0m\r\n`;
+const bytes = (text) => Uint8Array.from(Buffer.from(text, 'latin1'));
+const text = (piece) => Buffer.from(piece).toString('latin1');
+
+test('o replay corta o historico em cada descida da volta ao estado padrao, no meio e no fim', async () => {
+  const { historyPieces } = await load();
+  const cut = RESET.slice(0, -'\x1b[999B\r\n'.length);
+  assert.deepEqual(historyPieces(bytes(`saida${RESET}`)).map(text), [`saida${cut}`, ''], 'no fim deixa um pedaco vazio');
+  assert.deepEqual(historyPieces(bytes(`um${reopened(1)}dois${RESET}`)).map(text), [`um${cut}`, '\x1b[2mShell reaberto 1\x1b[0m\r\ndois' + cut, ''], 'a marca do meio tambem perde a descida, COR-2');
+  assert.deepEqual(historyPieces(bytes(`a${WINDOWS_RESET}`)).map(text), [`a${WINDOWS_RESET.slice(0, -8)}`, ''], 'vale a variante do Windows');
+  assert.deepEqual(historyPieces(bytes('saida\r\n')).map(text), ['saida\r\n'], 'sem a volta, nada muda');
+  assert.deepEqual(historyPieces(bytes('vim\x1b[999B\r\nfim')).map(text), ['vim\x1b[999B\r\nfim'], 'descida solta de um programa fica intacta');
+  assert.deepEqual(historyPieces(new Uint8Array(0)).map(text), ['']);
+});
+
+// Repete o replay de `runtime.js` num xterm de verdade: pedaco a pedaco, com o
+// cursor logo abaixo da ultima linha desenhada antes de cada um.
+async function replay(log, { rows = 48, after = 40 } = {}) {
+  globalThis.window ??= globalThis;
+  globalThis.self ??= globalThis;
+  globalThis.navigator ??= { userAgent: 'node', platform: 'MacIntel' };
+  const { Terminal } = await import('@xterm/xterm/lib/xterm.mjs');
+  const { belowLastDrawn, historyPieces } = await load();
+  const term = new Terminal({ cols: 90, rows, allowProposedApi: true });
+  const write = (data) => new Promise((resolve) => term.write(data, resolve));
+  const pieces = historyPieces(bytes(log));
+  for (let index = 0; index < pieces.length; index += 1) {
+    if (index > 0) await write(belowLastDrawn(term.buffer.active, term.rows));
+    if (pieces[index].length) await write(pieces[index]);
+  }
+  await write('\x1b[2mHistorico restaurado\x1b[0m\r\n');
+  term.resize(90, after);
+  const buffer = term.buffer.active;
+  const lines = [];
+  for (let row = 0; row < term.rows; row += 1) lines.push(buffer.getLine(buffer.baseY + row).translateToString(true));
+  term.dispose();
+  return { baseY: buffer.baseY, lines };
+}
+
+test('o historico curto abre no alto na primeira, na segunda e na terceira restauracao', async () => {
+  const first = 'PS> dir\r\ncurta 1\r\ncurta 2\r\ncurta 3\r\nPS> ';
+  const second = `${first}${reopened(1)}PS> ls\r\nx\r\nPS> `;
+  const third = `${second}${reopened(2)}PS> pwd\r\n/p\r\nPS> `;
+  for (const [label, log] of [['primeira', first], ['segunda', second], ['terceira', third]]) {
+    const { baseY, lines } = await replay(`${log}${RESET}`);
+    assert.equal(baseY, 0, `${label} restauracao abre sem rolar`);
+    assert.equal(lines[0], 'PS> dir', `${label} restauracao comeca no alto`);
+    const notice = lines.indexOf('Historico restaurado');
+    assert.ok(notice > 0, `${label} restauracao mostra o aviso`);
+    assert.ok(lines.slice(0, notice).every(Boolean), `${label} restauracao sem linha vazia antes do aviso: ${JSON.stringify(lines.slice(0, notice + 1))}`);
+  }
 });
 
 test('o aviso vai para a linha seguinte a ultima desenhada, sem cobrir nada', async () => {

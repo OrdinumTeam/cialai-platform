@@ -91,7 +91,7 @@ assert.match(supervisor, /const EDGE_COMMANDS: &\[&str\] = &\["net\.start"\];/, 
 // Constantes portáteis do cenário.
 const portable = await import(pathToFileURL(`${root}tools/selftest/portable.js`).href);
 assert.deepEqual(portable.NETWORK_READY_STATES, ['pairable', 'accessible']);
-assert.deepEqual(portable.NETWORK_FIELDS, ['desktopName', 'keepAwakeWhilePaired', 'requireApproval']);
+assert.deepEqual(portable.NETWORK_FIELDS, ['desktopName', 'keepAwakeWhileAgentWorks', 'keepAwakeWhilePaired', 'requireApproval']);
 assert.equal(portable.PAIR_QR_PREFIX, 'CIALAI2.');
 assert.equal(portable.DIAGNOSTIC_CHECKS, 11);
 assert.ok(portable.NETWORK_READY_MS >= 60000, 'a primeira execução do Tor precisa de folga');

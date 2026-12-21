@@ -5,6 +5,7 @@
 //! Dev Browser, persistencia e a ponte limitada a terminais. Stack, VPN,
 //! reunioes, Node e Python pertenciam ao Control e nao fazem parte deste app.
 
+mod alert_sounds;
 pub mod bridge;
 pub mod cli;
 mod clipboard;
@@ -151,6 +152,10 @@ pub fn run() {
             commands::pty_attach,
             commands::pty_list,
             commands::pty_metrics,
+            alert_sounds::alert_sound_choose,
+            alert_sounds::alert_sound_reset,
+            alert_sounds::alert_sound_read,
+            alert_sounds::alert_sound_missing,
             commands::pty_saved,
             commands::pty_resume_agent,
             commands::pty_saved_history,
@@ -222,7 +227,10 @@ pub fn run() {
             let preferences = prefs::Preferences::load(app.handle());
             let chromium = preferences.dev_browser.chromium_path.clone();
             let backdrop = preferences.window.backdrop().to_string();
-            let awake = tunnel::Awake::start(preferences.network.keep_awake_while_paired);
+            let awake = tunnel::Awake::start(
+                preferences.network.keep_awake_while_paired,
+                preferences.network.keep_awake_while_agent_works,
+            );
             app.manage(awake.clone());
             let prefs = prefs::PrefsState::new(preferences);
             app.manage(prefs.clone());
@@ -231,6 +239,31 @@ pub fn run() {
                 prefs,
             ));
             app.manage(workspace::watch::Watcher::new(app.handle().clone()));
+            // Vigilia com agente trabalhando, decisao 085: a pagina deixa de
+            // pedir metricas com a janela escondida, e minimizar o Cialai
+            // soltava a vigilia no meio do turno. O Rust mede sozinho a cada
+            // 20 s com a opcao ligada; a amostra e a mesma da pagina, com
+            // cache, entao nao repete a varredura.
+            let agent_watch = app.handle().clone();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(tunnel::AGENT_WATCH_INTERVAL);
+                    let enabled = agent_watch
+                        .state::<prefs::PrefsState>()
+                        .get()
+                        .network
+                        .keep_awake_while_agent_works;
+                    if !enabled {
+                        continue;
+                    }
+                    let metrics = agent_watch
+                        .state::<workspace::terminal::TerminalManager>()
+                        .metrics();
+                    agent_watch
+                        .state::<tunnel::Awake>()
+                        .agents_busy(workspace::terminal::any_agent_busy(&metrics));
+                }
+            });
             app.manage(workspace::files::FindCache::default());
             app.manage(clipboard::ClipboardFiles::default());
             app.manage(workspace::ai::UsageCache::default());

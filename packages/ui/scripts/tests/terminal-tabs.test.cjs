@@ -12,13 +12,20 @@ const shell = (id, over = {}) => ({ id, status: 'running', title: '', customTitl
 const claude = (id, over = {}) => shell(id, { activity: { shellCwd: '/repo/app', agent: 'Claude Code', foreground: { pid: 7, agent: 'Claude Code', command: 'claude' } }, ...over });
 const session = (terminals, over = {}) => ({ id: terminals[0]?.id || 's', cwd: '/repo/app', terminals, activeTerminalId: terminals[0]?.id || null, ...over });
 
-test('a faixa só aparece com mais de um terminal ou quando a pessoa pede uma aba', async () => {
+test('a faixa aparece em toda sessão local, mesmo com um terminal só, e nunca no Broto', async () => {
   const { showTabStrip } = await load();
-  assert.equal(showTabStrip(session([shell('a')])), false, 'sessão de um terminal fica como sempre');
+  assert.equal(showTabStrip(session([shell('a')])), true, 'sessão de um terminal mostra a aba única, ABA-13');
   assert.equal(showTabStrip(session([shell('a'), shell('b')])), true);
-  assert.equal(showTabStrip(session([shell('a')]), { requested: true }), true, '⌘T mostra a faixa com o menu');
-  assert.equal(showTabStrip(session([shell('a')], { deviceId: 'broto-1' }), { requested: true }), false, 'Broto tem um terminal só');
+  assert.equal(showTabStrip(session([shell('a')], { deviceId: 'broto-1' })), false, 'Broto tem um terminal só');
   assert.equal(showTabStrip(null), false);
+});
+
+test('reiniciar confirma com processo em primeiro plano e reinicia direto com o shell no prompt', async () => {
+  const { restartDecision } = await load();
+  assert.equal(restartDecision(claude('a')), 'confirm', 'agente trabalhando pede confirmação, COR-1');
+  assert.equal(restartDecision(shell('a')), 'restart');
+  assert.equal(restartDecision(shell('a', { status: 'exited', activity: { foreground: { pid: 1 } } })), 'restart', 'terminal encerrado não tem o que interromper');
+  assert.equal(restartDecision(null), 'restart');
 });
 
 test('fechar aba confirma com processo em primeiro plano, fecha direto sem ele, e a última aba fecha a sessão', async () => {
@@ -63,10 +70,22 @@ test('o estado e o ícone nunca vêm do título', async () => {
   assert.equal(tabState(quiet).state, 'idle');
   assert.equal(tabAgentKind(quiet), null);
   const waiting = claude('b', { agentTurn: { state: 'waiting' }, title: 'tudo certo', customTitle: true });
-  assert.deepEqual([tabState(waiting).state, tabState(waiting).tone, tabState(waiting).pulse], ['approval', 'warn', true]);
+  assert.deepEqual([tabState(waiting).state, tabState(waiting).mark, tabState(waiting).pulse], ['approval', 'exclaim', false]);
   assert.equal(tabAgentKind(waiting), 'claude');
   const working = claude('c', { agentTurn: { state: 'busy' } });
-  assert.equal(tabState(working).mark, 'bars');
+  assert.equal(tabState(working).mark, 'arc');
+});
+
+test('a forma diz o estado e a cor é sempre a da sessão, ABA-17', async () => {
+  const { tabStateMark } = await load();
+  const marks = Object.fromEntries(['approval', 'error', 'working', 'running', 'fresh', 'idle'].map((state) => [state, tabStateMark(state)]));
+  assert.deepEqual(Object.fromEntries(Object.entries(marks).map(([state, look]) => [state, look.mark])), {
+    approval: 'exclaim', error: 'cross', working: 'arc', running: 'arc', fresh: 'check', idle: null,
+  });
+  for (const [state, look] of Object.entries(marks)) {
+    if (state !== 'idle') assert.equal(look.tone, 'session', `${state} usa a cor da sessão`);
+    assert.equal(look.pulse, false, `${state} não pisca`);
+  }
 });
 
 test('aba seguinte, anterior e por número, com o 9 valendo a última', async () => {
@@ -175,4 +194,17 @@ test('a faixa redesenha nos eventos de abas da própria sessão', async () => {
   assert.equal(matches({ type: 'terminal', id: 'dois', sessionId: 'dois' }), false);
   assert.equal(matches({ type: 'activity', id: 'dois' }), false);
   assert.equal(matches({ type: 'sessions' }), false);
+});
+
+test('a aba mostra o uso do plano da IA do agente que roda nela, ABA-22', async () => {
+  const { tabUsage } = await load();
+  const agent = { status: 'running', activity: { agent: 'Claude Code' } };
+  const plan = { stale: false, windows: [{ id: 'five_hour', percent: 37.6 }, { id: 'week', percent: 80 }] };
+  assert.deepEqual(tabUsage(agent, plan), { percent: 38, stale: false }, 'a janela principal, arredondada');
+  assert.deepEqual(tabUsage(agent, { ...plan, stale: true }), { percent: 38, stale: true }, 'leitura velha fica marcada');
+  assert.deepEqual(tabUsage(agent, { windows: [{ percent: 140 }] }), { percent: 100, stale: false }, 'nunca passa de 100');
+  assert.equal(tabUsage(agent, null), null, 'sem leitura, sem número');
+  assert.equal(tabUsage(agent, { windows: [] }), null);
+  assert.equal(tabUsage({ status: 'running', activity: { agent: null } }, plan), null, 'terminal sem agente não mostra');
+  assert.equal(tabUsage({ status: 'exited', activity: { agent: 'Codex' } }, plan), null, 'aba encerrada não mostra');
 });

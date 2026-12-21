@@ -23,10 +23,11 @@ async function setup(overrides = {}) {
 
 test('preferencias: padrao do computador, do celular e campos de tipo errado', async () => {
   const { DEFAULT_ALERT_PREFERENCES, PHONE_ALERT_PREFERENCES, normalizeAlertPreferences } = await load();
-  assert.deepEqual(DEFAULT_ALERT_PREFERENCES, { sound: true, approval: true, delivered: true, error: true, volume: 70 });
-  assert.deepEqual(PHONE_ALERT_PREFERENCES, { sound: false, approval: true, delivered: true, error: true, volume: 70 });
+  assert.deepEqual(DEFAULT_ALERT_PREFERENCES, { sound: true, approval: true, delivered: true, error: true, working: false, bell: false, notify: false, disconnected: false, volume: 70 });
+  assert.deepEqual(PHONE_ALERT_PREFERENCES, { sound: false, approval: true, delivered: true, error: true, working: false, bell: false, notify: false, disconnected: false, volume: 70 });
   assert.deepEqual(normalizeAlertPreferences(undefined), DEFAULT_ALERT_PREFERENCES);
-  assert.deepEqual(normalizeAlertPreferences({ sound: 'sim', error: false, volume: 140, extra: 1 }), { sound: true, approval: true, delivered: true, error: false, volume: 100 });
+  assert.deepEqual(normalizeAlertPreferences({ sound: 'sim', error: false, volume: 140, extra: 1 }), { sound: true, approval: true, delivered: true, error: false, working: false, bell: false, notify: false, disconnected: false, volume: 100 });
+  assert.deepEqual(normalizeAlertPreferences({ working: true, bell: 'sim', disconnected: true }), { sound: true, approval: true, delivered: true, error: true, working: true, bell: false, notify: false, disconnected: true, volume: 70 }, 'os quatro da ABA-14 so ligam com verdadeiro');
   assert.equal(normalizeAlertPreferences({ volume: -3 }).volume, 0);
   assert.equal(normalizeAlertPreferences({ volume: 42.6 }).volume, 43);
   assert.equal(normalizeAlertPreferences({ volume: '90' }).volume, 70, 'texto nao vira volume');
@@ -34,10 +35,15 @@ test('preferencias: padrao do computador, do celular e campos de tipo errado', a
   assert.equal(normalizeAlertPreferences({}, PHONE_ALERT_PREFERENCES).sound, false, 'o celular nasce desligado');
 });
 
-test('so aprovacao, entregue e erro tocam; sino e OSC nao', async () => {
+test('sete acontecimentos; os quatro da 0.8.1 nascem desligados e o resto e ignorado', async () => {
   const { step, tick, mod } = await setup();
-  assert.deepEqual(mod.ALERT_KINDS, ['approval', 'error', 'delivered']);
-  for (const [index, kind] of ['bell', 'notify', 'finished', 'osc', ''].entries()) {
+  assert.deepEqual(mod.ALERT_KINDS, ['approval', 'error', 'disconnected', 'notify', 'bell', 'delivered', 'working']);
+  for (const [index, kind] of ['working', 'bell', 'notify', 'disconnected'].entries()) {
+    const result = step({ kind, terminalId: `d${index}`, now: T + index });
+    assert.equal(result.sound, null, kind);
+    assert.equal(result.reason, 'disabled', `${kind} desligado por padrao`);
+  }
+  for (const [index, kind] of ['finished', 'osc', ''].entries()) {
     const result = step({ kind, terminalId: `t${index}`, now: T + index });
     assert.equal(result.sound, null, kind);
     assert.equal(result.reason, 'ignored', kind);
@@ -189,4 +195,47 @@ test('relogio que volta nao prende o terminal nem a abertura', async () => {
   const record = mod.createAlertRecord(T);
   const before = mod.decideAlert({ kind: 'approval', terminalId: 'z', viewed: false, prefs: mod.DEFAULT_ALERT_PREFERENCES, now: T - 60_000, record });
   assert.equal(before.sound, 'approval');
+});
+
+test('ligados, os quatro novos tocam e cedem na rajada pela ordem do documento 18, ABA-14', async () => {
+  const on = { working: true, bell: true, notify: true, disconnected: true };
+  {
+    const { step, tick } = await setup(on);
+    assert.equal(step({ kind: 'working', terminalId: 'a', now: T }).reason, 'pending');
+    assert.equal(tick(T + 1000).sound, 'working', 'sozinho, comecou a trabalhar toca');
+  }
+  {
+    const { step, tick } = await setup(on);
+    step({ kind: 'working', terminalId: 'a', now: T });
+    step({ kind: 'bell', terminalId: 'b', now: T + 100 });
+    step({ kind: 'delivered', terminalId: 'c', now: T + 200 });
+    assert.equal(tick(T + 1000).sound, 'bell', 'sino vence entregue e comecou a trabalhar');
+  }
+  {
+    const { step, tick } = await setup(on);
+    step({ kind: 'notify', terminalId: 'a', now: T });
+    step({ kind: 'disconnected', terminalId: 'b', now: T + 100 });
+    step({ kind: 'bell', terminalId: 'c', now: T + 200 });
+    assert.equal(tick(T + 1000).sound, 'disconnected', 'desconectado vence aviso e sino');
+  }
+  {
+    const { step, tick } = await setup(on);
+    step({ kind: 'disconnected', terminalId: 'a', now: T });
+    step({ kind: 'error', terminalId: 'b', now: T + 100 });
+    assert.equal(tick(T + 1000).sound, 'error', 'erro vence desconectado');
+  }
+  {
+    const { step } = await setup(on);
+    assert.equal(step({ kind: 'approval', terminalId: 'a', now: T }).sound, 'approval');
+    assert.equal(step({ kind: 'bell', terminalId: 'a', now: T + 2500 }).reason, 'repeat', 'o sino do agente que pediu aprovacao fica calado pela regra dos 5 s');
+  }
+  {
+    const { step, tick } = await setup(on);
+    for (const [index, id] of ['a', 'b', 'c'].entries()) step({ kind: 'disconnected', terminalId: id, now: T + index * 10 });
+    assert.equal(tick(T + 1000).sound, 'disconnected');
+    assert.equal(tick(T + 2000).sound, null, 'tres quedas no mesmo segundo viram um som so');
+  }
+  const mod = await load();
+  assert.equal(mod.ALERT_ATTENTION_DEFER_MS, 2500);
+  assert.equal(mod.ALERT_DISCONNECT_GRACE_MS, 5000);
 });
