@@ -25,7 +25,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
@@ -256,7 +256,20 @@ pub struct TerminalExit {
     pub signal: Option<String>,
     /// O shell durou menos que [`EARLY_EXIT_WINDOW`].
     pub early: bool,
+    /// A morte foi pedida por `pty_kill`, de qualquer cliente: fechar a aba,
+    /// reiniciar ou trocar de pasta. Quem nao pediu fica sabendo que nao foi
+    /// falha. Processo que saiu sozinho, ou por sinal de fora do Cialai, nao
+    /// leva a marca. No fio, so aparece quando verdadeiro.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub requested: bool,
 }
+
+/// Como um PTY local morreu. `kill` e a thread que espera o processo
+/// disputam a troca a partir de [`EXIT_RUNNING`]: quem chega primeiro decide,
+/// entao um `kill` que chega depois de o processo sair sozinho nao vira pedido.
+const EXIT_RUNNING: u8 = 0;
+const EXIT_REQUESTED: u8 = 1;
+const EXIT_ON_ITS_OWN: u8 = 2;
 
 /// Processo que esta com o terminal em primeiro plano: o lider do grupo de
 /// processos que o tty aponta, quando nao e o proprio shell.
@@ -662,6 +675,8 @@ struct Session {
     resume_output: String,
     resume_at: Option<Instant>,
     user_input: bool,
+    /// [`EXIT_RUNNING`], [`EXIT_REQUESTED`] ou [`EXIT_ON_ITS_OWN`].
+    exit_cause: Arc<AtomicU8>,
 }
 
 #[derive(Clone)]
@@ -685,6 +700,18 @@ const VIEW_LEASE: Duration = Duration::from_secs(45);
 type ViewNotifier = Arc<dyn Fn(TerminalView) + Send + Sync>;
 
 impl Session {
+    /// Marca a morte como pedida, se o processo ainda nao saiu sozinho.
+    /// Roda com a trava do manager, a mesma que o `finish` usa para remover
+    /// a sessao.
+    fn request_exit(&self) {
+        let _ = self.exit_cause.compare_exchange(
+            EXIT_RUNNING,
+            EXIT_REQUESTED,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
+    }
+
     fn subscribed(&self, key: SubscriberKey) -> bool {
         key == SubscriberKey::Webview
             || (!self.link.closed.load(Ordering::SeqCst)
@@ -1264,8 +1291,18 @@ impl TerminalManager {
             }
             let _ = drained_tx.send(());
         });
+        let exit_cause = Arc::new(AtomicU8::new(EXIT_RUNNING));
+        let waited = exit_cause.clone();
         thread::spawn(move || {
             let status = child.wait().ok();
+            // Sem pedido antes disto, o processo saiu sozinho ou por sinal de
+            // fora do Cialai. Um pedido ja feito continua valendo.
+            let _ = waited.compare_exchange(
+                EXIT_RUNNING,
+                EXIT_ON_ITS_OWN,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
             send_exit_after_drain(tx_exit, status, drained_rx);
         });
 
@@ -1305,6 +1342,7 @@ impl TerminalManager {
                 resume_output: String::new(),
                 resume_at: None,
                 user_input: false,
+                exit_cause,
             },
         );
         if let Some(store) = &self.journal {
@@ -1858,7 +1896,8 @@ impl TerminalManager {
     }
 
     /// SIGHUP no shell, que repassa aos jobs. Se em 400 ms a sessao ainda
-    /// existe, SIGKILL. O fim chega ao webview pela thread de lote.
+    /// existe, SIGKILL. O fim chega ao webview pela thread de lote, marcado
+    /// como pedido, venha o `pty_kill` de qual cliente vier.
     pub fn kill(&self, id: u32) -> Result<(), String> {
         if id >= broto::FIRST_ID {
             return self.broto.as_ref().ok_or_else(closed_error)?.kill(id);
@@ -1867,6 +1906,8 @@ impl TerminalManager {
             let guard = self.lock();
             let session = guard.sessions.get(&id).ok_or_else(closed_error)?;
             session.link.drain();
+            // O processo pode ja ter saido sozinho; ai a morte nao foi pedida.
+            session.request_exit();
             (
                 session.killer.clone_killer(),
                 session.info.pid,
@@ -1909,6 +1950,7 @@ impl TerminalManager {
                 .values()
                 .map(|session| {
                     session.link.drain();
+                    session.request_exit();
                     (
                         session.info.id,
                         session.killer.clone_killer(),
@@ -2377,31 +2419,42 @@ impl TerminalManager {
                     ),
                     None => (-1, None),
                 };
-                let early = self.finish(id, code, signal.clone());
-                let payload = serde_json::json!({
+                let (early, requested) = self.finish(id, code, signal.clone());
+                let mut payload = serde_json::json!({
                     "type": "exit",
                     "code": code,
                     "signal": signal,
                     "early": early,
                 });
+                if requested {
+                    payload["requested"] = serde_json::Value::Bool(true);
+                }
                 link.send(InvokeResponseBody::Json(payload.to_string()));
                 break;
             }
         }
     }
 
-    /// Remove a sessao e avisa o app. Devolve se o shell saiu cedo demais.
-    fn finish(&self, id: u32, code: i32, signal: Option<String>) -> bool {
+    /// Remove a sessao e avisa o app. Devolve se o shell saiu cedo demais e se
+    /// a morte foi pedida.
+    fn finish(&self, id: u32, code: i32, signal: Option<String>) -> (bool, bool) {
         self.metrics_epoch.fetch_add(1, Ordering::Relaxed);
         let removed = self.lock().sessions.remove(&id);
         let early = removed
             .as_ref()
             .map(|session| session.spawned_at.elapsed() < EARLY_EXIT_WINDOW)
             .unwrap_or(false);
+        let requested = removed
+            .as_ref()
+            .is_some_and(|session| session.exit_cause.load(Ordering::SeqCst) == EXIT_REQUESTED);
         if let Some(session) = removed {
             session.link.close();
-            // Shell encerrado com o app aberto: nao ha mais agente para
-            // retomar. Na saida do app a conversa fica guardada.
+            // Shell que saiu sozinho com o app aberto: nao ha agente rodando,
+            // so fica a conversa guardada que ainda nao foi retomada. Morte
+            // pedida, como fechar a aba, guarda tambem a conversa do agente
+            // que rodava, na mesma precedencia da amostra, para a aba
+            // reaberta retomar: a amostra tira a conversa de `resume_record`
+            // quando ve o agente. Na saida do app, vale a ultima amostra.
             if let Some(store) = self
                 .journal
                 .as_ref()
@@ -2410,14 +2463,16 @@ impl TerminalManager {
                 let (cols, rows) = session
                     .local_size
                     .unwrap_or((session.info.cols, session.info.rows));
+                let agent = if requested {
+                    session
+                        .observed_agent
+                        .map(|observed| observed.record)
+                        .or(session.resume_record)
+                } else {
+                    session.resume_record
+                };
                 store.write_meta(
-                    &SavedMeta::sample(
-                        &session.info.tag,
-                        &session.info.cwd,
-                        cols,
-                        rows,
-                        session.resume_record,
-                    ),
+                    &SavedMeta::sample(&session.info.tag, &session.info.cwd, cols, rows, agent),
                     || true,
                 );
             }
@@ -2427,8 +2482,9 @@ impl TerminalManager {
             code,
             signal,
             early,
+            requested,
         });
-        early
+        (early, requested)
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -6566,6 +6622,305 @@ echo 'recovered-fixture'
         let (_, exit) = collect_until_exit(&rx, &mut queries);
         assert!(exit.is_some(), "o fim da sessao deve chegar pelo canal");
         assert!(manager.list().is_empty());
+    }
+
+    /// Manager que guarda cada `TerminalExit`, o mesmo valor que vira
+    /// `pty://exit` no webview e na ponte.
+    fn exit_recorder() -> (TerminalManager, Arc<Mutex<Vec<TerminalExit>>>) {
+        let exits = Arc::new(Mutex::new(Vec::new()));
+        let seen = exits.clone();
+        let manager = TerminalManager::with_notifier(Arc::new(move |exit| {
+            seen.lock().unwrap().push(exit);
+        }));
+        (manager, exits)
+    }
+
+    fn wait_for_exit(exits: &Mutex<Vec<TerminalExit>>, id: u32) -> TerminalExit {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(exit) = exits.lock().unwrap().iter().find(|exit| exit.id == id) {
+                return exit.clone();
+            }
+            assert!(Instant::now() < deadline, "o fim do PTY {id} nao chegou");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    // Duas abas da mesma sessao: o celular fecha uma e o computador, que nao
+    // pediu, precisa saber que nao foi falha. Todo assinante e o evento
+    // recebem a marca.
+    #[test]
+    fn requested_kill_is_marked_for_every_subscriber() {
+        let (manager, exits) = exit_recorder();
+        let shell = pty::TestShell::isolated();
+        let (tx, rx) = channel::<InvokeResponseBody>();
+        let sink = Channel::new(move |body| {
+            let _ = tx.send(body);
+            Ok(())
+        });
+        let info = spawn_test_shell(
+            &manager,
+            &shell,
+            "kill_marked",
+            SubscriberKey::Webview,
+            sink,
+        );
+        let (phone_tx, phone_rx) = channel::<InvokeResponseBody>();
+        manager
+            .attach_for(
+                info.id,
+                SubscriberKey::Remote(7),
+                Channel::new(move |body| {
+                    let _ = phone_tx.send(body);
+                    Ok(())
+                }),
+            )
+            .expect("o celular assina o mesmo PTY");
+        manager.kill(info.id).expect("kill vindo do celular");
+        let mut queries = LaterCursorQueries::new("kill_marked", &manager, info.id);
+        let (_, desktop) = collect_until_exit(&rx, &mut queries);
+        let desktop = desktop.expect("fim no computador");
+        assert_eq!(desktop["requested"], true);
+        let mut phone_queries = LaterCursorQueries::new("kill_marked_phone", &manager, info.id);
+        let (_, phone) = collect_until_exit(&phone_rx, &mut phone_queries);
+        assert_eq!(phone.expect("fim no celular")["requested"], true);
+        let event = wait_for_exit(&exits, info.id);
+        assert!(event.requested);
+        assert_eq!(serde_json::to_value(&event).unwrap()["requested"], true);
+    }
+
+    #[test]
+    fn requested_kill_without_subscribers_is_still_marked() {
+        let (manager, exits) = exit_recorder();
+        let shell = pty::TestShell::isolated();
+        let info = spawn_test_shell(
+            &manager,
+            &shell,
+            "kill_alone",
+            SubscriberKey::Webview,
+            Channel::new(|_| Ok(())),
+        );
+        manager
+            .detach(info.id, SubscriberKey::Webview)
+            .expect("detach");
+        manager.kill(info.id).expect("kill");
+        let event = wait_for_exit(&exits, info.id);
+        assert!(event.requested);
+        assert_eq!(serde_json::to_value(&event).unwrap()["requested"], true);
+        assert!(manager.list().is_empty());
+    }
+
+    // Um processo que sai sozinho com erro continua sendo falha: sem a marca,
+    // nem no canal nem no evento, onde o campo nem aparece.
+    #[test]
+    fn spontaneous_exit_with_an_error_is_not_marked() {
+        let (manager, exits) = exit_recorder();
+        let shell = pty::TestShell::isolated();
+        let (tx, rx) = channel::<InvokeResponseBody>();
+        let sink = Channel::new(move |body| {
+            let _ = tx.send(body);
+            Ok(())
+        });
+        let info = spawn_test_shell(&manager, &shell, "exit_alone", SubscriberKey::Webview, sink);
+        manager.write(info.id, &shell.exit_with(3)).expect("write");
+        let mut queries = LaterCursorQueries::new("exit_alone", &manager, info.id);
+        let (_, exit) = collect_until_exit(&rx, &mut queries);
+        let exit = exit.expect("fim pelo canal");
+        assert_eq!(exit["code"], 3);
+        assert!(exit.get("requested").is_none(), "fim: {exit}");
+        let event = wait_for_exit(&exits, info.id);
+        assert!(!event.requested);
+        assert!(
+            serde_json::to_value(&event)
+                .unwrap()
+                .get("requested")
+                .is_none()
+        );
+    }
+
+    // O shell sai sozinho e o pedido de fim chega antes de o `finish` remover
+    // a sessao. O teste segura a trava do manager, que o `finish` precisa,
+    // espera o processo sair e da o mesmo passo que o `kill` da com a trava.
+    // Depois o `kill` de verdade, que chega antes ou depois do `finish`.
+    // Em nenhum dos casos a saida vira morte pedida.
+    #[cfg(unix)]
+    #[test]
+    fn kill_after_the_process_exited_on_its_own_is_not_marked() {
+        let (manager, exits) = exit_recorder();
+        let shell = pty::TestShell::isolated();
+        let mut held = false;
+        for attempt in 0..3 {
+            let (tx, rx) = channel::<InvokeResponseBody>();
+            let sink = Channel::new(move |body| {
+                let _ = tx.send(body);
+                Ok(())
+            });
+            let tag = format!("late_kill_{attempt}");
+            let info = spawn_test_shell(&manager, &shell, &tag, SubscriberKey::Webview, sink);
+            manager.write(info.id, &shell.exit_with(7)).expect("write");
+            {
+                let guard = manager.lock();
+                if let Some(session) = guard.sessions.get(&info.id) {
+                    let deadline = Instant::now() + Duration::from_secs(20);
+                    while session.exit_cause.load(Ordering::SeqCst) != EXIT_ON_ITS_OWN {
+                        assert!(Instant::now() < deadline, "o shell nao saiu");
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    session.request_exit();
+                    assert_eq!(session.exit_cause.load(Ordering::SeqCst), EXIT_ON_ITS_OWN);
+                    held = true;
+                }
+            }
+            let _ = manager.kill(info.id);
+            let mut queries = LaterCursorQueries::new("late_kill", &manager, info.id);
+            let (_, exit) = collect_until_exit(&rx, &mut queries);
+            let exit = exit.expect("fim pelo canal");
+            assert_eq!(exit["code"], 7);
+            assert!(exit.get("requested").is_none(), "fim: {exit}");
+            assert!(!wait_for_exit(&exits, info.id).requested);
+            if held {
+                break;
+            }
+        }
+        assert!(held, "a sessao precisa seguir aberta depois da saida");
+    }
+
+    // A amostra ve o agente e tira a conversa de `resume_record`, porque ela
+    // passa a viver em `observed_agent`. Fechar a aba com o app aberto
+    // guarda essa conversa, para o ⇧⌘T retomar. Um shell que sai sozinho
+    // segue sem retomada.
+    #[test]
+    fn probe_closed_tab_keeps_its_resume_plan() {
+        for agent in [resume::CLAUDE, resume::CODEX] {
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path().canonicalize().unwrap();
+            let config = home.join(if agent == resume::CODEX {
+                ".codex"
+            } else {
+                ".claude"
+            });
+            std::fs::create_dir_all(config.join("sessions")).unwrap();
+            let source = Arc::new(procs::FakeProcs::default());
+            let manager = TerminalManager::with_environment(
+                Arc::new(|_| {}),
+                Arc::new(|_| {}),
+                PrefsState::new(Preferences::default()),
+                home.clone(),
+                source.clone(),
+            )
+            .with_journal(home.join("journal"));
+            struct Cleanup(TerminalManager);
+            impl Drop for Cleanup {
+                fn drop(&mut self) {
+                    self.0.kill_all_blocking();
+                }
+            }
+            let _cleanup = Cleanup(manager.clone());
+            let shell = pty::TestShell::isolated();
+            let ids = [
+                "12345678-1234-4234-8234-123456789abc",
+                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            ];
+            let mut tabs = Vec::new();
+            for (i, uuid) in ids.iter().enumerate() {
+                let tag = format!("closed_tab_{i}");
+                let (tx, rx) = channel::<InvokeResponseBody>();
+                let info = manager
+                    .spawn_for_with_spec(
+                        home.to_str().unwrap(),
+                        80,
+                        24,
+                        CursorPosition::default(),
+                        &tag,
+                        SubscriberKey::Webview,
+                        Channel::new(move |body| {
+                            let _ = tx.send(body);
+                            Ok(())
+                        }),
+                        shell.spec(),
+                        &manager.prefs.get(),
+                    )
+                    .unwrap();
+                let shell_pid = info.pid.unwrap();
+                let agent_pid = 910_000 + i as u32;
+                source.set_children(shell_pid, vec![agent_pid]);
+                source.set_info(procs::ProcInfo {
+                    pid: shell_pid,
+                    ..Default::default()
+                });
+                source.set_info(procs::ProcInfo {
+                    pid: agent_pid,
+                    ppid: shell_pid,
+                    start_sec: 100,
+                    ..Default::default()
+                });
+                source.set_cwd(agent_pid, home.to_string_lossy());
+                let program = if agent == resume::CODEX {
+                    "codex"
+                } else {
+                    "claude"
+                };
+                source.set_command(
+                    agent_pid,
+                    CommandLine {
+                        exe: program.into(),
+                        argv: vec![program.into()],
+                        env: Default::default(),
+                    },
+                );
+                let path = if agent == resume::CODEX {
+                    config.join(format!("sessions/rollout-2026-10-16-{uuid}.jsonl"))
+                } else {
+                    config.join(format!("sessions/{agent_pid}.json"))
+                };
+                let record = if agent == resume::CODEX {
+                    serde_json::json!({"type":"session_meta","payload":{"id":uuid,"cwd":home}})
+                } else {
+                    serde_json::json!({"pid":agent_pid,"sessionId":uuid,"cwd":home,"startedAt":100000,"kind":"interactive"})
+                };
+                std::fs::write(&path, record.to_string()).unwrap();
+                source.set_open_files(agent_pid, vec![path.to_string_lossy().into_owned()]);
+                tabs.push((tag, info, rx));
+            }
+            snapshot(
+                &manager.inner,
+                manager.journal.as_deref().unwrap(),
+                &manager.commands,
+                &home,
+                source.as_ref(),
+                &manager.closing,
+            );
+            for (tag, info, _) in &tabs {
+                let guard = manager.lock();
+                let session = &guard.sessions[&info.id];
+                assert!(session.resume_record.is_none(), "{agent} {tag}");
+                assert!(session.observed_agent.is_some(), "{agent} {tag}");
+            }
+
+            let (closed_tag, closed, closed_rx) = &tabs[0];
+            manager.kill(closed.id).expect("fechar a aba");
+            let mut queries = LaterCursorQueries::new("closed_tab", &manager, closed.id);
+            let (_, exit) = collect_until_exit(closed_rx, &mut queries);
+            assert_eq!(exit.expect("fim da aba fechada")["requested"], true);
+            let plan = manager
+                .saved(closed_tag)
+                .and_then(|saved| saved.resume)
+                .unwrap_or_else(|| panic!("{agent}: a aba fechada perdeu a retomada"));
+            assert_eq!(plan.agent, agent);
+            assert_eq!(plan.session_id, ids[0]);
+
+            let (ended_tag, ended, ended_rx) = &tabs[1];
+            manager.write(ended.id, &shell.exit_with(0)).expect("write");
+            let mut queries = LaterCursorQueries::new("ended_shell", &manager, ended.id);
+            let (_, exit) = collect_until_exit(ended_rx, &mut queries);
+            assert!(exit.expect("fim do shell").get("requested").is_none());
+            assert!(
+                manager
+                    .saved(ended_tag)
+                    .is_some_and(|saved| saved.resume.is_none()),
+                "{agent}: shell que saiu sozinho nao deixa retomada"
+            );
+        }
     }
 
     #[test]

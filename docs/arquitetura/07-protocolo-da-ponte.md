@@ -157,6 +157,16 @@ A concessão remota dura 45 s, o `VIEW_LEASE` de `terminal.rs`; a página renova
 
 Não encaminhados: `fs://change`, `browser://install`, `drag-out://end`.
 
+### Fim do terminal
+
+O fim chega por dois caminhos. O quadro `exit` do canal do terminal leva `type`, `code`, `signal` e `early`, e o de terminal de Broto leva `type` e `code`. O evento `pty://exit` leva `id`, `code`, `signal` e `early`. Os dois ganham o mesmo campo novo.
+
+| Campo | Regra |
+| --- | --- |
+| `requested` | Booleano, presente só quando verdadeiro. A morte foi pedida por `pty_kill`, venha de qual cliente vier: fechar a aba, reiniciar ou trocar de pasta. Fechar o app também marca |
+
+A marca serve ao cliente que não pediu a morte. Com duas abas na mesma sessão, o celular fecha uma e o computador recebe o fim marcado, sem som de erro e sem mostrar a aba como falha; no sentido contrário vale o mesmo. Processo que sai sozinho, ou que morre por sinal vindo de fora do Cialai, chega sem o campo, e código diferente de zero segue sendo falha. Se o processo já tinha saído sozinho quando o `pty_kill` chegou, o fim também vem sem a marca. No Broto, a marca vale quando o `pty.kill` foi aceito, e pedido que falhou não marca. Terminal encerrado sai de `pty_list` e o `pty_attach` dele é recusado, então nenhuma leitura posterior mostra o fim sem a marca.
+
 ## Política de atraso e histórico
 
 | Assinante | Acima de `HIGH_WATER` | Ao religar |

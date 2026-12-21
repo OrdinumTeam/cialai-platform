@@ -13,6 +13,9 @@ struct RemoteSession {
     link: Arc<OutputLink>,
     polling: bool,
     owner: SubscriberKey,
+    /// Um `pty_kill` pediu o fim deste terminal remoto. A saida lida depois
+    /// leva `requested`, como no terminal local.
+    kill_requested: bool,
 }
 // Exec pipes do not perform the terminal driver's LF to CRLF conversion.
 fn terminal_lines(bytes: &[u8], last_was_cr: &mut bool) -> Vec<u8> {
@@ -130,6 +133,7 @@ impl BrotoTerminals {
                 last_was_cr: false,
                 polling: false,
                 owner: SubscriberKey::Webview,
+                kill_requested: false,
                 link,
                 info: TerminalInfo {
                     id,
@@ -240,6 +244,7 @@ impl BrotoTerminals {
                         last_was_cr: false,
                         polling: false,
                         owner: SubscriberKey::Webview,
+                        kill_requested: false,
                         link,
                         info: TerminalInfo {
                             id,
@@ -375,9 +380,14 @@ impl BrotoTerminals {
                     let total_offset = result["total_offset"].as_u64().unwrap_or(offset);
                     if result["exited"].as_bool().unwrap_or(false) && offset >= total_offset {
                         let code = result["exit_code"].as_i64().unwrap_or(0) as i32;
-                        link.send(InvokeResponseBody::Json(
-                            json!({"type":"exit","code":code}).to_string(),
-                        ));
+                        let requested = lock(&self.sessions)
+                            .get(&id)
+                            .is_some_and(|session| session.kill_requested);
+                        let mut payload = json!({"type":"exit","code":code});
+                        if requested {
+                            payload["requested"] = json!(true);
+                        }
+                        link.send(InvokeResponseBody::Json(payload.to_string()));
                         link.close();
                         if let Some(session) = lock(&self.sessions).get_mut(&id) {
                             session.info.alive = false;
@@ -388,6 +398,7 @@ impl BrotoTerminals {
                             code,
                             signal: None,
                             early: false,
+                            requested,
                         });
                         return;
                     }
@@ -416,10 +427,33 @@ impl BrotoTerminals {
         .map(|_| ())
     }
     pub(super) fn kill_as(&self, id: u32, actor: &str) -> Result<(), String> {
-        self.call_as(id, "pty.kill", json!({}), actor).map(|_| ())
+        self.requesting_kill(id, || self.call_as(id, "pty.kill", json!({}), actor))
     }
     pub(super) fn kill(&self, id: u32) -> Result<(), String> {
-        self.call(id, "pty.kill", json!({})).map(|_| ())
+        self.requesting_kill(id, || self.call(id, "pty.kill", json!({})))
+    }
+    /// Marca o pedido antes da chamada, porque o `poll` pode ver o fim antes
+    /// de a resposta voltar; um terminal que ja terminou nao e marcado, e um
+    /// pedido que falhou desfaz a marca.
+    fn requesting_kill(
+        &self,
+        id: u32,
+        call: impl FnOnce() -> Result<Value, String>,
+    ) -> Result<(), String> {
+        let marked = lock(&self.sessions).get_mut(&id).is_some_and(|session| {
+            let pending = session.remote != 0 && session.info.alive && !session.kill_requested;
+            if pending {
+                session.kill_requested = true;
+            }
+            pending
+        });
+        let result = call().map(|_| ());
+        if result.is_err() && marked {
+            if let Some(session) = lock(&self.sessions).get_mut(&id) {
+                session.kill_requested = false;
+            }
+        }
+        result
     }
     pub(super) fn view(
         &self,
@@ -804,6 +838,65 @@ mod tests {
         assert_eq!(calls[0]["args"]["data"], STANDARD.encode(b"a\xff"));
         assert_eq!(calls[1]["cmd"], "pty.kill");
     }
+    // O fim de um terminal do Broto que algum cliente pediu chega marcado;
+    // um pedido que falhou nao marca, e o fim espontaneo segue sem a marca.
+    #[test]
+    fn requested_kill_marks_the_remote_exit() {
+        for kill_works in [true, false] {
+            let exits = Arc::new(Mutex::new(Vec::new()));
+            let seen = exits.clone();
+            let manager = Arc::new(BrotoTerminals {
+                sessions: Mutex::new(HashMap::new()),
+                notify_exit: Arc::new(move |exit| lock(&seen).push(exit)),
+                rpc_call: Arc::new(move |cmd, args| {
+                    if cmd == "broto.sessions" {
+                        return Ok(json!([{"deviceId":"alpha","id":1,"dir":"/remote"}]));
+                    }
+                    if args["cmd"] == "pty.kill" {
+                        return if kill_works {
+                            Ok(Value::Null)
+                        } else {
+                            Err("offline".into())
+                        };
+                    }
+                    Ok(
+                        json!({"data":"","offset":0,"next_offset":0,"total_offset":0,"exited":true,"exit_code":129}),
+                    )
+                }),
+            });
+            let id = manager.list()[0].id;
+            assert_eq!(manager.kill_as(id, "phone").is_ok(), kill_works);
+            let (link, _) = manager.output_existing(id).unwrap();
+            let (sender, receiver) = mpsc::channel();
+            link.attach(
+                SubscriberKey::Webview,
+                Channel::new(move |body| {
+                    let _ = sender.send(body);
+                    Ok(())
+                }),
+            );
+            manager.clone().poll(id);
+            let exit = loop {
+                if let InvokeResponseBody::Json(payload) =
+                    receiver.recv_timeout(Duration::from_secs(3)).unwrap()
+                {
+                    let event = serde_json::from_str::<Value>(&payload).unwrap();
+                    if event["type"] == "exit" {
+                        break event;
+                    }
+                }
+            };
+            assert_eq!(exit["code"], 129);
+            let event = lock(&exits).pop().expect("pty://exit");
+            if kill_works {
+                assert_eq!(exit["requested"], true);
+                assert!(event.requested);
+            } else {
+                assert!(exit.get("requested").is_none(), "fim: {exit}");
+                assert!(!event.requested);
+            }
+        }
+    }
     #[test]
     fn renewing_an_unchanged_view_does_not_request_another_remote_mutation() {
         let (manager, calls) = fixture();
@@ -882,6 +975,7 @@ mod tests {
                     let event = serde_json::from_str::<Value>(&payload).unwrap();
                     if event["type"] == "exit" {
                         assert_eq!(event["code"], 7);
+                        assert!(event.get("requested").is_none(), "fim espontaneo");
                         break;
                     }
                 }
