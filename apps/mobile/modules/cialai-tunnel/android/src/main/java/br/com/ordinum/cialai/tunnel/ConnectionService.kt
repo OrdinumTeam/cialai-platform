@@ -47,13 +47,23 @@ class ConnectionService : Service() {
     } catch (error: Exception) {
       // Android que recusa o primeiro plano: o módulo volta ao prazo de sempre.
       Log.w(LOG_TAG, "keep-alive refused: ${error.javaClass.simpleName}")
+      startGate.reset()
       listener?.onKeepAliveRefused()
       stopSelf()
+      return START_NOT_STICKY
+    }
+    // Parada pedida enquanto o início estava pendente: com o startForeground
+    // feito, ela pode sair. stopSelf(startId) não para se um início mais novo
+    // já chegou; esse início refaz o primeiro plano no próprio onStartCommand.
+    if (startGate.started()) {
+      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+      stopSelf(startId)
     }
     return START_NOT_STICKY
   }
 
   override fun onDestroy() {
+    startGate.reset()
     listener?.onKeepAliveEnded()
     super.onDestroy()
   }
@@ -119,13 +129,25 @@ class ConnectionService : Service() {
     // Rosa do Cialai: o aviso fixo é do app, não de uma sessão.
     private val BRAND_COLOR = Color.parseColor("#E23B84")
 
+    // Entre o startForegroundService e o startForeground do onStartCommand,
+    // um stopService derruba o app com ForegroundServiceDidNotStartInTimeException.
+    // A parada pedida nesse intervalo fica guardada aqui e sai do próprio
+    // serviço, logo depois do startForeground.
+    internal val startGate = StartGate()
+
     fun start(context: Context, text: KeepAliveText) {
       val intent = text.into(Intent(context, ConnectionService::class.java))
-      context.startForegroundService(intent)
+      val hadStop = startGate.begin()
+      try {
+        context.startForegroundService(intent)
+      } catch (error: Exception) {
+        startGate.abort(hadStop)
+        throw error
+      }
     }
 
     fun stop(context: Context) {
-      context.stopService(Intent(context, ConnectionService::class.java))
+      if (startGate.requestStop()) context.stopService(Intent(context, ConnectionService::class.java))
     }
 
     // Canal discreto, sem som: o aviso fixo só informa.
@@ -148,5 +170,51 @@ class ConnectionService : Service() {
       launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       return PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
+  }
+}
+
+// Inícios pedidos ao sistema que ainda não chegaram ao startForeground, e a
+// parada pedida enquanto algum deles está pendente. `start` e `stop` vêm de
+// threads diferentes do módulo; o onStartCommand roda na principal.
+internal class StartGate {
+  private var pending = 0
+  private var stopRequested = false
+
+  // Antes do startForegroundService. Um início novo desfaz a parada pedida;
+  // devolve se havia uma, para `abort` restaurar.
+  @Synchronized fun begin(): Boolean {
+    val hadStop = stopRequested
+    pending += 1
+    stopRequested = false
+    return hadStop
+  }
+
+  // O startForegroundService lançou: o início não vai chegar ao serviço.
+  @Synchronized fun abort(hadStop: Boolean) {
+    if (pending > 0) pending -= 1
+    stopRequested = hadStop && pending > 0
+  }
+
+  // Verdadeiro quando o stopService pode sair já. Com início pendente, só
+  // marca a parada, que o serviço faz depois do startForeground.
+  @Synchronized fun requestStop(): Boolean {
+    if (pending == 0) return true
+    stopRequested = true
+    return false
+  }
+
+  // Depois do startForeground. Verdadeiro quando o serviço deve parar agora:
+  // não sobrou início pendente e uma parada ficou pedida.
+  @Synchronized fun started(): Boolean {
+    if (pending > 0) pending -= 1
+    if (pending > 0 || !stopRequested) return false
+    stopRequested = false
+    return true
+  }
+
+  // Recusa do primeiro plano ou fim do serviço: nada fica pendente.
+  @Synchronized fun reset() {
+    pending = 0
+    stopRequested = false
   }
 }
