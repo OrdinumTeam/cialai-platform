@@ -22,6 +22,8 @@ Os números de linha citados foram conferidos no código da 0.7.3 em 20/12/2026.
 | Mais acontecimentos com som | Implementado na 0.8.1, desligados por padrão | Testes da decisão e do runtime, com a espera do sino e a queda de 5 s. Ouvidos pela gravação da saída do app: começou a trabalhar e sino no macOS, sino no Linux. No Windows o sino foi detectado e marcado, mas o som não foi ouvido. Tarefa ABA-14 |
 | Som próprio por acontecimento | Implementado na 0.8.1 | Conversão provada no Rust com WAV, MP3, FLAC, Ogg Vorbis e AIFF; toque, corte e volta ao som do Cialai provados com áudio falso. O arquivo próprio do sino tocou no macOS e no Linux pela gravação da saída, e aparece na aba Avisos do Windows. O diálogo de escolher arquivo não foi usado. Tarefa ABA-15 |
 | Uso da IA na aba | Implementado na 0.8.1 | Conferido na demonstração no navegador: 41% e 3% nas abas com agente, nada na aba de terminal. Tarefa ABA-22 |
+| Trabalho em segundo plano como trabalhando | Previsto para a 0.9.0, sem implementação | Decisão 086, tarefa ABA-23 |
+| Botão de mudo na barra do topo | Previsto para a 0.9.0, sem implementação | Tarefa ABA-24 |
 | Medição com muitas abas | Medida na 0.8.0 | Cópia isolada no macOS, tudo parado, medida igual nas duas versões: nove terminais gastam o mesmo que na 0.7.3, na frente e atrás. 36 terminais em seis sessões de seis abas ficam abaixo de 2% em cada processo com a janela na frente e somam 0,5% atrás. A página com 36 terminais não chega ao dobro da medida com nove, e abrir e fechar 30 abas no app volta à base. Faltam três sessões de três abas e a 0.7.3 ao lado no cenário com um agente trabalhando fora da tela |
 
 ## As quatro regras desta entrega
@@ -73,7 +75,7 @@ A sessão mostra o terminal mais urgente. A ordem é uma função pura, num mód
 | --- | --- | --- |
 | 1 | Pede aprovação | Turno do agente em espera |
 | 2 | Erro | `attention` de erro ou saída com código diferente de zero |
-| 3 | Trabalhando | Turno do agente ocupado |
+| 3 | Trabalhando | Turno do agente ocupado e, a partir da 0.9.0, trabalho do agente em segundo plano com o turno fechado |
 | 4 | Rodando | Processo em primeiro plano que não é agente |
 | 5 | Resposta nova | Turno entregue ou trabalho terminado, ainda não visto |
 | 6 | Parado | Todo o resto |
@@ -225,6 +227,27 @@ Implementado no branch da 0.8.1 em 21/12/2026, sem release. Pedido do dono do pr
 | Fonte | Nenhuma leitura nova. É o uso que o card já busca por `ai_usage` e pelas contas |
 | Celular | Fica igual nesta versão |
 | Testes | `tabUsage`, em `terminal-tabs.js`, coberto em `terminal-tabs.test.cjs`, e a demonstração no navegador |
+
+### Trabalho em segundo plano, prevista para a 0.9.0
+
+Decisão 086, tarefa ABA-23. Ainda não implementada.
+
+| Ponto | Regra |
+| --- | --- |
+| Hoje | O estado vem só do arquivo que o agente grava. O Claude Code grava `idle` ao fechar o turno mesmo com um shell em segundo plano, e o card mostra entregou. Visto em 21/12/2026 com `done 18:12 · 1 shell still running` e uma transcrição de 77 minutos |
+| Na 0.9.0 | Terminal de agente com trabalho em segundo plano vivo fica em trabalhando, com o arco na borda do chip |
+| O que conta | Shell ou comando que o agente deixou rodando depois de fechar o turno, subagente em segundo plano e, no Codex, comando em segundo plano |
+| Processos | Descendentes do processo do agente que nasceram depois de a sessão abrir e seguem vivos com o turno fechado. Uma fotografia da árvore quando a sessão abre deixa de fora o que já existia, como os servidores MCP. A árvore já é medida para o CPU do card, sem leitura nova |
+| Subagentes | Os do Claude Code rodam dentro do mesmo processo, então a árvore não os vê. Contam pelo registro da conversa, `subagents/agent-*.jsonl`, gravado nos últimos 60 s. A forma exata de cada agente se confere na tarefa, com a versão instalada |
+| Ordem de urgência | Pede aprovação e erro seguem acima. O segundo plano ocupa o lugar de trabalhando |
+| Entregou | Só quando o turno fechou e não resta nada em segundo plano. O check, o som de entregue e a marca de não visto esperam o fim do segundo plano |
+| Começou a trabalhar | O som não toca de novo quando o turno fecha e o segundo plano continua, nem quando o agente volta a trabalhar ao fim dele, porque o estado não saiu de trabalhando |
+| Vigília | Segundo plano vivo segura o computador acordado como um turno ocupado, pela decisão 085, com o mesmo teto de 30 minutos sem saída |
+| Servidor parado | Um servidor deixado pelo agente, como `npm run dev`, não pode prender o estado nem a máquina. A regra está em Pontos em aberto |
+| Celular | O retrato manda trabalhando, então a página e a casca nativa mostram o arco sem release nas lojas |
+| Broto | Só terminais locais na 0.9.0. O Broto mede os próprios processos e entra depois, pela mesma regra |
+| Testes | Rust com fonte falsa de processos: turno fechado com filho novo vivo dá trabalhando; filho que já existia ao abrir não conta; filho que termina dá entregou e um som; servidor parado para de contar pela regra escolhida. Interface: ordem de urgência e som de começou sem repetir |
+| Prova | Claude Code e Codex com um `sleep 120` em segundo plano e um subagente em segundo plano: arco até o fim, check e som só depois, vigília segura no monitor de energia de cada sistema |
 
 ### Atalhos
 
@@ -380,6 +403,23 @@ Falta provar a reprodução no WKWebView do macOS, no WebView2 e no WebKitGTK, c
 | Celular, app em segundo plano | Preferência da casca nativa, junto das de aviso | Desligado |
 
 A seção Avisos tem o interruptor geral, um por estado, o volume e um botão para ouvir cada som. O celular nasce desligado porque no Android o som da página sai no volume de mídia, não no de toque.
+
+### Botão de mudo, previsto para a 0.9.0
+
+Tarefa ABA-24, pedida pelo dono do produto em 21/12/2026. Ainda não implementado.
+
+| Ponto | Regra |
+| --- | --- |
+| Lugar | Barra do topo, em `packages/ui/src/desktop/Toolbar.jsx`, ao lado do botão de tema e antes da engrenagem, com a mesma classe `mac-tool` e o mesmo tamanho de ícone |
+| Ícone | Alto-falante com ondas quando há som, alto-falante cortado no mudo, os dois da biblioteca de ícones que a barra já usa |
+| O que muda | O interruptor Som de Preferências › Avisos, `alerts.sound`. Não há preferência nova, e os dois controles mostram sempre o mesmo valor |
+| O que fica | A escolha de cada aviso, o volume e os arquivos próprios. Religar o som volta exatamente ao que estava |
+| Som tocando | Silenciar corta na hora um som que esteja tocando, inclusive um arquivo próprio longo |
+| Sinal visual | Chips, card e sino seguem mostrando o estado no mudo, porque o som nunca é o único aviso |
+| Duração | O mudo vale até alguém religar, também depois de fechar e abrir o app |
+| Texto | Dica e nome para o leitor de tela: Silenciar avisos e Ligar o som dos avisos, nos três idiomas, com `aria-pressed` |
+| Alcance | Só os sons do computador. A página do celular tem o próprio interruptor, e a Barra de IA segue muda |
+| Testes | Teste do componente: o clique muda `alerts.sound` e mantém o resto de `alerts`; teste da decisão de tocar com `sound` desligado; cenário de navegador com o botão e Preferências abertas |
 
 ### Aviso nativo no celular
 
@@ -698,6 +738,9 @@ Cada um tem uma recomendação. Nenhum bloqueia o passo 1.
 | M4A e AAC no som próprio | Ficar fora da 0.8.1. Embutir um decodificador de AAC no app pode exigir licença de patente, a conferir antes de aceitar | Aceitar só no macOS e no Windows, pelo decodificador do sistema, com a lista diferente no Linux |
 | Opus no som próprio | Ficar fora da 0.8.1 | Entrar junto, se a biblioteca escolhida já decodificar |
 | deb e rpm sem plugins de áudio | Conferir na ABA-16 se o app cai sem o `autoaudiosink` do sistema | Declarar os plugins de áudio como dependência dos pacotes |
+| Servidor deixado rodando em segundo plano | O segundo plano deixa de contar depois de 10 minutos abaixo de 1% de CPU e sem saída, e volta a contar se voltar a trabalhar | Contar até o servidor fechar, com aviso na dica do card |
+| Comando em segundo plano num terminal sem agente | Ficar fora da ABA-23. Um terminal sem agente já mostra rodando pelo processo em primeiro plano | Contar os trabalhos do shell em segundo plano como rodando |
+| Mudo do computador também na página do celular | Ficar separado: cada aparelho decide o próprio som | O botão do computador silencia também a página do celular aberta nele |
 
 ## Documentos a atualizar na entrega
 

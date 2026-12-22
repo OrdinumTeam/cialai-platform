@@ -325,6 +325,8 @@ Objetivo: cada sessão é uma pasta com um ou mais terminais em abas, pelas deci
 | ABA-20 Computador acordado enquanto um agente trabalha num terminal local, com opção em Preferências; alvo 0.8.1 | P | | 18; 12, decisão 085 |
 | ABA-21 Preferências num modal maior, com as opções separadas em seis abas; alvo 0.8.1 | M | | 18 |
 | ABA-22 Percentual de uso do plano da IA em cada aba com agente, o mesmo número do card; alvo 0.8.1 | P | ABA-13 | 18 |
+| ABA-23 Trabalho do agente em segundo plano conta como trabalhando: shell, subagente ou comando que segue rodando depois de o turno fechar mantém o arco, segura a vigília e adia o entregou; alvo 0.9.0 | M | ABA-17, ABA-20 | 18; 12, decisão 086 |
+| ABA-24 Botão de mudo na barra do topo, ao lado do botão de tema, que liga e desliga o som de todos os avisos do computador; alvo 0.9.0 | P | ABA-14 | 18; 12, decisão 084 |
 
 Aceite: a tarefa ABA-2 termina sem diferença visível e com a suíte atual inteira passando; sessões antigas abrem iguais depois da atualização, com histórico e retomada; o histórico da segunda aba sobrevive a fechar e abrir o app; duas abas na mesma pasta retomam cada uma o seu agente depois de fechar e abrir o app; card, abas, sino e avisos apontam o mesmo terminal mais urgente; o chip abre o terminal certo no Mac e no celular; o som toca só fora da vista e some quando desligado; testes cobrem a migração, a ordem de urgência e a regra de vista; a medição de ABA-12 fica dentro dos orçamentos do documento 18, com o app parado igual à 0.7.3.
 
@@ -381,6 +383,14 @@ Nota em 21/12/2026 sobre a ABA-22: o dono do produto pediu, olhando a faixa com 
 Aceite da ABA-22: cada aba com agente rodando mostra o percentual da janela principal do plano, igual ao do card; aba sem agente ou sem leitura não mostra número; leitura velha aparece apagada; o nome lido pelo leitor de tela inclui o uso; a aba só redesenha quando o inteiro muda.
 
 Estado em 21/12/2026: ABA-13 a ABA-22 entraram na 0.8.1, com a ABA-16 pelo PR 5. A homologação no macOS, no Linux e no Windows está na [página da release](../releases/0.8.1.md#homologação). Seguem sem prova: o som ouvido no Windows, o diálogo de escolher arquivo, o repouso com agente trabalhando no Windows e no Linux, o CPU do card contra o monitor do sistema e os apps do celular com a página nova.
+
+Nota em 21/12/2026 sobre a ABA-23: o dono do produto pediu depois de usar a 0.8.1, com um Claude Code que fechou o turno e deixou uma transcrição de 77 minutos rodando em segundo plano. O card mostrava entregou. A regra é que tudo que o agente deixa rodando em segundo plano vale como trabalhando. Ainda não implementada. A especificação está no documento 18, na seção do trabalho em segundo plano.
+
+Aceite da ABA-23: com o turno fechado e um shell do agente rodando em segundo plano, o chip, a aba e a pílula do celular mostram o arco, sem check e sem som de entregue; quando o shell termina e o turno segue fechado, aparecem o check e o som de entregue uma vez; o som de começou a trabalhar não toca de novo no fechamento do turno nem quando o agente volta a trabalhar ao fim do segundo plano; o mesmo vale para um subagente em segundo plano do Claude Code e para um comando em segundo plano do Codex; um pedido de aprovação com segundo plano vivo mostra a exclamação; os servidores MCP abertos com a sessão não contam; um servidor deixado pelo agente sem uso para de contar pela regra escolhida; a vigília segura com segundo plano vivo e solta em até 30 s depois dele, provada com `pmset`, `powercfg /requests` e os inibidores do Linux; a casca nativa do celular mostra trabalhando sem release nas lojas; homologação no macOS, no Linux e no Windows.
+
+Nota em 21/12/2026 sobre a ABA-24: o dono do produto pediu um botão de mudo ao lado do botão de modo claro e escuro, para decidir num clique se há som ou não. O botão usa o interruptor Som que já existe em Preferências › Avisos, `alerts.sound`, sem preferência nova. Ainda não implementado.
+
+Aceite da ABA-24: o botão aparece na barra do topo, ao lado do botão de tema, com alto-falante quando há som e alto-falante cortado no mudo; um clique muda `alerts.sound` e o interruptor Som de Preferências › Avisos acompanha na hora, nos dois sentidos; as escolhas de cada aviso, o volume e os arquivos próprios continuam iguais depois de silenciar e religar; silenciar corta um som que esteja tocando; com o mudo, chips, card e sino seguem mostrando o estado; o mudo sobrevive a fechar e abrir o app; o leitor de tela anuncia o nome e se está ligado; a varredura de texto passa; conferido no macOS, no Linux e no Windows.
 
 ## Correções previstas para a 0.8.1
 

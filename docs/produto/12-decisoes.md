@@ -81,6 +81,7 @@ O estado abaixo se refere à aplicação da decisão nesta linha, não à conclu
 | 083 | Proposta | QR do pareamento como link `https` que abre o app ou leva à loja; sem implementação; execução nas tarefas QRL do roadmap, especificação no documento 18 |
 | 084 | Proposta | Som quando um terminal termina fora da vista, com opção em Preferências; no protótipo, sem implementação no app; execução nas tarefas ABA-10 e ABA-11, especificação no documento 18 |
 | 085 | Proposta | Computador acordado enquanto um agente trabalha num terminal local; sem implementação; execução na tarefa ABA-20, especificação no documento 18 |
+| 086 | Proposta | Trabalho do agente em segundo plano conta como trabalhando; sem implementação; execução na tarefa ABA-23, alvo 0.9.0, especificação no documento 18 |
 
 ## 001 Nome Cialai
 
@@ -864,3 +865,15 @@ Decisão: prevista para a 0.8.1 e ainda não implementada. O Cialai passa a pedi
 Alternativas rejeitadas: manter o computador acordado o tempo todo com o Cialai aberto, que gasta bateria sem motivo. Segurar também a tela, que não é preciso para o agente trabalhar. Contar o turno em espera, que prenderia a máquina a noite toda diante de um pedido de aprovação.
 
 Consequência: `tunnel/awake.rs` ganha uma segunda razão de vigília, com assertiva própria. O estado do turno precisa chegar ao Rust também com a janela escondida. Só terminais locais contam, porque o Broto é outra máquina. A tarefa é a ABA-20 do roadmap e a especificação está no documento 18.
+
+## 086 Trabalho do agente em segundo plano conta como trabalhando
+
+Data: 21/12/2026.
+
+Contexto: o agente pode fechar o turno e deixar trabalho rodando em segundo plano, como um shell, um subagente ou um comando longo. O Claude Code mostra isso como `done 18:12 · 1 shell still running`, e o arquivo de estado dele passa a dizer `idle`. O Cialai lê só esse arquivo, então mostra entregou, toca o som de entregue e solta a vigília da decisão 085 com o trabalho ainda rodando. O caso que motivou foi uma transcrição de 77 minutos deixada em segundo plano, que o card mostrava como entregue.
+
+Decisão: prevista para a 0.9.0 e ainda não implementada. Um terminal de agente com trabalho em segundo plano vivo fica no estado trabalhando, com o arco na borda do chip, mesmo com o turno fechado. Vale para o chip, a aba, a pílula do celular, o card, a ordem de urgência, a paleta, os sons e a vigília. Entregou só aparece quando o turno fechou e nada resta em segundo plano. Pede aprovação e erro seguem acima na ordem de urgência.
+
+Alternativas rejeitadas: uma marca própria para segundo plano, porque para quem olha o agente ainda está trabalhando e a forma de cada estado já foi fechada na ABA-17. Seguir só o arquivo de estado do agente, que é o defeito de hoje. Contar qualquer processo filho do agente, que prenderia o estado por causa dos servidores MCP abertos com a sessão.
+
+Consequência: o Rust passa a cruzar o turno do agente com a árvore de processos do terminal, que já mede para o CPU do card, e com o registro dos subagentes do Claude Code. Um servidor deixado rodando pelo agente não pode prender o estado nem a máquina para sempre, e a regra de descarte segue em aberto no documento 18. A tarefa é a ABA-23 do roadmap.
