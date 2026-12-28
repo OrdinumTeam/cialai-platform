@@ -27,6 +27,7 @@ import { buildMacTheme } from './theme.macos.js';
 import Toolbar from './Toolbar.jsx';
 import WindowResizeHandles from './WindowResizeHandles.jsx';
 import { TunnelProvider, useTunnel } from './TunnelContext.jsx';
+import { TunnelObstacleToast } from './TunnelObstacle.jsx';
 import { useI18n } from './i18n.js';
 import { DESKTOP_VIEW_COMPONENTS, desktopViews, getDesktopView, useDesktopViewRoute } from './views.js';
 import { windowChrome } from './window-chrome.js';
@@ -275,6 +276,7 @@ function DesktopShell() {
             <div className="mac-main">
               <Toolbar view={active} sidebarHidden={sidebarHidden} onToggleSidebar={toggleSidebar} onOpenPalette={openPalette} onReload={reloadData} appearance={appearance} onOpenPreferences={openPreferences} tunnelStatus={tunnel.status} onOpenPair={openPair} menuActions={actions} views={views} />
               <BrotoApprovals />
+              {boot === 'ready' ? <TunnelObstacleToast /> : null}
               <div className="mac-body">
                 <main className="mac-content" id="content"><ContentArea ViewComponent={ViewComponent} viewId={active.id} /></main>
                 <NotchBar />

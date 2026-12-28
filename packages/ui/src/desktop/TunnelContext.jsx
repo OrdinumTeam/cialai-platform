@@ -9,8 +9,10 @@ import { demoParam } from '../lib/demo.js';
 import {
   PAIR_ROTATION_SECONDS,
   PAIR_TTL_SECONDS,
+  TUNNEL_OBSTACLES,
   applyNetStatus,
   applySessionEvent,
+  applyStartFailure,
   initialTunnelSnapshot,
   netStartArgs,
   normalizeDevices,
@@ -160,6 +162,9 @@ export function TunnelProvider({ children }) {
     const state = demoRef.current;
     if (command === 'net.start') {
       await pause(350);
+      // Prévia do executável barrado: `obstacle=missing` ou `obstacle=blocked`.
+      const obstacle = `tunnel_${queryParam('obstacle')}`;
+      if (TUNNEL_OBSTACLES.includes(obstacle)) throw Object.assign(new Error(obstacle), { code: obstacle });
       return demoNetStatus(state.tor, args.desktopName || demoName(), state.devices);
     }
     if (command === 'net.status' || command === 'net.refresh') return demoNetStatus(state.tor, demoName(), state.devices);
@@ -216,7 +221,10 @@ export function TunnelProvider({ children }) {
       return netStatus;
     } catch (error) {
       setLastError(tunnelErrorMessage(error));
-      setSnapshot((current) => ({ ...current, startup: 'failed' }));
+      setSnapshot((current) => applyStartFailure(current, error));
+      // Depois de recarregar a página o supervisor não repete o aviso do
+      // executável, então a próxima subida precisa de `net.start` mesmo assim.
+      if (TUNNEL_OBSTACLES.includes(tunnelProblemCode(error))) restartingRef.current = true;
       throw error;
     }
   }, [call, native, refreshDevices]);
@@ -228,7 +236,8 @@ export function TunnelProvider({ children }) {
     if (frame.event === 'tunnel.state') {
       // O supervisor reinicia o sidecar sozinho, mas a rede só volta com uma
       // nova `net.start`.
-      if (data.state === 'restarting') restartingRef.current = true;
+      // Com o executável bloqueado o supervisor não anuncia reinício.
+      if (data.state === 'restarting' || (data.state === 'failed' && data.code)) restartingRef.current = true;
       if (data.state === 'running' && restartingRef.current) {
         restartingRef.current = false;
         startNetwork().catch(() => {});
@@ -286,7 +295,7 @@ export function TunnelProvider({ children }) {
       return startNetwork(next);
     }).catch((error) => {
       setLastError(tunnelErrorMessage(error));
-      setSnapshot((current) => ({ ...current, startup: 'failed' }));
+      setSnapshot((current) => applyStartFailure(current, error));
     });
   }, [demo, native, startNetwork]);
 

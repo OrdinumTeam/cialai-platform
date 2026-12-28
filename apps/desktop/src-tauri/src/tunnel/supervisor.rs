@@ -47,6 +47,18 @@ const MAX_RESTARTS: usize = 10;
 /// não multiplicar processos a cada chamada da interface.
 const RESTART_WINDOW: Duration = Duration::from_secs(10 * 60);
 const RESTART_LIMIT_CODE: &str = "tunnel_restart_limit";
+/// O executavel do tunel nao esta onde o instalador o deixou. No Windows, o
+/// caso conhecido e a quarentena do antivirus.
+const MISSING_CODE: &str = "tunnel_missing";
+/// O executavel existe e o sistema se recusa a abri-lo.
+const BLOCKED_CODE: &str = "tunnel_blocked";
+/// De quanto em quanto tempo o executavel ausente e procurado de novo. So le
+/// os metadados do arquivo, entao restaurar da quarentena volta a funcionar
+/// em segundos, sem reabrir o app.
+const MISSING_RECHECK: Duration = Duration::from_secs(5);
+/// Intervalo entre tentativas com o executavel recusado. Cada uma chama o
+/// antivirus de novo, entao e mais espacada.
+const BLOCKED_RETRY: Duration = Duration::from_secs(30);
 const SIDECAR_NAME: &str = if cfg!(windows) {
     "cialai-tunnel.exe"
 } else {
@@ -233,6 +245,11 @@ impl RestartBudget {
         self.attempts.push_back(now);
         Ok(())
     }
+
+    /// Devolve o ultimo inicio admitido, quando nenhum processo nasceu dele.
+    fn refund(&mut self) {
+        self.attempts.pop_back();
+    }
 }
 
 struct Inner {
@@ -248,6 +265,9 @@ struct Inner {
     start_gate: Mutex<()>,
     stopping: AtomicBool,
     restart_active: AtomicBool,
+    /// Por que o executavel nao abre, enquanto durar. Vai junto do estado
+    /// `failed`, e so a mudanca dele e registrada e avisada.
+    obstacle: Mutex<Option<&'static str>>,
     restarts: Mutex<RestartBudget>,
     retry_wait: Mutex<()>,
     retry_wake: Condvar,
@@ -326,6 +346,7 @@ impl Supervisor {
                 start_gate: Mutex::new(()),
                 stopping: AtomicBool::new(false),
                 restart_active: AtomicBool::new(false),
+                obstacle: Mutex::new(None),
                 restarts: Mutex::new(RestartBudget::new()),
                 retry_wait: Mutex::new(()),
                 retry_wake: Condvar::new(),
@@ -558,6 +579,13 @@ impl Inner {
             }
             self.fail_start(&process);
         }
+        // Antes do orcamento de inicios: sem arquivo nenhum processo nasce, e
+        // gastar as tentativas atrasaria a volta depois da restauracao.
+        let binary = validate_binary(&self.launch.binary).map_err(|message| {
+            self.report_obstacle(MISSING_CODE, &message);
+            RpcProblem::local(MISSING_CODE, message, true)
+        })?;
+        self.clear_obstacle(Some(MISSING_CODE));
         if let Err(wait) = lock(&self.restarts).admit(Instant::now()) {
             return Err(RpcProblem::local(
                 RESTART_LIMIT_CODE,
@@ -576,14 +604,11 @@ impl Inner {
                 false,
             )
         })?;
-        self.emit_local("tunnel.state", json!({"state":"starting"}));
-        let binary = validate_binary(&self.launch.binary).map_err(|message| {
-            crate::diagnostics::note(&format!(
-                "[tunnel] sidecar não encontrado em {}: {message}",
-                self.launch.binary.display()
-            ));
-            RpcProblem::local("tunnel_start", message, true)
-        })?;
+        // Com o executavel recusado, "iniciando" a cada tentativa tiraria o
+        // motivo da tela.
+        if lock(&self.obstacle).is_none() {
+            self.emit_local("tunnel.state", json!({"state":"starting"}));
+        }
         let mut command = Command::new(binary);
         command
             .args(&self.launch.binary_args)
@@ -605,12 +630,16 @@ impl Inner {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|error| {
-                RpcProblem::local(
-                    "tunnel_start",
-                    format!("Não foi possível iniciar o núcleo do túnel: {error}"),
-                    true,
-                )
+                let message = format!("Não foi possível iniciar o núcleo do túnel: {error}");
+                let code = obstacle_of(&error);
+                if let Some(code) = code {
+                    // Recusado, nenhum processo nasceu.
+                    lock(&self.restarts).refund();
+                    self.report_obstacle(code, &message);
+                }
+                RpcProblem::local(code.unwrap_or("tunnel_start"), message, true)
             })?;
+        self.clear_obstacle(None);
         // O sidecar só abre o `tor` depois do handshake, então atribuir logo
         // após o spawn já cobre a árvore toda.
         #[cfg(target_os = "windows")]
@@ -681,6 +710,39 @@ impl Inner {
         process.ready.store(true, Ordering::SeqCst);
         self.emit_local("tunnel.state", json!({"state":"running"}));
         Ok(())
+    }
+
+    /// Registra e avisa um impedimento uma vez, e nao a cada tentativa: um
+    /// executavel em quarentena enchia o registro com milhares de linhas.
+    fn report_obstacle(&self, code: &'static str, message: &str) {
+        if lock(&self.obstacle).replace(code) == Some(code) {
+            return;
+        }
+        crate::diagnostics::note(&format!(
+            "[tunnel] {code} em {}: {message}",
+            self.launch.binary.display()
+        ));
+        self.emit_failed(None);
+    }
+
+    /// O impedimento passou. Com `only`, so quando era aquele.
+    fn clear_obstacle(&self, only: Option<&'static str>) {
+        let mut obstacle = lock(&self.obstacle);
+        if obstacle.is_some() && only.is_none_or(|code| *obstacle == Some(code)) {
+            *obstacle = None;
+            crate::diagnostics::note("[tunnel] o executável do túnel voltou a responder");
+        }
+    }
+
+    fn emit_failed(&self, retry_after: Option<Duration>) {
+        let mut data = json!({"state":"failed"});
+        if let Some(code) = *lock(&self.obstacle) {
+            data["code"] = json!(code);
+        }
+        if let Some(wait) = retry_after {
+            data["retryAfterMs"] = json!(wait.as_millis());
+        }
+        self.emit_local("tunnel.state", data);
     }
 
     fn ready_process(&self) -> Result<ProcessHandle, RpcProblem> {
@@ -803,8 +865,12 @@ impl Inner {
             return;
         }
         // The UI reapplies net.start after the next running event. This is
-        // required for initial failures and RPC timeouts as well as exits.
-        self.emit_local("tunnel.state", json!({"state":"restarting"}));
+        // required for initial failures and RPC timeouts as well as exits. A
+        // blocked executable already said why it failed, and "reconnecting"
+        // would hide it.
+        if lock(&self.obstacle).is_none() {
+            self.emit_local("tunnel.state", json!({"state":"restarting"}));
+        }
         let owner = self.clone();
         thread::spawn(move || {
             let mut delays = restart_delays();
@@ -832,11 +898,14 @@ impl Inner {
                             .map(|at| RESTART_WINDOW.saturating_sub(at.elapsed()))
                             .unwrap_or(Duration::from_secs(1))
                             .max(Duration::from_millis(10));
-                        owner.emit_local(
-                            "tunnel.state",
-                            json!({"state":"failed", "retryAfterMs":delay.as_millis()}),
-                        );
+                        owner.emit_failed(Some(delay));
                         delays = restart_delays();
+                    }
+                    Err(problem) if problem.code == MISSING_CODE => {
+                        delay = MISSING_RECHECK;
+                    }
+                    Err(problem) if problem.code == BLOCKED_CODE => {
+                        delay = BLOCKED_RETRY;
                     }
                     Err(problem) if !problem.retryable => break,
                     Err(_) => {
@@ -846,7 +915,7 @@ impl Inner {
             }
             owner.restart_active.store(false, Ordering::SeqCst);
             if !owner.stopping.load(Ordering::SeqCst) {
-                owner.emit_local("tunnel.state", json!({"state":"failed"}));
+                owner.emit_failed(None);
             }
         });
     }
@@ -997,6 +1066,16 @@ fn restart_delays() -> impl Iterator<Item = Duration> {
             .min(30);
         Duration::from_secs(seconds)
     })
+}
+
+/// Traduz a recusa do sistema ao abrir o executavel. Os codigos 225 e 226 sao
+/// do antivirus do Windows, 1260 e 4551 sao de politica de execucao.
+fn obstacle_of(error: &std::io::Error) -> Option<&'static str> {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        return Some(MISSING_CODE);
+    }
+    let refused = cfg!(windows) && matches!(error.raw_os_error(), Some(225 | 226 | 1260 | 4551));
+    (refused || error.kind() == std::io::ErrorKind::PermissionDenied).then_some(BLOCKED_CODE)
 }
 
 fn validate_binary(path: &Path) -> Result<PathBuf, String> {
@@ -1155,12 +1234,10 @@ mod tests {
         );
     }
 
-    /// Cada chamada da interface tenta iniciar de novo, como no crash loop
-    /// do Windows. Dentro da janela só `MAX_RESTARTS` sidecars nascem, entre
-    /// as tentativas diretas e as do ciclo de reinício; depois a chamada é
-    /// recusada sem rearmar o ciclo.
+    /// Executavel em quarentena: toda chamada diz o motivo, o aviso sai uma vez
+    /// so e nenhuma tentativa gasta o orcamento de inicios.
     #[test]
-    fn a_missing_sidecar_is_not_retried_beyond_the_restart_window() {
+    fn a_missing_sidecar_says_why_once_and_spends_no_restart() {
         let root = std::env::temp_dir();
         let events = Arc::new(Mutex::new(Vec::new()));
         let captured = events.clone();
@@ -1178,11 +1255,120 @@ mod tests {
             ApiKeyStore::new(root.join("unused-key")),
             Awake::disabled(),
         );
+        for _ in 0..MAX_RESTARTS + 5 {
+            let problem = supervisor.call("net.status", json!({})).unwrap_err();
+            assert_eq!(problem.code, MISSING_CODE);
+            assert!(problem.retryable);
+        }
+        assert!(lock(&supervisor.inner.restarts).attempts.is_empty());
+        supervisor.shutdown_blocking();
+        let states = lock(&events)
+            .iter()
+            .filter(|value| value["event"] == "tunnel.state")
+            .map(|value| value["data"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            states,
+            [
+                json!({"state":"failed","code":MISSING_CODE}),
+                json!({"state":"stopped"})
+            ]
+        );
+    }
+
+    /// Executavel presente e recusado pelo sistema: o motivo continua valendo
+    /// depois de muitas tentativas, sem virar o limite de reinicios e sem que
+    /// "iniciando" apague o aviso da tela.
+    #[test]
+    #[cfg(unix)]
+    fn a_blocked_sidecar_keeps_its_reason_and_spends_no_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let binary = root.path().join("cialai-tunnel");
+        std::fs::write(&binary, b"sem permissao de execucao").unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let supervisor = Supervisor::new(
+            fixture(
+                root.path(),
+                binary,
+                BridgeSession {
+                    port: 3720,
+                    secret: "fixture".into(),
+                },
+            ),
+            Arc::new(move |_, value| lock(&captured).push(value)),
+            Arc::new(RecordingBridge::default()),
+            ApiKeyStore::new(root.path().join("unused-key")),
+            Awake::disabled(),
+        );
+        for _ in 0..MAX_RESTARTS + 5 {
+            let problem = supervisor.call("net.status", json!({})).unwrap_err();
+            assert_eq!(problem.code, BLOCKED_CODE);
+        }
+        assert!(lock(&supervisor.inner.restarts).attempts.is_empty());
+        supervisor.shutdown_blocking();
+        let states = lock(&events)
+            .iter()
+            .filter(|value| value["event"] == "tunnel.state")
+            .map(|value| value["data"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            states,
+            [
+                json!({"state":"starting"}),
+                json!({"state":"failed","code":BLOCKED_CODE}),
+                json!({"state":"stopped"})
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refused_executable_is_told_apart_from_a_crash() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(
+            obstacle_of(&Error::from(ErrorKind::NotFound)),
+            Some(MISSING_CODE)
+        );
+        assert_eq!(
+            obstacle_of(&Error::from(ErrorKind::PermissionDenied)),
+            Some(BLOCKED_CODE)
+        );
+        assert_eq!(obstacle_of(&Error::from(ErrorKind::BrokenPipe)), None);
+        for code in [225, 226, 1260, 4551] {
+            let expected = cfg!(windows).then_some(BLOCKED_CODE);
+            assert_eq!(obstacle_of(&Error::from_raw_os_error(code)), expected);
+        }
+    }
+
+    /// Cada chamada da interface tenta iniciar de novo, como no crash loop
+    /// do Windows. Dentro da janela só `MAX_RESTARTS` sidecars nascem, entre
+    /// as tentativas diretas e as do ciclo de reinício; depois a chamada é
+    /// recusada sem rearmar o ciclo.
+    #[test]
+    #[cfg(unix)]
+    fn a_crashing_sidecar_is_not_retried_beyond_the_restart_window() {
+        let root = std::env::temp_dir();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let supervisor = Supervisor::new(
+            fixture(
+                &root,
+                PathBuf::from("/usr/bin/false"),
+                BridgeSession {
+                    port: 3720,
+                    secret: "fixture".into(),
+                },
+            ),
+            Arc::new(move |_, value| lock(&captured).push(value)),
+            Arc::new(RecordingBridge::default()),
+            ApiKeyStore::new(root.join("unused-key")),
+            Awake::disabled(),
+        );
         let codes = (0..MAX_RESTARTS + 5)
             .map(|_| supervisor.call("net.status", json!({})).unwrap_err().code)
             .collect::<Vec<_>>();
         supervisor.shutdown_blocking();
-        assert_eq!(codes[0], "tunnel_start");
+        assert_ne!(codes[0], RESTART_LIMIT_CODE);
         assert!(
             codes[MAX_RESTARTS..]
                 .iter()
@@ -1586,6 +1772,11 @@ printf '%s\n' '{"ok":true,"checks":{"state":{"ok":true}}}'
 
     #[cfg(unix)]
     fn recovery_supervisor_with_events(root: &Path, events: EventSink) -> Supervisor {
+        recovery_supervisor_at(root, PathBuf::from("/bin/sh"), events)
+    }
+
+    #[cfg(unix)]
+    fn recovery_supervisor_at(root: &Path, binary: PathBuf, events: EventSink) -> Supervisor {
         let script = root.join("fake-recovery-sidecar.sh");
         fs::write(
             &script,
@@ -1607,11 +1798,7 @@ done
 "#,
         )
         .unwrap();
-        let mut launch = fixture(
-            root,
-            PathBuf::from("/bin/sh"),
-            BridgeSession::new(3720, "fixture".into()),
-        );
+        let mut launch = fixture(root, binary, BridgeSession::new(3720, "fixture".into()));
         launch.binary_args = vec![
             script.to_string_lossy().into_owned(),
             root.to_string_lossy().into_owned(),
@@ -1693,6 +1880,67 @@ done
             restarting < running,
             "UI must be armed before the process recovers: {states:?}"
         );
+    }
+
+    /// A quarentena relatada no Windows em 23/12/2026: o túnel rodava havia
+    /// mais de um dia, o antivírus matou o processo e levou o arquivo, e a tela
+    /// seguiu perguntando. Na 0.8.1 isso rendeu 4.517 linhas iguais e nenhum
+    /// aviso. O arquivo volta e o túnel retoma sem reabrir o app.
+    #[cfg(unix)]
+    #[test]
+    fn a_quarantined_running_sidecar_warns_once_and_returns_when_restored() {
+        let root = cascade_root("quarantine-recovery");
+        fs::write(root.join("available"), "ready").unwrap();
+        let binary = root.join("cialai-tunnel");
+        let restore = || std::os::unix::fs::symlink("/bin/sh", &binary).unwrap();
+        restore();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let recorded = events.clone();
+        let supervisor = recovery_supervisor_at(
+            &root,
+            binary.clone(),
+            Arc::new(move |_, value| lock(&recorded).push(value)),
+        );
+        supervisor.call("net.status", json!({})).unwrap();
+        let original = supervisor.inner.ready_process().unwrap();
+
+        fs::remove_file(&binary).unwrap();
+        original.kill();
+        let warned = wait_until(Duration::from_secs(3), || {
+            *lock(&supervisor.inner.obstacle) == Some(MISSING_CODE)
+        });
+        let codes = (0..200)
+            .map(|_| supervisor.call("net.status", json!({})).unwrap_err().code)
+            .collect::<Vec<_>>();
+        let spent = lock(&supervisor.inner.restarts).attempts.len();
+
+        restore();
+        let recovered = wait_until(MISSING_RECHECK + Duration::from_secs(3), || {
+            supervisor.inner.ready_process().is_ok()
+        });
+        supervisor.shutdown_blocking();
+        let states = lock(&events)
+            .iter()
+            .filter(|value| value["event"] == "tunnel.state")
+            .map(|value| value["data"].clone())
+            .collect::<Vec<_>>();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(warned, "a quarentena não virou aviso");
+        assert!(codes.iter().all(|code| code == MISSING_CODE), "{codes:?}");
+        assert_eq!(spent, 1, "a ausência gastou o orçamento de inícios");
+        assert!(recovered, "o túnel não voltou com o arquivo restaurado");
+        let warnings = states
+            .iter()
+            .filter(|state| state["code"] == MISSING_CODE)
+            .count();
+        assert_eq!(warnings, 1, "{states:?}");
+        let after = states
+            .iter()
+            .skip_while(|state| state["code"] != MISSING_CODE)
+            .filter_map(|state| state["state"].as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(after, ["failed", "starting", "running", "stopped"]);
     }
 
     #[cfg(unix)]

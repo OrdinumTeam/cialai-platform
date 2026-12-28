@@ -214,6 +214,8 @@ export function createAlertSound({
   // Um WAV por desenho, feito no primeiro uso; falha sai do cache.
   const clips = new Map();
   let clipsPlaying = 0;
+  // Como soltar cada desenho que toca agora num elemento de midia.
+  const clipReleases = new Set();
   // Som de arquivo tocando agora, com o jeito de corta-lo.
   let current = null;
 
@@ -322,11 +324,13 @@ export function createAlertSound({
       if (released) return;
       released = true;
       clipsPlaying -= 1;
+      clipReleases.delete(release);
       element.removeEventListener('ended', release);
       element.removeEventListener('error', release);
       try { element.removeAttribute('src'); element.load(); } catch (_error) { /* ja solto */ }
     };
     clipsPlaying += 1;
+    clipReleases.add(release);
     element.addEventListener('ended', release);
     element.addEventListener('error', release);
     try {
@@ -513,6 +517,20 @@ export function createAlertSound({
     stopCurrent();
   }
 
+  // Mudo: corta na hora tudo o que toca, tambem os tons do Cialai. Os tons ja
+  // agendados vivem no contexto, e suspender so os guardaria para o proximo
+  // som, entao o contexto e fechado e outro nasce quando houver o que tocar.
+  function silence() {
+    stop();
+    clipReleases.forEach((release) => release());
+    cancelSuspend();
+    disarmUnlock();
+    const closing = context;
+    context = null;
+    if (!closing || closing.state === 'closed' || typeof closing.close !== 'function') return;
+    try { Promise.resolve(closing.close()).catch(() => {}); } catch (_error) { /* ja fechado */ }
+  }
+
   // Para o som de arquivo de um aviso quando a pessoa chega a um dos
   // terminais que ele representa. A previa das Preferencias nao representa
   // terminal nenhum e nunca e cortada por isso.
@@ -525,6 +543,7 @@ export function createAlertSound({
   return {
     play,
     stop,
+    silence,
     stopFor,
     get playingFile() { return current != null; },
     get state() { return context ? context.state : 'none'; },
@@ -605,15 +624,55 @@ let desktopLoading = null;
 let engine = null;
 let alerts = null;
 
+// Quem mostra o interruptor geral fora das Preferencias, como o botao de mudo.
+const preferenceListeners = new Set();
+
 const isTauri = () => typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
 const desktopShell = () => isTauri()
   || (typeof document !== 'undefined' && document.documentElement?.dataset?.shell === 'desktop');
 
 // Preferencias valem na hora: as Preferencias do computador chamam isto a
 // cada troca, e Cancelar devolve o que estava salvo.
-export function setAlertPreferences(value) {
+export function setAlertPreferences(value, { stored = false } = {}) {
   desktopPreferences = normalizeAlertPreferences(value);
+  if (!desktopPreferences.sound && engine) engine.silence();
+  announcePreferences(stored);
   return desktopPreferences;
+}
+
+// `stored` diz que a troca ja foi para o arquivo, sem passar pelo rascunho das
+// Preferencias.
+function announcePreferences(stored = false) {
+  preferenceListeners.forEach((listener) => listener({ stored }));
+}
+
+export function subscribeAlertPreferences(listener) {
+  preferenceListeners.add(listener);
+  return () => preferenceListeners.delete(listener);
+}
+
+// Interruptor geral de agora: verdadeiro com som, falso no mudo e nulo
+// enquanto as preferencias nao foram lidas.
+export function alertSoundEnabled() {
+  if (desktopPreferences) return desktopPreferences.sound;
+  return isTauri() ? null : DEFAULT_ALERT_PREFERENCES.sound;
+}
+
+// Botao de mudo da barra do topo, ABA-24. Vale na hora e grava so o
+// interruptor: o volume, a escolha de cada aviso e os sons proprios ficam como
+// estao. Se a gravacao falhar, o botao volta ao que era e quem chamou avisa.
+export async function setAlertSoundEnabled(sound) {
+  const before = desktopPreferences || DEFAULT_ALERT_PREFERENCES;
+  setAlertPreferences({ ...before, sound }, { stored: true });
+  if (!isTauri()) return sound;
+  try {
+    const { invoke } = await import('../lib/native.js');
+    await invoke('alert_sound_enabled', { enabled: sound });
+  } catch (error) {
+    setAlertPreferences({ ...desktopPreferences, sound: before.sound }, { stored: true });
+    throw error;
+  }
+  return sound;
 }
 
 // Mapa de arquivos proprios, devolvido pelos comandos `alert_sound_*`.
@@ -640,6 +699,7 @@ function desktopAlertPreferences() {
         if (!desktopPreferences) {
           desktopPreferences = normalizeAlertPreferences(prefs?.alerts);
           desktopFiles = normalizeAlertFiles(prefs?.alerts?.files);
+          announcePreferences();
         }
         return desktopPreferences;
       })

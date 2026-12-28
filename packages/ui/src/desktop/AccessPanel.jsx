@@ -5,6 +5,7 @@
 import React from 'react';
 import { Activity, Link2, Monitor } from 'lucide-react';
 import { useTunnel } from './TunnelContext.jsx';
+import TunnelObstacle from './TunnelObstacle.jsx';
 import { connectedCount, reserveLabel, reserveStatus } from './tunnel-model.js';
 import { translate } from './i18n.js';
 
@@ -49,9 +50,10 @@ export default function AccessPanel({ onPair, onDiagnostics, heading = true }) {
       <div><dt>{translate('desktop.access.reserve')}</dt><dd><ReserveValue tor={tor} /></dd></div>
       <div><dt>{translate('desktop.access.connectedPhones')}</dt><dd><span className="mac-access__count">{connected}</span></dd></div>
     </dl>
-    {tunnel.lastError ? <p className="mac-access__error" role="alert">{tunnel.lastError}</p> : null}
+    {snapshot.obstacle ? <TunnelObstacle obstacle={snapshot.obstacle} /> : tunnel.lastError ? <p className="mac-access__error" role="alert">{tunnel.lastError}</p> : null}
     <div className="mac-access__actions">
-      {onPair ? <button type="button" className="btn btn-primary btn-sm" onClick={onPair}><Link2 aria-hidden="true" />{translate('desktop.action.pairPhone')}</button> : null}
+      {/* Com o executável barrado, vincular levaria ao mesmo aviso. */}
+      {onPair && !snapshot.obstacle ? <button type="button" className="btn btn-primary btn-sm" onClick={onPair}><Link2 aria-hidden="true" />{translate('desktop.action.pairPhone')}</button> : null}
       {onDiagnostics ? <button type="button" className="btn btn-quiet btn-sm mac-access__link" onClick={onDiagnostics}><Activity aria-hidden="true" />{translate('desktop.access.advanced')}</button> : null}
     </div>
   </section>;

@@ -216,3 +216,22 @@ test('a rede caida e o motivo visivel seguem o retrato, com o erro do sidecar na
   assert.equal(networkFailureReason({ ...initialTunnelSnapshot(), startup: 'failed' }), '', 'sem motivo conhecido a frase fica vazia');
   assert.equal(networkFailed(applyNetStatus(initialTunnelSnapshot(), readyNet())), false, 'rede de pé não é problema');
 });
+
+test('executável do túnel ausente ou barrado fica no retrato até a rede voltar', async () => {
+  const { applyNetStatus, applyStartFailure, initialTunnelSnapshot, networkFailed, reduceTunnelEvent, tunnelState } = await load();
+  assert.equal(initialTunnelSnapshot().obstacle, null);
+  for (const code of ['tunnel_missing', 'tunnel_blocked']) {
+    let snapshot = reduceTunnelEvent(initialTunnelSnapshot(), { event: 'tunnel.state', data: { state: 'failed', code } });
+    assert.equal(snapshot.obstacle, code);
+    assert.equal(tunnelState(snapshot), 'problem');
+    assert.equal(networkFailed(snapshot), true);
+    snapshot = applyStartFailure(snapshot, { code: 'tunnel_restart_limit' });
+    assert.equal(snapshot.obstacle, code, 'o limite de reinícios não esconde o motivo');
+    assert.equal(reduceTunnelEvent(snapshot, { event: 'tunnel.state', data: { state: 'running' } }).obstacle, null);
+    assert.equal(applyNetStatus(snapshot, readyNet()).obstacle, null);
+    assert.equal(applyStartFailure(initialTunnelSnapshot(), { error: { code } }).obstacle, code, 'a chamada que falhou também diz');
+  }
+  assert.equal(applyStartFailure(initialTunnelSnapshot(), { code: 'tunnel_start' }).obstacle, null, 'falha comum não vira aviso do executável');
+  assert.equal(applyStartFailure(initialTunnelSnapshot(), { code: 'tunnel_restart_limit' }).obstacle, null);
+  assert.equal(reduceTunnelEvent(initialTunnelSnapshot(), { event: 'tunnel.state', data: { state: 'failed' } }).obstacle, null);
+});

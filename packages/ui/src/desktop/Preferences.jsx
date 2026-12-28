@@ -9,7 +9,7 @@ import { chooseDirectory, chooseFile, invoke, isTauri } from '../lib/native.js';
 import { platform } from '../lib/platform.js';
 import { shortPath } from '../terminals/files.js';
 import { setLayout, useLayout } from '../terminals/layout.js';
-import { previewAlertSound, setAlertFiles, setAlertPreferences, stopAlertSound } from '../terminals/alert-sound.js';
+import { alertSoundEnabled, previewAlertSound, setAlertFiles, setAlertPreferences, stopAlertSound, subscribeAlertPreferences } from '../terminals/alert-sound.js';
 import { normalizeAlertFiles } from '../terminals/alert-decision.js';
 import { setTerminalTheme, useTerminalTheme } from '../terminals/terminal-theme.js';
 import {
@@ -235,7 +235,7 @@ export default function Preferences({ open, onClose, appearance, section = null 
       // Fora do app nao ha o que ler, entao a lista de perfis so aparece pelo
       // cenario de demonstracao. Sem ele a secao nascia vazia, e foi por isso
       // que a tela cheia de contas nunca foi medida.
-      : Promise.resolve([{ ...DEFAULT_PREFERENCES, network: tunnel.preferences }, null, null, demoScenario() ? demoState(translate, demoScenario()) : null, null]);
+      : Promise.resolve([{ ...DEFAULT_PREFERENCES, network: tunnel.preferences, alerts: { ...DEFAULT_PREFERENCES.alerts, sound: alertSoundEnabled() } }, null, null, demoScenario() ? demoState(translate, demoScenario()) : null, null]);
     load.then(([value, shell, paths, notch, cli]) => {
       if (cancelled) return;
       const next = normalizePreferenceDraft({ ...(value || {}), appearance: appearance.mode, notch: notch?.prefs || value?.notch });
@@ -271,6 +271,21 @@ export default function Preferences({ open, onClose, appearance, section = null 
   useEffect(() => {
     if (open && draft?.alerts) setAlertPreferences(draft.alerts);
   }, [open, draft?.alerts]);
+  // O botão de mudo da barra do topo grava na hora. Aqui a troca entra no
+  // rascunho e no que conta como salvo, sem mexer no resto do rascunho.
+  useEffect(() => {
+    if (!open) return undefined;
+    return subscribeAlertPreferences(({ stored } = {}) => {
+      if (!stored) return;
+      const sound = alertSoundEnabled();
+      setDraft((current) => (current ? { ...current, alerts: { ...current.alerts, sound } } : current));
+      setSavedKey((key) => {
+        if (!key) return key;
+        const saved = JSON.parse(key);
+        return JSON.stringify({ ...saved, alerts: { ...saved.alerts, sound } });
+      });
+    });
+  }, [open]);
   const alertPercent = draft ? (draft.alerts.volume / 100).toLocaleString(getLocale(), { style: 'percent' }) : '';
 
   // Som proprio por acontecimento, ABA-15. Escolher e voltar ao som do

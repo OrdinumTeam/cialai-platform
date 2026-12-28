@@ -26,6 +26,7 @@ import BrandQr from '../components/BrandQr.jsx';
 import { invoke, isTauri } from '../lib/native.js';
 import { useTunnel, tunnelErrorMessage } from './TunnelContext.jsx';
 import { DirectValue, ReserveValue } from './AccessPanel.jsx';
+import TunnelObstacle from './TunnelObstacle.jsx';
 import { PAIR_LINK_APP_VERSION, PAIR_QR_DEFAULT, PAIR_QR_SIZE, PAIR_ROTATION_SECONDS, PAIR_TTL_SECONDS, directReady, expiryMillis, formatPairTime, networkFailed, networkFailureReason, pairClock, pairQrText, reserveStatus } from './tunnel-model.js';
 import { translate } from './i18n.js';
 
@@ -72,9 +73,10 @@ export default function PairingDialog({ open, onClose, onDevices, onDiagnostics 
   const [error, setError] = useState('');
   const [qrMode, setQrMode] = useState(PAIR_QR_DEFAULT);
   const ready = directReady(tunnel.snapshot);
+  const obstacle = tunnel.snapshot.obstacle || null;
   const networkDown = networkFailed(tunnel.snapshot);
   const reason = networkDown ? networkFailureReason(tunnel.snapshot, tunnel.lastError) : '';
-  const logDirectory = useLogDirectory(open && networkDown);
+  const logDirectory = useLogDirectory(open && networkDown && !obstacle);
   const qrSize = PAIR_QR_SIZE[qrMode];
   // Recalculado a cada código, então o link acompanha o giro de 90 s.
   const qrText = pairQrText(pair?.payload, qrMode);
@@ -206,6 +208,7 @@ export default function PairingDialog({ open, onClose, onDevices, onDiagnostics 
   const switchMode = () => setQrMode(linkMode ? 'text' : 'link');
 
   const content = completed ? <div className="mac-pair__success"><span><Check aria-hidden="true" /></span><p className="mac-pair__eyebrow">{translate('desktop.pair.completed')}</p><h3>{translate('desktop.pair.linked', { name: completed.name })}</h3><p>{translate('desktop.pair.completedDescription')}</p><button type="button" className="btn btn-primary" onClick={() => { onClose(); onDevices?.(); }}>{translate('desktop.pair.openDevices')}</button></div>
+    : obstacle ? <TunnelObstacle obstacle={obstacle} />
     : <div className="mac-pair" data-qr-mode={qrMode} style={{ '--pair-qr-size': `${qrSize}px` }}>
       <div className="mac-pair__copy">
         <span className="mac-pair__device"><Smartphone aria-hidden="true" /></span>

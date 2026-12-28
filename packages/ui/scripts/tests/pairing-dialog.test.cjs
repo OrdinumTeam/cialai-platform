@@ -22,7 +22,9 @@ const mocks = {
   TunnelContext: `export const useTunnel = () => globalThis.fixture.tunnel;
     export const tunnelErrorMessage = (error) => String(error?.message || error);`,
   ui: `import React from 'react';
-    export const AppModal = ({ title, children }) => React.createElement('section', { 'data-title': title }, children);`,
+    export const AppModal = ({ title, children }) => React.createElement('section', { 'data-title': title }, children);
+    export const useToast = () => () => {};`,
+  platform: `export const platform = () => ({ os: globalThis.fixture.os || 'linux' });`,
   native: `export const invoke = (command) => globalThis.fixture.invoke(command);
     export const isTauri = () => globalThis.fixture.tauri;`,
 };
@@ -80,9 +82,9 @@ function tunnelFixture(over = {}) {
   };
 }
 
-function render(PairingDialog, context, tunnel, { tauri = false } = {}) {
+function render(PairingDialog, context, tunnel, { tauri = false, os = 'linux' } = {}) {
   const invoked = [];
-  context.fixture = { tunnel, tauri, invoke(command) { invoked.push(command); return Promise.resolve({ logs: '/home/ana/.local/share/br.com.ordinum.cialai/logs' }); } };
+  context.fixture = { tunnel, tauri, os, invoke(command) { invoked.push(command); return Promise.resolve({ logs: '/home/ana/.local/share/br.com.ordinum.cialai/logs' }); } };
   const markup = renderToStaticMarkup(React.createElement(PairingDialog, { open: true, onClose() {}, onDevices() {} }));
   return { markup, invoked };
 }
@@ -222,4 +224,32 @@ test('o pedido de aprovação segura o giro e tira os cronômetros da frente', (
   assert.match(source, /useEffect\(\(\) => \{ approvalPendingRef\.current = approvalPending; \}, \[approvalPending\]\)/);
   assert.match(source, /\{blocked \|\| approval \? null : <div className="mac-pair__timers">/);
   assert.match(source, /\{blocked \|\| approval \? null : <p className="mac-pair__timers-hint">/);
+});
+
+test('executável do túnel em quarentena no Windows troca o QR pelos passos para restaurar', async () => {
+  const { PairingDialog, context } = await load();
+  for (const obstacle of ['tunnel_missing', 'tunnel_blocked']) {
+    const tunnel = tunnelFixture({ snapshot: { startup: 'failed', supervisor: 'failed', net: null, tor: null, obstacle }, lastError: 'O componente de conexão não foi encontrado.' });
+    const { markup } = render(PairingDialog, context, tunnel, { os: 'windows' });
+    assert.ok(markup.includes(`data-obstacle="${obstacle}"`));
+    assert.match(markup, /role="alert"/);
+    assert.match(markup, /O Windows pode ter bloqueado a conexão/);
+    assert.match(markup, /cialai-tunnel\.exe/, 'o nome que aparece no Histórico de proteção');
+    assert.equal(markup.match(/<li>/g).length, 3, 'três passos');
+    assert.match(markup, /Abrir Segurança do Windows/);
+    assert.match(markup, /Baixar o instalador/);
+    assert.doesNotMatch(markup, /mac-pair__qr|mac-pair__problem|app\.log/, 'sem QR vazio nem bloco genérico por baixo');
+    assert.doesNotMatch(markup, /[()]|–|—/, 'texto visível sem parênteses nem travessão');
+  }
+});
+
+test('nos outros sistemas o aviso manda repor o arquivo, sem falar do Windows', async () => {
+  const { PairingDialog, context } = await load();
+  const tunnel = tunnelFixture({ snapshot: { startup: 'failed', supervisor: 'failed', net: null, tor: null, obstacle: 'tunnel_missing' } });
+  for (const os of ['linux', 'macos']) {
+    const { markup } = render(PairingDialog, context, tunnel, { os });
+    assert.match(markup, /O componente de conexão do Cialai não abriu/);
+    assert.match(markup, /Baixar o instalador/);
+    assert.doesNotMatch(markup, /Windows|\.exe|<li>/);
+  }
 });

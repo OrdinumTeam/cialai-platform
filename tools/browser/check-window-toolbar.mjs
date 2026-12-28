@@ -75,6 +75,27 @@ export async function checkWindowToolbar(page, os) {
     }
   }
 
+  // Mudo dos avisos: o botão e o interruptor das Preferências mostram sempre o
+  // mesmo valor, também com as Preferências abertas.
+  const mute = page.locator('[data-alert-mute]');
+  const pressed = () => mute.getAttribute('aria-pressed');
+  assert.equal(await pressed(), 'false', `${os}: alerts start with sound`);
+  await mute.click();
+  assert.equal(await pressed(), 'true', `${os}: mute turns the switch off`);
+  await page.locator('[data-alert-mute] + .mac-tool').click();
+  await page.locator('[role="tab"][id*="alerts"]').click();
+  const soundSwitch = page.locator('#prefs-alerts .mac-switch').first();
+  assert.equal(await soundSwitch.isChecked(), false, `${os}: preferences open already muted`);
+  // O diálogo cobre a barra, então o clique vai direto ao elemento.
+  await mute.evaluate((button) => button.click());
+  await page.waitForFunction(() => document.querySelector('#prefs-alerts .mac-switch').checked);
+  assert.equal(await pressed(), 'false', `${os}: both follow the button`);
+  await soundSwitch.click();
+  await page.waitForFunction(() => document.querySelector('[data-alert-mute]').getAttribute('aria-pressed') === 'true');
+  await page.keyboard.press('Escape');
+  await page.locator('#prefs-alerts').waitFor({ state: 'detached' });
+  assert.equal(await pressed(), 'false', `${os}: closing without saving restores the stored value`);
+
   // Exercise button dispatch through a minimal mocked native bridge.
   await page.evaluate(() => {
     window.__toolbarCalls = [];
@@ -101,5 +122,5 @@ export async function checkWindowToolbar(page, os) {
   } finally {
     await page.evaluate(() => { delete window.__TAURI_INTERNALS__; delete window.__toolbarCalls; });
   }
-  return `PASS toolbar ${os}: 12 layouts, menu, search, controls and simulated window bridge`;
+  return `PASS toolbar ${os}: 12 layouts, menu, search, mute, controls and simulated window bridge`;
 }

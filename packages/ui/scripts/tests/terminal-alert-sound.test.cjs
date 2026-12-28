@@ -650,3 +650,90 @@ test('Linux: arquivo recusado pelo elemento de mídia toca o som do Cialai', asy
   assert.equal(clips.elements.length, 2);
   assert.equal(clips.elements[0].src, null, 'o elemento recusado foi solto');
 });
+
+test('mudo corta na hora o arquivo próprio e os tons do Cialai, e o próximo som nasce limpo', async () => {
+  const { audio, sources, sound } = await fileEngine({ load: async () => new Uint8Array([1, 2]) });
+  await sound.play('bell', 70, { file: true });
+  const [first] = audio.instances;
+  let closed = 0;
+  first.close = () => { closed += 1; first.state = 'closed'; return Promise.resolve(); };
+  sound.silence();
+  assert.ok(sources[0].stopAt > 0, 'o arquivo comprido para');
+  assert.equal(closed, 1, 'os tons já agendados morrem com o contexto');
+  assert.equal(sound.state, 'none');
+  assert.equal(sound.pendingTimer, false);
+  assert.equal(sound.listening, false);
+  assert.equal(await sound.play('approval', 70), true, 'religado, o som volta');
+  assert.equal(audio.instances.length, 2, 'num contexto novo');
+});
+
+test('mudo no Linux solta o desenho que toca no elemento de mídia', async () => {
+  const { clips, revoked, sound } = await fileEngine({ load: async () => null, usePrerendered: () => true });
+  await sound.play('approval', 70);
+  assert.equal(sound.clipsPlaying, 1);
+  sound.silence();
+  assert.equal(sound.clipsPlaying, 0);
+  assert.equal(clips.elements[0].src, null);
+  assert.ok(revoked.length <= 1);
+});
+
+// Botão de mudo com o Tauri de mentira: `invoke` do pacote passa pela ponte.
+async function withBridge(respond, run) {
+  const calls = [];
+  // Carregada antes da janela de mentira: na página ela mexe no documento.
+  await import('../../src/lib/native.js');
+  const previous = globalThis.window;
+  globalThis.window = { addEventListener() {}, removeEventListener() {}, ...(previous || {}), __TAURI_INTERNALS__: { invoke: async (command, args) => { calls.push({ command, args }); return respond(command, args); } } };
+  try { return await run(calls); } finally {
+    if (previous === undefined) delete globalThis.window; else globalThis.window = previous;
+  }
+}
+
+test('o botão de mudo grava só o interruptor e mantém o resto das escolhas', async () => {
+  const mod = await load();
+  const chosen = { sound: true, approval: true, delivered: false, error: true, working: true, bell: false, notify: true, disconnected: false, volume: 35 };
+  await withBridge(() => null, async (calls) => {
+    mod.setAlertPreferences(chosen);
+    const seen = [];
+    const off = mod.subscribeAlertPreferences((event) => seen.push([mod.alertSoundEnabled(), event.stored]));
+    assert.equal(await mod.setAlertSoundEnabled(false), false);
+    assert.equal(mod.alertSoundEnabled(), false);
+    assert.deepEqual(await mod.readAlertPreferences(), { ...chosen, sound: false }, 'volume e cada aviso ficam como estavam');
+    await mod.setAlertSoundEnabled(true);
+    assert.deepEqual(await mod.readAlertPreferences(), chosen, 'religar volta exatamente ao que era');
+    off();
+    assert.deepEqual(seen, [[false, true], [true, true]], 'quem mostra o interruptor sabe que já foi gravado');
+    assert.deepEqual(calls, [
+      { command: 'alert_sound_enabled', args: { enabled: false } },
+      { command: 'alert_sound_enabled', args: { enabled: true } },
+    ], 'nenhum set_preferences com o objeto inteiro');
+  });
+});
+
+test('gravação que falha devolve o botão ao que era', async () => {
+  const mod = await load();
+  await withBridge(() => { throw new Error('disco cheio'); }, async () => {
+    mod.setAlertPreferences({ sound: true, volume: 20 });
+    await assert.rejects(mod.setAlertSoundEnabled(false), /disco cheio/);
+    assert.equal(mod.alertSoundEnabled(), true);
+    assert.equal((await mod.readAlertPreferences()).volume, 20);
+  });
+});
+
+test('no mudo nenhum acontecimento toca', async () => {
+  const mod = await load();
+  const clock = fakeClock(1_000_000);
+  const played = [];
+  let sound = false;
+  const alerts = mod.createTerminalAlerts({
+    sound: { play: (kind) => { played.push(kind); return true; } },
+    preferences: () => ({ sound, approval: true, delivered: true, error: true, volume: 70 }),
+    now: clock.now, openedAt: 0, setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+  });
+  for (const kind of ['approval', 'delivered', 'error']) await alerts.notify({ kind, terminalId: kind, viewed: false });
+  await clock.advance(10_000);
+  assert.deepEqual(played, []);
+  sound = true;
+  await alerts.notify({ kind: 'approval', terminalId: 'z', viewed: false });
+  assert.deepEqual(played, ['approval'], 'religado, volta a avisar');
+});

@@ -394,6 +394,21 @@ pub fn alert_sound_choose(
     .map(Some)
 }
 
+/// Mudo da barra do topo, ABA-24: grava so o interruptor geral. O botao nao
+/// manda as preferencias inteiras, para nao desfazer uma troca que outra tela
+/// acabou de gravar.
+#[tauri::command(async)]
+pub fn alert_sound_enabled(
+    app: AppHandle,
+    prefs: State<'_, PrefsState>,
+    enabled: bool,
+) -> Result<(), String> {
+    prefs.update(|next| {
+        next.alerts.sound = enabled;
+        next.save(&app)
+    })
+}
+
 /// Volta ao som do Cialai: apaga o arquivo guardado e tira a chave do mapa.
 #[tauri::command(async)]
 pub fn alert_sound_reset(

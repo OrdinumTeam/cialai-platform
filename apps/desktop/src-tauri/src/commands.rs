@@ -829,6 +829,18 @@ pub fn fs_reveal(app: AppHandle, path: String) -> FsResult<()> {
         })
 }
 
+/// Abre a Seguranca do Windows, onde a pessoa restaura da quarentena o
+/// executavel do tunel. O endereco e fixo: a pagina nao escolhe o que abrir.
+#[tauri::command]
+pub fn open_windows_security(app: AppHandle) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Err("unsupported".into());
+    }
+    app.opener()
+        .open_url("windowsdefender://threat/", None::<&str>)
+        .map_err(|error| error.to_string())
+}
+
 /// Abre no app padrao do sistema para o tipo do arquivo.
 #[tauri::command]
 pub fn fs_open_default(app: AppHandle, path: String) -> FsResult<()> {

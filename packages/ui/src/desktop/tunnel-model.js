@@ -66,9 +66,11 @@ export const TUNNEL_ERROR_KEYS = Object.freeze({
   payload_invalid: 'desktop.tunnel.error.payloadInvalid',
   rpc_invalid: 'desktop.tunnel.error.rpcInvalid',
   tunnel_disconnected: 'desktop.tunnel.error.tunnelDisconnected',
+  tunnel_blocked: 'desktop.tunnel.error.tunnelBlocked',
   tunnel_busy: 'desktop.tunnel.error.tunnelBusy',
   tunnel_handshake: 'desktop.tunnel.error.tunnelHandshake',
   tunnel_internal: 'desktop.tunnel.error.tunnelInternal',
+  tunnel_missing: 'desktop.tunnel.error.tunnelMissing',
   tunnel_restart_limit: 'desktop.tunnel.error.tunnelRestartLimit',
   tunnel_start: 'desktop.tunnel.error.tunnelStart',
   tunnel_state: 'desktop.tunnel.error.tunnelState',
@@ -77,6 +79,12 @@ export const TUNNEL_ERROR_KEYS = Object.freeze({
   tunnel_timeout: 'desktop.tunnel.error.tunnelTimeout',
   tunnel_unavailable: 'desktop.tunnel.error.tunnelUnavailable',
 });
+
+// O executável do túnel sumiu ou o sistema se recusa a abri-lo. No Windows o
+// caso conhecido é a quarentena do antivírus, e tentar de novo não resolve: a
+// pessoa precisa restaurar o arquivo.
+export const TUNNEL_OBSTACLES = Object.freeze(['tunnel_missing', 'tunnel_blocked']);
+const obstacleOf = (code) => (TUNNEL_OBSTACLES.includes(code) ? code : null);
 
 export function tunnelProblemCode(error) {
   if (error && typeof error === 'object') return error.code || error.error?.code || '';
@@ -177,13 +185,22 @@ export function normalizeNetStatus(value) {
 // `startup` acompanha a chamada `net.start` da interface; `supervisor` vem dos
 // eventos `tunnel.state` do Rust; `net` e `tor` vêm do sidecar.
 export function initialTunnelSnapshot() {
-  return { startup: 'idle', supervisor: 'idle', net: null, tor: null };
+  return { startup: 'idle', supervisor: 'idle', net: null, tor: null, obstacle: null };
 }
 
 export function applyNetStatus(snapshot, status) {
   const net = normalizeNetStatus(status);
   const tor = isObject(status?.tor) ? net.tor : snapshot.tor;
-  return { ...snapshot, startup: 'started', net: tor ? { ...net, tor } : net, tor };
+  return { ...snapshot, startup: 'started', net: tor ? { ...net, tor } : net, tor, obstacle: null };
+}
+
+// `net.start` falhou na interface. O código diz se foi o executável, para o
+// aviso aparecer mesmo quando o evento do supervisor saiu antes dos ouvintes.
+// O limite de reinícios só repete um motivo que já era conhecido.
+export function applyStartFailure(snapshot, error) {
+  const code = tunnelProblemCode(error);
+  const obstacle = code === 'tunnel_restart_limit' ? snapshot.obstacle || null : obstacleOf(code);
+  return { ...snapshot, startup: 'failed', obstacle };
 }
 
 export function reduceTunnelEvent(snapshot, frame = {}) {
@@ -193,7 +210,9 @@ export function reduceTunnelEvent(snapshot, frame = {}) {
     const tor = normalizeTorStatus(data);
     return { ...snapshot, tor, net: snapshot.net ? { ...snapshot.net, tor } : snapshot.net };
   }
-  if (frame.event === 'tunnel.state') return { ...snapshot, supervisor: data.state || snapshot.supervisor };
+  if (frame.event === 'tunnel.state') {
+    return { ...snapshot, supervisor: data.state || snapshot.supervisor, obstacle: data.state === 'failed' ? obstacleOf(data.code) : null };
+  }
   return snapshot;
 }
 
