@@ -55,6 +55,10 @@ impl Backend {
         open_files(pid)
     }
 
+    pub(super) fn listens(&self, pid: u32) -> bool {
+        listens(pid)
+    }
+
     pub(super) fn command_line(&self, pid: u32) -> Option<CommandLine> {
         command_line(pid)
     }
@@ -265,10 +269,8 @@ struct VnodeFdInfoWithPath {
     pvip: libc::vnode_info_path,
 }
 
-/// Caminhos dos arquivos que o processo mantem abertos, lidos dos
-/// descritores de vnode. E como o estudio acha a conversa de um agente que
-/// segura o proprio arquivo, como o Codex.
-pub(super) fn open_files(pid: u32) -> Vec<String> {
+/// Descritores abertos do processo, vazio quando o kernel nega a leitura.
+fn fd_table(pid: u32) -> Vec<libc::proc_fdinfo> {
     let entry = std::mem::size_of::<libc::proc_fdinfo>();
     // SAFETY: com buffer nulo o kernel so devolve o tamanho necessario.
     let needed = unsafe {
@@ -299,9 +301,16 @@ pub(super) fn open_files(pid: u32) -> Vec<String> {
     if written <= 0 {
         return Vec::new();
     }
-    let count = (written as usize / entry).min(capacity);
+    fds.truncate((written as usize / entry).min(capacity));
+    fds
+}
+
+/// Caminhos dos arquivos que o processo mantem abertos, lidos dos
+/// descritores de vnode. E como o estudio acha a conversa de um agente que
+/// segura o proprio arquivo, como o Codex.
+pub(super) fn open_files(pid: u32) -> Vec<String> {
     let mut paths = Vec::new();
-    for fd in &fds[..count] {
+    for fd in fd_table(pid) {
         if fd.proc_fdtype != libc::PROX_FDTYPE_VNODE as u32 {
             continue;
         }
@@ -329,6 +338,55 @@ pub(super) fn open_files(pid: u32) -> Vec<String> {
         }
     }
     paths
+}
+
+/// `PROC_PIDFDSOCKETINFO` de `<sys/proc_info.h>`.
+const PROC_PIDFDSOCKETINFO: c_int = 3;
+/// Tamanho de `struct socket_fdinfo`; o kernel recusa um buffer menor.
+const SOCKET_FD_INFO_SIZE: usize = 792;
+const SOCKET_FD_INFO_REST: usize = SOCKET_FD_INFO_SIZE - 190;
+
+/// Comeco de `struct socket_fdinfo`, ate as opcoes do socket. O resto, com os
+/// contadores e o endereco, nao interessa aqui.
+#[repr(C)]
+#[allow(dead_code)]
+struct SocketFdInfo {
+    pfi: ProcFileInfo,
+    stat: libc::vinfo_stat,
+    so: u64,
+    pcb: u64,
+    kind: i32,
+    protocol: i32,
+    family: i32,
+    options: i16,
+    rest: [u8; SOCKET_FD_INFO_REST],
+}
+
+/// O processo segura uma porta TCP a espera de conexao, como um servidor de
+/// desenvolvimento.
+pub(super) fn listens(pid: u32) -> bool {
+    fd_table(pid).iter().any(|fd| {
+        if fd.proc_fdtype != libc::PROX_FDTYPE_SOCKET as u32 {
+            return false;
+        }
+        // SAFETY: a struct so tem inteiros; zerada e um valor valido.
+        let mut info: SocketFdInfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<SocketFdInfo>() as c_int;
+        // SAFETY: buffer do tamanho exato que o flavor pede.
+        let got = unsafe {
+            libc::proc_pidfdinfo(
+                pid as c_int,
+                fd.proc_fd,
+                PROC_PIDFDSOCKETINFO,
+                &mut info as *mut SocketFdInfo as *mut c_void,
+                size,
+            )
+        };
+        got == size
+            && info.kind == libc::SOCK_STREAM
+            && matches!(info.family, libc::AF_INET | libc::AF_INET6)
+            && c_int::from(info.options) & libc::SO_ACCEPTCONN != 0
+    })
 }
 
 /// Linha de comando e ambiente permitido por `KERN_PROCARGS2`.

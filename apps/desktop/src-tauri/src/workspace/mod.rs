@@ -51,6 +51,7 @@ pub mod agent_menu;
 pub mod agent_profiles;
 pub mod agent_state;
 pub mod ai;
+pub mod background;
 pub mod browser;
 pub mod dirs;
 pub mod docgraph;

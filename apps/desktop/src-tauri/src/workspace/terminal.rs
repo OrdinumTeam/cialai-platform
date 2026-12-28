@@ -44,6 +44,7 @@ use super::EVENT_PTY_EXIT;
 use super::agent_menu;
 use super::agent_profiles;
 use super::agent_state::{self, AgentTurn, CodexOsc};
+use super::background;
 use super::journal::{self, JournalStore, JournalWriter, SavedMeta, SavedTerminal};
 use super::procs::{self, CommandCache, CommandLine, ProcSource, ProcState, SystemProcs};
 use super::pty::{self, CursorPosition, ShellFlavor};
@@ -356,16 +357,32 @@ pub fn cpu_cores() -> Option<u16> {
 /// Turno esperando aprovacao nao conta, e terminal sem saida ha mais de
 /// [`crate::tunnel::AGENT_STALE_OUTPUT`] tambem nao: o agente que
 /// travou nao segura o computador. Decisao 085.
+///
+/// Trabalho em segundo plano nao escreve no terminal, entao a regra da saida
+/// soltaria a maquina no meio de uma transcricao longa. Para ele vale a prova
+/// de CPU e de saida de [`background`], que ja descarta o que parou, com o teto
+/// de [`crate::tunnel::BACKGROUND_AWAKE_LIMIT`]. Decisao 086.
 pub fn any_agent_busy(metrics: &[SessionMetrics]) -> bool {
+    any_agent_busy_at(metrics, super::ai::now_ms())
+}
+
+fn any_agent_busy_at(metrics: &[SessionMetrics], now_ms: u64) -> bool {
     let stale = crate::tunnel::AGENT_STALE_OUTPUT.as_millis();
+    let limit = crate::tunnel::BACKGROUND_AWAKE_LIMIT.as_millis();
     metrics.iter().any(|sample| {
-        sample
+        let Some(turn) = sample
             .agent_turn
             .as_ref()
-            .is_some_and(|turn| turn.state == agent_state::TurnState::Busy)
-            && sample
-                .output_age_ms
-                .is_some_and(|age| u128::from(age) < stale)
+            .filter(|turn| turn.state == agent_state::TurnState::Busy)
+        else {
+            return false;
+        };
+        if turn.background {
+            return u128::from(now_ms.saturating_sub(turn.since_ms)) < limit;
+        }
+        sample
+            .output_age_ms
+            .is_some_and(|age| u128::from(age) < stale)
     })
 }
 
@@ -534,6 +551,11 @@ impl OutputLink {
     /// Turno que o Codex anunciou neste terminal.
     fn codex_turn(&self) -> Option<AgentTurn> {
         lock(&self.state).codex_osc.turn()
+    }
+
+    /// Comeco e fim do ultimo turno que o Codex anunciou fechado.
+    fn codex_closed_turn(&self) -> Option<(u64, u64)> {
+        lock(&self.state).codex_osc.closed_turn()
     }
 
     /// Esquece o turno anunciado, quando o Codex ja nao roda nesta sessao.
@@ -835,6 +857,8 @@ pub struct TerminalManager {
     metrics_cache: Arc<Mutex<Option<MetricsCache>>>,
     metrics_epoch: Arc<AtomicU64>,
     commands: Arc<Mutex<CommandCache>>,
+    /// Trabalho que cada agente deixou rodando, por id de sessao, decisao 086.
+    background: Arc<Mutex<HashMap<u32, background::Tracker>>>,
     /// Homes do Codex das sessoes na ultima amostra, para o uso do plano
     /// achar perfis fora de `~/.codex*`.
     codex_homes: Arc<Mutex<Vec<PathBuf>>>,
@@ -991,6 +1015,7 @@ impl TerminalManager {
             metrics_cache: Arc::new(Mutex::new(None)),
             metrics_epoch: Arc::new(AtomicU64::new(0)),
             commands: Arc::new(Mutex::new(CommandCache::default())),
+            background: Arc::new(Mutex::new(HashMap::new())),
             codex_homes: Arc::new(Mutex::new(Vec::new())),
             procs,
             journal: None,
@@ -2201,6 +2226,8 @@ impl TerminalManager {
         if self.lock().sessions.is_empty() {
             lock(&self.samples).clear();
             lock(&self.commands).retain(&[]);
+            lock(&self.background).clear();
+            background::forget_verdicts();
             lock(&self.codex_homes).clear();
             return Vec::new();
         }
@@ -2229,6 +2256,12 @@ impl TerminalManager {
         let home = self.home.clone();
         let mut samples = lock(&self.samples);
         let mut commands = lock(&self.commands);
+        let mut trackers = lock(&self.background);
+        trackers.retain(|id, _| targets.iter().any(|target| target.id == *id));
+        let mut verdicts = HashMap::new();
+        // CPU de cada processo nesta amostra: a arvore da sessao e o trabalho
+        // em segundo plano leem o mesmo numero, sem medir duas vezes.
+        let mut shares: HashMap<u32, f64> = HashMap::new();
         let mut alive = Vec::new();
         let mut result = Vec::new();
         let mut codex_homes = Vec::new();
@@ -2282,19 +2315,16 @@ impl TerminalManager {
             let mut memory = 0u64;
             let mut memory_known = false;
             for &member in &tree {
-                let Some(usage) = source.usage(member) else {
+                let Some((usage, share)) = sample_usage(source, &mut samples, member, now) else {
                     continue;
                 };
                 memory = memory.saturating_add(usage.footprint);
                 memory_known = true;
-                if let Some((previous, at)) = samples.get(&member) {
-                    let wall = now.duration_since(*at).as_nanos() as f64;
-                    if wall > 0.0 {
-                        cpu += usage.cpu_nanos.saturating_sub(*previous) as f64 / wall * 100.0;
-                        cpu_known = true;
-                    }
+                if let Some(share) = share {
+                    cpu += share;
+                    cpu_known = true;
+                    shares.insert(member, share);
                 }
-                samples.insert(member, (usage.cpu_nanos, now));
             }
 
             let mut agent = None;
@@ -2334,9 +2364,13 @@ impl TerminalManager {
             // mesma deteccao diz qual e a conversa, e o id vai junto.
             let detected = agent
                 .is_some()
-                .then(|| resume::detect_from(source, pid, &tree, &mut commands, &home))
+                .then(|| resume::detect_process_from(source, pid, &tree, &mut commands, &home))
                 .flatten();
-            let (file_turn, agent_session_id) = agent_fields(detected);
+            let agent_process = detected.as_ref().map(|(pid, _, _)| *pid);
+            let evidence = detected
+                .as_ref()
+                .map(|(_, _, found)| found.evidence.clone());
+            let (file_turn, agent_session_id) = agent_fields(detected.map(|(_, _, found)| found));
             // O Codex anuncia o turno na saida do proprio terminal, e so esse
             // anuncio e desta sessao com certeza. Vale o agente que o card
             // mostra: o do primeiro plano, senao o da arvore. Sem Codex aqui o
@@ -2350,6 +2384,65 @@ impl TerminalManager {
             } else {
                 link.clear_codex_turn();
                 file_turn
+            };
+            // O turno fechou, mas o agente pode ter deixado trabalho rodando.
+            let tracker = trackers.entry(id).or_default();
+            let agent_turn = match agent_turn {
+                Some(turn) if background::is_closed(turn.state) => {
+                    let jobs = if shown_agent == Some(resume::CODEX) {
+                        let known = evidence.as_ref().and_then(|found| match found {
+                            AgentEvidence::CodexRollout(path) => Some(path.as_path()),
+                            AgentEvidence::ClaudeRecord(_) => None,
+                        });
+                        codex_background(
+                            source,
+                            &tree,
+                            known,
+                            link.codex_closed_turn(),
+                            &mut tracker.codex,
+                            &mut commands,
+                            &home,
+                        )
+                    } else {
+                        agent_process
+                            .map(|agent| {
+                                background::claude_jobs(
+                                    source,
+                                    &mut commands,
+                                    agent,
+                                    turn.background,
+                                )
+                            })
+                            .unwrap_or_default()
+                    };
+                    let readings = jobs
+                        .iter()
+                        .map(|job| {
+                            let mut cpu = |member: u32| {
+                                // O comando do Codex roda no daemon, fora da
+                                // arvore desta sessao, e e medido aqui.
+                                alive.push(member);
+                                if let Some(share) = shares.get(&member) {
+                                    return Some(*share);
+                                }
+                                let share = sample_usage(source, &mut samples, member, now)?.1?;
+                                shares.insert(member, share);
+                                Some(share)
+                            };
+                            let reading = background::read_job(source, job, &mut cpu);
+                            (job.key.clone(), reading)
+                        })
+                        .collect::<Vec<_>>();
+                    let holds = tracker.watch.holds(&readings, now, super::ai::now_ms());
+                    if let Some(agent) = agent_process.filter(|_| turn.background) {
+                        verdicts.insert(agent, holds);
+                    }
+                    Some(background::settle(turn, holds))
+                }
+                other => {
+                    tracker.watch.reset();
+                    other
+                }
             };
 
             result.push(SessionMetrics {
@@ -2378,6 +2471,7 @@ impl TerminalManager {
         }
         samples.retain(|member, _| alive.contains(member));
         commands.retain(&alive);
+        background::publish_verdicts(verdicts);
         let mut codex_homes = codex_homes
             .into_iter()
             .map(PathBuf::from)
@@ -2785,6 +2879,73 @@ struct MetricsTarget {
     link: Arc<OutputLink>,
 }
 
+/// Le o uso de um processo e quanto de CPU ele gastou desde a amostra
+/// anterior, em percentual de um nucleo. A primeira amostra so fixa a
+/// referencia.
+fn sample_usage(
+    source: &dyn ProcSource,
+    samples: &mut HashMap<u32, (u64, Instant)>,
+    pid: u32,
+    now: Instant,
+) -> Option<(procs::Usage, Option<f64>)> {
+    let usage = source.usage(pid)?;
+    let share = samples.get(&pid).and_then(|(previous, at)| {
+        let wall = now.saturating_duration_since(*at).as_nanos() as f64;
+        (wall > 0.0).then(|| usage.cpu_nanos.saturating_sub(*previous) as f64 / wall * 100.0)
+    });
+    samples.insert(pid, (usage.cpu_nanos, now));
+    Some((usage, share))
+}
+
+/// Comandos que o Codex deste terminal deixou rodando. Quem os executa e o
+/// daemon compartilhado, quando existe, senao o proprio Codex.
+fn codex_background(
+    source: &dyn ProcSource,
+    tree: &[u32],
+    known: Option<&Path>,
+    window: Option<(u64, u64)>,
+    link: &mut background::CodexLink,
+    commands: &mut CommandCache,
+    home: &Path,
+) -> Vec<background::Job> {
+    if known.is_none() && window.is_none() {
+        return Vec::new();
+    }
+    let found = tree
+        .iter()
+        .filter_map(|&pid| {
+            let info = source.info(pid)?;
+            let command = commands.get_from(source, pid, info.start_sec)?;
+            resume::is_codex_conversation_tui(&command).then_some((info, command))
+        })
+        .collect::<Vec<_>>();
+    // O lancador em node e o binario que ele abre servem os dois; quem executa
+    // os comandos e o de baixo.
+    let Some((info, command)) = found
+        .iter()
+        .find(|(info, _)| found.iter().all(|(other, _)| other.ppid != info.pid))
+    else {
+        return Vec::new();
+    };
+    let codex = info.pid;
+    let Some(profile) = procs::agent_profile(command, resume::CODEX, home) else {
+        return Vec::new();
+    };
+    let codex_home = PathBuf::from(&profile.config_dir);
+    let open = link.open_commands(
+        known,
+        &codex_home.join("sessions"),
+        source.cwd(codex).as_deref(),
+        window,
+        info.start_sec,
+    );
+    if open.is_empty() {
+        return Vec::new();
+    }
+    let parent = background::codex_daemon(source, commands, &codex_home).unwrap_or(codex);
+    background::codex_jobs(source, Some(parent), &open)
+}
+
 /// Tira da arvore o servidor compartilhado do Codex e tudo abaixo dele.
 fn exclude_shared_servers(
     source: &dyn ProcSource,
@@ -2989,6 +3150,7 @@ mod tests {
                 agent_profile_name: None,
                 shell_cwd: None,
                 agent_turn: state.map(|state| AgentTurn {
+                    background: false,
                     state,
                     since_ms: 1,
                     waiting_for: None,
@@ -3024,6 +3186,16 @@ mod tests {
             None
         )]));
         assert!(!super::any_agent_busy(&[sample(None, Some(10))]));
+
+        // Segundo plano nao escreve no terminal: a saida velha nao solta a
+        // maquina, e o teto de 4 horas contadas do fim do turno solta.
+        let mut background = sample(Some(TurnState::Busy), Some(77 * 60 * 1000));
+        let turn = background.agent_turn.as_mut().unwrap();
+        turn.background = true;
+        turn.since_ms = 1_000;
+        let hours = |count: u64| 1_000 + count * 60 * 60 * 1000;
+        assert!(super::any_agent_busy_at(&[background.clone()], hours(2)));
+        assert!(!super::any_agent_busy_at(&[background], hours(4)));
     }
 
     use super::*;
@@ -3617,6 +3789,68 @@ echo 'recovered-fixture'
             thread::sleep(Duration::from_millis(100));
             println!("CLOSED_RESOURCES {}", fixture_resources());
         }
+    }
+
+    /// Prova manual da ABA-23 com o Claude Code ou o Codex instalado: abre um
+    /// shell, digita `CIALAI_WATCH_KEYS`, uma lista JSON de segundo e texto, e
+    /// imprime cada mudanca do turno durante `CIALAI_WATCH_SECS`. Rodar com
+    /// --ignored --nocapture, fora de outra sessao de agente.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "abre um agente de verdade, pelas variaveis CIALAI_WATCH_*"]
+    fn watch_a_real_agent_turn() {
+        let Ok(script) = std::env::var("CIALAI_WATCH_KEYS") else {
+            return;
+        };
+        let mut keys: std::collections::VecDeque<(f64, String)> =
+            serde_json::from_str(&script).expect("lista JSON de segundo e texto");
+        let limit = std::env::var("CIALAI_WATCH_SECS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(60.0);
+        let manager = TerminalManager::with_notifier(Arc::new(|_| {}));
+        let shell = pty::TestShell::isolated();
+        let info = spawn_test_shell(
+            &manager,
+            &shell,
+            "watch",
+            SubscriberKey::Webview,
+            Channel::new(|_| Ok(())),
+        );
+        let start = Instant::now();
+        let mut last = String::new();
+        let mut costs = Vec::new();
+        while start.elapsed().as_secs_f64() < limit {
+            let at = start.elapsed().as_secs_f64();
+            while keys.front().is_some_and(|(due, _)| *due <= at) {
+                let (_, text) = keys.pop_front().unwrap();
+                manager.write(info.id, text.as_bytes()).unwrap();
+            }
+            let sampled = Instant::now();
+            let metrics = manager.sample_metrics();
+            costs.push(sampled.elapsed().as_secs_f64() * 1000.0);
+            let turn = metrics[0].agent_turn.as_ref();
+            let line = format!(
+                "{:?} background={} vigilia={} agente={:?}",
+                turn.map(|turn| &turn.state),
+                turn.is_some_and(|turn| turn.background),
+                any_agent_busy(&metrics),
+                metrics[0].agent,
+            );
+            if line != last {
+                println!("WATCH {at:6.1}s {line}");
+                last = line;
+            }
+            thread::sleep(Duration::from_millis(1000));
+        }
+        costs.sort_by(f64::total_cmp);
+        println!(
+            "WATCH custo da amostra: p50 {:.1} ms, p95 {:.1} ms, {} amostras",
+            costs[costs.len() / 2],
+            costs[costs.len() * 95 / 100],
+            costs.len()
+        );
+        manager.kill_all_blocking();
     }
 
     fn fixture_resources() -> serde_json::Value {

@@ -8,7 +8,11 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
-use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
+};
+use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows_sys::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
 };
@@ -110,6 +114,13 @@ impl Backend {
             .cwd()
             .map(crate::platform::to_portable)
             .filter(|path| !path.is_empty())
+    }
+
+    /// O processo segura uma porta TCP a espera de conexao.
+    pub(super) fn listens(&self, pid: u32) -> bool {
+        [u32::from(AF_INET), u32::from(AF_INET6)]
+            .into_iter()
+            .any(|family| listening_pids(family).contains(&pid))
     }
 
     pub(super) fn open_files(&self, _pid: u32) -> Vec<String> {
@@ -271,6 +282,60 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Donos das portas TCP em escuta de uma familia de enderecos. A tabela pode
+/// crescer entre as duas chamadas, entao o tamanho e pedido de novo.
+fn listening_pids(family: u32) -> Vec<u32> {
+    let mut size = 0u32;
+    for _ in 0..4 {
+        // u64 garante o alinhamento das linhas da tabela.
+        let mut buffer = vec![0u64; (size as usize).div_ceil(8).max(1)];
+        let mut bytes = (buffer.len() * 8) as u32;
+        // SAFETY: o buffer tem `bytes` bytes e a API nunca escreve alem deles.
+        let status = unsafe {
+            GetExtendedTcpTable(
+                buffer.as_mut_ptr().cast(),
+                &mut bytes,
+                0,
+                family,
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            )
+        };
+        if status == ERROR_INSUFFICIENT_BUFFER {
+            size = bytes;
+            continue;
+        }
+        if status != NO_ERROR {
+            return Vec::new();
+        }
+        let base = buffer.as_ptr().cast::<u8>();
+        // SAFETY: a tabela comeca com o numero de linhas.
+        let count = unsafe { base.cast::<u32>().read() } as usize;
+        let (row, offset) = if family == u32::from(AF_INET) {
+            (
+                std::mem::size_of::<MIB_TCPROW_OWNER_PID>(),
+                std::mem::offset_of!(MIB_TCPROW_OWNER_PID, dwOwningPid),
+            )
+        } else {
+            (
+                std::mem::size_of::<MIB_TCP6ROW_OWNER_PID>(),
+                std::mem::offset_of!(MIB_TCP6ROW_OWNER_PID, dwOwningPid),
+            )
+        };
+        let fits = (buffer.len() * 8).saturating_sub(4) / row;
+        return (0..count.min(fits))
+            // SAFETY: `fits` limita a leitura ao buffer; as linhas vem logo
+            // depois do contador, alinhadas em 4 bytes.
+            .map(|index| unsafe {
+                base.add(4 + index * row + offset)
+                    .cast::<u32>()
+                    .read_unaligned()
+            })
+            .collect();
+    }
+    Vec::new()
 }
 
 #[cfg(test)]

@@ -127,6 +127,26 @@ impl Backend {
             .map(|path| path.to_string_lossy().to_string())
     }
 
+    /// O processo segura uma porta TCP a espera de conexao. O `/proc` lista os
+    /// sockets do espaco de rede do processo, e o inode liga cada linha ao
+    /// descritor dele.
+    pub(super) fn listens(&self, pid: u32) -> bool {
+        let root = self.proc_root.join(pid.to_string());
+        let Ok(entries) = fs::read_dir(root.join("fd")) else {
+            return false;
+        };
+        let sockets = entries
+            .flatten()
+            .filter_map(|entry| fs::read_link(entry.path()).ok())
+            .filter_map(|path| socket_inode(&path.to_string_lossy()))
+            .collect::<HashSet<_>>();
+        !sockets.is_empty()
+            && ["net/tcp", "net/tcp6"].iter().any(|table| {
+                fs::read_to_string(root.join(table))
+                    .is_ok_and(|text| listening_inodes(&text).any(|inode| sockets.contains(&inode)))
+            })
+    }
+
     pub(super) fn open_files(&self, pid: u32) -> Vec<String> {
         let Ok(entries) = fs::read_dir(self.proc_root.join(pid.to_string()).join("fd")) else {
             return Vec::new();
@@ -300,6 +320,24 @@ fn allowed_environment(values: &[String]) -> HashMap<String, String> {
             env_key_of_interest(name, false).map(|key| (key.to_string(), value.to_string()))
         })
         .collect()
+}
+
+/// Inode de um descritor `socket:[12345]`.
+fn socket_inode(link: &str) -> Option<u64> {
+    link.strip_prefix("socket:[")?
+        .strip_suffix(']')?
+        .parse()
+        .ok()
+}
+
+/// Inodes em `TCP_LISTEN`, o estado `0A`, de uma tabela `/proc/<pid>/net/tcp`.
+fn listening_inodes(table: &str) -> impl Iterator<Item = u64> + '_ {
+    table.lines().skip(1).filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        (fields.nth(3)? == "0A")
+            .then(|| fields.nth(5)?.parse().ok())
+            .flatten()
+    })
 }
 
 #[cfg(test)]

@@ -324,6 +324,13 @@ fn resolve(
     reader: &TranscriptReader,
     now_ms: u64,
 ) -> (SessionState, u64, Option<String>) {
+    // Turno fechado com comando em segundo plano: ocupado enquanto o trabalho
+    // contar, com a mesma resposta do card, decisao 086.
+    if record.background
+        && crate::workspace::background::still_counts(record.pid, record.since_ms, now_ms)
+    {
+        return (SessionState::Busy, record.since_ms, None);
+    }
     if record.reports_status {
         return (record.state, record.since_ms, record.waiting_for.clone());
     }

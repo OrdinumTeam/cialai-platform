@@ -51,6 +51,10 @@ pub const AGENT_WATCH_INTERVAL: Duration = Duration::from_secs(20);
 /// Terminal com agente ocupado e sem saída há mais que isto não segura o
 /// computador: o agente provavelmente travou.
 pub const AGENT_STALE_OUTPUT: Duration = Duration::from_secs(30 * 60);
+/// Quanto um trabalho em segundo plano segura o computador depois de o turno
+/// fechar, decisao 086. Cobre uma transcricao ou um build longo sem deixar um
+/// processo esquecido prender a maquina por dias.
+pub const BACKGROUND_AWAKE_LIMIT: Duration = Duration::from_secs(4 * 60 * 60);
 const APP_NAME: &str = "Cialai";
 const APP_ID: &str = "br.com.ordinum.cialai";
 /// A saída do app não espera mais que isto por um barramento travado; o fim

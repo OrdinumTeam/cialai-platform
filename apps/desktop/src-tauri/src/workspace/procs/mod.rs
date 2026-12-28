@@ -107,6 +107,12 @@ pub trait ProcSource: Send + Sync {
         None
     }
 
+    /// O processo segura uma porta TCP a espera de conexao, o sinal de um
+    /// servidor. Falso quando o sistema nega a leitura.
+    fn listens(&self, _pid: u32) -> bool {
+        false
+    }
+
     fn descendants(&self, pid: u32) -> Vec<u32> {
         bounded_descendants(pid, |current| self.children(current))
     }
@@ -157,6 +163,10 @@ impl ProcSource for SystemProcs {
 
     fn command_line(&self, pid: u32) -> Option<CommandLine> {
         self.backend.command_line(pid)
+    }
+
+    fn listens(&self, pid: u32) -> bool {
+        self.backend.listens(pid)
     }
 
     fn foreground_pid(&self, shell_pid: u32) -> Option<u32> {
@@ -472,10 +482,15 @@ pub struct FakeProcs {
     directories: std::sync::Mutex<HashMap<u32, String>>,
     files: std::sync::Mutex<HashMap<u32, Vec<String>>>,
     commands: std::sync::Mutex<HashMap<u32, CommandLine>>,
+    listeners: std::sync::Mutex<Vec<u32>>,
 }
 
 #[cfg(test)]
 impl FakeProcs {
+    pub fn set_listeners(&self, pids: Vec<u32>) {
+        *self.listeners.lock().unwrap() = pids;
+    }
+
     pub fn refresh_count(&self) -> usize {
         self.refreshes.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -571,11 +586,43 @@ impl ProcSource for FakeProcs {
     fn command_line(&self, pid: u32) -> Option<CommandLine> {
         self.commands.lock().unwrap().get(&pid).cloned()
     }
+
+    fn listens(&self, pid: u32) -> bool {
+        self.listeners.lock().unwrap().contains(&pid)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_process_with_an_open_port_listens() {
+        let source = system();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        source.refresh();
+        assert!(source.listens(std::process::id()));
+        // Um filho sem porta: a conexao aberta do pai nao conta para ele.
+        let client = std::net::TcpStream::connect(port.local_addr().unwrap()).unwrap();
+        let mut child = if cfg!(windows) {
+            std::process::Command::new("ping")
+                .args(["-n", "30", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        } else {
+            std::process::Command::new("sleep")
+                .arg("30")
+                .spawn()
+                .unwrap()
+        };
+        source.refresh();
+        let quiet = !source.listens(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        drop(client);
+        assert!(quiet);
+    }
 
     #[test]
     fn an_exec_in_the_same_pid_reads_the_command_line_again() {
