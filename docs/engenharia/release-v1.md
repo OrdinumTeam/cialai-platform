@@ -25,7 +25,7 @@ Ela deve falhar enquanto houver uma linha `PENDENTE`, versões diferentes de `1.
 | --- | --- |
 | Chave do atualizador | Feito em 14/09/2026: par gerado fora do repositório, chave pública na configuração e chave privada com senha nos secrets do GitHub. Guardar a cópia offline |
 | Assinatura Apple | Disponibilizar Developer ID, notarização, App Store Connect e perfis do aplicativo |
-| Assinatura Windows | Disponibilizar a conta e os parâmetros do Azure Trusted Signing |
+| Assinatura Windows | Enviar a inscrição na SignPath Foundation, pela decisão 088. O Azure não aceita empresa do Brasil |
 | Assinatura Android | Disponibilizar o keystore de upload e a conta de serviço do Google Play fora do repositório |
 | Contas de loja | Criar ou confirmar os aplicativos, contratos, contatos, política publicada, faixa interna e grupos de teste |
 | Aparelhos e ambientes | Fornecer máquinas limpas dos três sistemas desktop, iPhone, Android e um Headscale de produção ou homologação |
@@ -55,7 +55,7 @@ O comando para gerar o par do atualizador está em `tools/release/README.md`. A 
 1. Conferir que a chave pública do atualizador em `tauri.conf.json` continua a gerada em 14/09/2026, com `check-updater.mjs`.
 2. Não trocar o par sem plano de migração dos clientes que já instalaram a prévia.
 3. Conferir `TAURI_SIGNING_PRIVATE_KEY` e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` nos secrets do GitHub.
-4. Configurar Developer ID e notarização para macOS e Azure Trusted Signing para Windows.
+4. Configurar Developer ID e notarização para macOS e, depois do aceite, a SignPath para Windows, como descrito em Assinatura do Windows.
 5. Conferir as credenciais móveis por nomes e permissões, sem imprimir valores.
 6. Rodar a guarda final. Não criar a tag enquanto ela estiver vermelha.
 
@@ -111,3 +111,47 @@ Edite `Estado` para `VERIFICADO` somente depois de anexar evidência executada n
 | 5 | PENDENTE | TestFlight interno e faixa interna do Play a gerar, instalar e conferir |
 | 6 | PENDENTE | Formulários, textos, builds, datas e submissões das duas lojas a confirmar |
 <!-- RELEASE_GATES_END -->
+
+## Assinatura do Windows
+
+Decisão 088, tarefa SEG-3. Nada abaixo foi enviado ainda.
+
+1. Publicar no site a política de assinatura, em inglês, ligada à página inicial e à de download. Ela traz a frase pedida pela SignPath, `Free code signing provided by SignPath.io, certificate by SignPath Foundation`, os papéis da equipe e a política de privacidade. A página só entra no ar com a inscrição, porque antes disso a frase não é verdade.
+2. Conferir a autenticação em duas etapas de todos com escrita no repositório.
+3. Enviar a inscrição em `https://signpath.org`. O formulário pede um responsável, então quem envia é o dono do projeto.
+4. Com o aceite, perguntar ao suporte se o instalador NSIS aceita assinatura do conteúdo. A documentação confirma isso para MSI e ZIP e não cita NSIS. Sem esse suporte, os executáveis são assinados antes de empacotar e o instalador depois, em dois pedidos.
+5. Ligar `signpath/github-action-submit-signing-request` ao `release.yml`. A assinatura do atualizador precisa ser refeita depois, porque o arquivo muda.
+6. Deixar `tor.exe` e `tor-gencert.exe` fora do pedido. São binários do Tor Project, e os termos proíbem assinar binário de terceiros.
+
+## Quando um antivírus acusa um executável
+
+1. Pedir o nome da detecção, a versão do Cialai e a soma SHA 256 do instalador, e comparar com a publicada na release.
+2. Extrair o executável do instalador publicado e calcular a soma dele.
+3. Enviar o arquivo em `https://www.microsoft.com/en-us/wdsi/filesubmission`, como desenvolvedor de software, marcando detecção incorreta. O envio pede uma conta da Microsoft.
+4. Guardar o número do envio e responder a quem relatou só quando houver resposta.
+
+Nunca mudar o código só para uma detecção deixar de aparecer.
+
+| Campo do envio | Detecção de 23/12/2026 |
+| --- | --- |
+| Arquivo | `cialai-tunnel.exe`, do instalador `Cialai_x64-setup.exe` da 0.8.1 |
+| SHA 256 do executável | `ff6495120b4ede911219097967493ed7960573746a47fb281a724bc6242dd417` |
+| SHA 256 do instalador | `289839eb1a204ef3535088fa9906403b711fced7078ff84cab93c4adcf49681c` |
+| Detecção | `Trojan:Win32/Cloxer` |
+| Identificador da ameaça | `2147726362`, detecção do tipo FastPath |
+| Definições e mecanismo | `1.467.135.0` e `1.1.26110.10` |
+| Conferência do arquivo | O hash que o Defender registrou é igual ao do executável publicado |
+| Produto que acusou | Microsoft Defender Antivirus, Windows 11 Pro |
+| Nova verificação | Em 28/12/2026, com as definições `1.469.7.0`, a verificação do arquivo na máquina virtual não acusou nem este executável nem o da 0.9.0 |
+| Situação | Pronto para enviar, ainda não enviado |
+
+Texto do envio, em inglês, como o formulário pede:
+
+```text
+cialai-tunnel.exe is the network component of Cialai, an open source desktop app published by Ordinum under Apache 2.0. It is written in Go and connects the user's own computer to the user's own phone after pairing by QR code. It listens for the paired phone, uses mDNS and STUN to find a direct path, and can start the bundled Tor Expert Bundle as a fallback.
+
+Microsoft Defender quarantined the file on Windows 11 Pro on December 23, 2026 as Trojan:Win32/Cloxer, threat ID 2147726362, FastPath detection, security intelligence 1.467.135.0, engine 1.1.26110.10. The process had been running since December 21. The SHA 256 logged by Defender event 2050 matches the file in our official release, so the quarantined file was not modified after publication. We believe this is an incorrect detection. The file is built from public source by GitHub Actions.
+
+Source: https://github.com/OrdinumTeam/cialai-platform/tree/v0.8.1/packages/tunnel-core
+Release: https://github.com/OrdinumTeam/cialai-platform/releases/tag/v0.8.1
+```

@@ -327,6 +327,10 @@ Objetivo: cada sessão é uma pasta com um ou mais terminais em abas, pelas deci
 | ABA-22 Percentual de uso do plano da IA em cada aba com agente, o mesmo número do card; alvo 0.8.1 | P | ABA-13 | 18 |
 | ABA-23 Trabalho do agente em segundo plano conta como trabalhando: shell, subagente ou comando que segue rodando depois de o turno fechar mantém o arco, segura a vigília e adia o entregou; alvo 0.9.0 | M | ABA-17, ABA-20 | 18; 12, decisão 086 |
 | ABA-24 Botão de mudo na barra do topo, ao lado do botão de tema, que liga e desliga o som de todos os avisos do computador; alvo 0.9.0 | P | ABA-14 | 18; 12, decisão 084 |
+| SEG-1 Aviso no app quando o executável do túnel some ou é barrado pelo antivírus, com os passos para resolver e uma linha só no registro; alvo 0.9.0 | P | | 12, decisão 087 |
+| SEG-2 Nome, empresa e versão nos executáveis Go do Windows; alvo 0.9.0 | P | | 12, decisão 087 |
+| SEG-3 Assinatura do Windows pela SignPath Foundation: inscrição, política de assinatura no site e integração com o `release.yml` | M | | 12, decisão 088 |
+| SEG-4 Pedido de revisão à Microsoft da detecção `Trojan:Win32/Cloxer` no `cialai-tunnel.exe` da 0.8.1 | P | | 12, decisão 087 |
 
 Aceite: a tarefa ABA-2 termina sem diferença visível e com a suíte atual inteira passando; sessões antigas abrem iguais depois da atualização, com histórico e retomada; o histórico da segunda aba sobrevive a fechar e abrir o app; duas abas na mesma pasta retomam cada uma o seu agente depois de fechar e abrir o app; card, abas, sino e avisos apontam o mesmo terminal mais urgente; o chip abre o terminal certo no Mac e no celular; o som toca só fora da vista e some quando desligado; testes cobrem a migração, a ordem de urgência e a regra de vista; a medição de ABA-12 fica dentro dos orçamentos do documento 18, com o app parado igual à 0.7.3.
 

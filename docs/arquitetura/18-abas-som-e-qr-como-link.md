@@ -22,8 +22,8 @@ Os números de linha citados foram conferidos no código da 0.7.3 em 20/12/2026.
 | Mais acontecimentos com som | Implementado na 0.8.1, desligados por padrão | Testes da decisão e do runtime, com a espera do sino e a queda de 5 s. Ouvidos pela gravação da saída do app: começou a trabalhar e sino no macOS, sino no Linux. No Windows o sino foi detectado e marcado, mas o som não foi ouvido. Tarefa ABA-14 |
 | Som próprio por acontecimento | Implementado na 0.8.1 | Conversão provada no Rust com WAV, MP3, FLAC, Ogg Vorbis e AIFF; toque, corte e volta ao som do Cialai provados com áudio falso. O arquivo próprio do sino tocou no macOS e no Linux pela gravação da saída, e aparece na aba Avisos do Windows. O diálogo de escolher arquivo não foi usado. Tarefa ABA-15 |
 | Uso da IA na aba | Implementado na 0.8.1 | Conferido na demonstração no navegador: 41% e 3% nas abas com agente, nada na aba de terminal. Tarefa ABA-22 |
-| Trabalho em segundo plano como trabalhando | Previsto para a 0.9.0, sem implementação | Decisão 086, tarefa ABA-23 |
-| Botão de mudo na barra do topo | Previsto para a 0.9.0, sem implementação | Tarefa ABA-24 |
+| Trabalho em segundo plano como trabalhando | Implementado para a 0.9.0, sem release | Testes do Rust e prova em 27/12/2026 no macOS com os agentes de verdade, pelo teste manual `watch_a_real_agent_turn`: um `sleep` em segundo plano segurou trabalhando até terminar no Claude Code e no Codex, e um servidor foi descartado em 14 s. A amostra custou 1,2 ms. Falta a prova na tela do app e nos outros sistemas. Decisão 086, tarefa ABA-23 |
+| Botão de mudo na barra do topo | Implementado para a 0.9.0, sem release | Testes do botão, do motor de som e cenário de navegador nos três sistemas, com Preferências abertas. No app do Windows, em 28/12/2026, o clique trocou o ícone e gravou `alerts.sound` nos dois sentidos. Falta a prova no app do macOS e do Linux. Tarefa ABA-24 |
 | Medição com muitas abas | Medida na 0.8.0 | Cópia isolada no macOS, tudo parado, medida igual nas duas versões: nove terminais gastam o mesmo que na 0.7.3, na frente e atrás. 36 terminais em seis sessões de seis abas ficam abaixo de 2% em cada processo com a janela na frente e somam 0,5% atrás. A página com 36 terminais não chega ao dobro da medida com nove, e abrir e fechar 30 abas no app volta à base. Faltam três sessões de três abas e a 0.7.3 ao lado no cenário com um agente trabalhando fora da tela |
 
 ## As quatro regras desta entrega
@@ -228,26 +228,34 @@ Implementado no branch da 0.8.1 em 21/12/2026, sem release. Pedido do dono do pr
 | Celular | Fica igual nesta versão |
 | Testes | `tabUsage`, em `terminal-tabs.js`, coberto em `terminal-tabs.test.cjs`, e a demonstração no navegador |
 
-### Trabalho em segundo plano, prevista para a 0.9.0
+### Trabalho em segundo plano
 
-Decisão 086, tarefa ABA-23. Ainda não implementada.
+Decisão 086, tarefa ABA-23, na 0.9.0. O código mora em `workspace/background.rs`, com a leitura de cada agente em `workspace/agent_state.rs` e o encaixe na amostra do card em `workspace/terminal.rs`.
+
+O comportamento abaixo foi medido em 27/12/2026 com o Claude Code 2.1.358 e o Codex 0.174, e corrige o que esta seção supunha antes.
+
+| Ponto | O que os agentes fazem |
+| --- | --- |
+| Claude Code com um comando em segundo plano | Fecha o turno e grava `shell` no estado da sessão. Versões anteriores gravavam `idle`. Quando o comando termina, o próprio Claude acorda e volta a `busy` antes de fechar em `idle` |
+| Claude Code com um subagente em segundo plano | Continua em `busy` até o subagente terminar, então não precisa de regra própria |
+| Processos do Claude Code | O comando é filho direto, no próprio grupo de processos, e traz `shell-snapshots` nos argumentos. Os servidores MCP e o `caffeinate`, que sobrevive até 5 minutos, também são filhos e não trazem essa marca |
+| Codex | Os comandos rodam no `codex app-server`, um serviço compartilhado fora da árvore do terminal. O registro da conversa diz qual comando ficou rodando e quando terminou |
 
 | Ponto | Regra |
 | --- | --- |
-| Hoje | O estado vem só do arquivo que o agente grava. O Claude Code grava `idle` ao fechar o turno mesmo com um shell em segundo plano, e o card mostra entregou. Visto em 21/12/2026 com `done 18:12 · 1 shell still running` e uma transcrição de 77 minutos |
-| Na 0.9.0 | Terminal de agente com trabalho em segundo plano vivo fica em trabalhando, com o arco na borda do chip |
-| O que conta | Shell ou comando que o agente deixou rodando depois de fechar o turno, subagente em segundo plano e, no Codex, comando em segundo plano |
-| Processos | Descendentes do processo do agente que nasceram depois de a sessão abrir e seguem vivos com o turno fechado. Uma fotografia da árvore quando a sessão abre deixa de fora o que já existia, como os servidores MCP. A árvore já é medida para o CPU do card, sem leitura nova |
-| Subagentes | Os do Claude Code rodam dentro do mesmo processo, então a árvore não os vê. Contam pelo registro da conversa, `subagents/agent-*.jsonl`, gravado nos últimos 60 s. A forma exata de cada agente se confere na tarefa, com a versão instalada |
+| O que muda | Terminal de agente com trabalho em segundo plano vivo fica em trabalhando, com o arco na borda do chip |
+| O que conta no Claude Code | O comando marcado com `shell-snapshots`, com a árvore dele. Contar todo filho novo, como esta seção previa, prenderia o estado por causa do `caffeinate` e de servidor MCP que nasce tarde |
+| O que conta no Codex | O comando aberto no registro da conversa. A conversa é ligada ao terminal só pela pasta e pela coincidência do começo e do fim do turno, com folga de 3 s, e só quando uma única conversa serve. Na dúvida, não conta. A ligação serve para ler o estado, nunca para retomar |
+| Trabalho comum parado | Deixa de contar depois de 10 minutos abaixo de 1% de CPU e sem saída |
+| Servidor parado | Processo com porta TCP aberta deixa de contar depois de 15 s abaixo de 10% de CPU e sem saída. Servidor que já estava quieto quando o turno fechou não segura nada |
+| Depois de descartado | Fica descartado até o próximo turno. Voltar a contar a cada pico de um servidor tocaria o som de entregue várias vezes para o mesmo turno |
 | Ordem de urgência | Pede aprovação e erro seguem acima. O segundo plano ocupa o lugar de trabalhando |
 | Entregou | Só quando o turno fechou e não resta nada em segundo plano. O check, o som de entregue e a marca de não visto esperam o fim do segundo plano |
-| Começou a trabalhar | O som não toca de novo quando o turno fecha e o segundo plano continua, nem quando o agente volta a trabalhar ao fim dele, porque o estado não saiu de trabalhando |
-| Vigília | Segundo plano vivo segura o computador acordado como um turno ocupado, pela decisão 085, com o mesmo teto de 30 minutos sem saída |
-| Servidor parado | Um servidor deixado pelo agente, como `npm run dev`, não pode prender o estado nem a máquina. A regra está em Pontos em aberto |
+| Começou a trabalhar | O som não toca de novo quando o turno fecha e o segundo plano continua, porque o estado não saiu de trabalhando |
+| Vigília | O segundo plano vivo segura o computador acordado por até 4 horas depois de o turno fechar. O teto de 30 minutos sem saída, da decisão 085, soltaria a máquina no meio de uma transcrição longa, que não escreve no terminal |
+| Barra de IA | Usa o mesmo veredito do card. Para agente aberto fora do Cialai, vale o limite de 10 minutos depois de o turno fechar |
 | Celular | O retrato manda trabalhando, então a página e a casca nativa mostram o arco sem release nas lojas |
 | Broto | Só terminais locais na 0.9.0. O Broto mede os próprios processos e entra depois, pela mesma regra |
-| Testes | Rust com fonte falsa de processos: turno fechado com filho novo vivo dá trabalhando; filho que já existia ao abrir não conta; filho que termina dá entregou e um som; servidor parado para de contar pela regra escolhida. Interface: ordem de urgência e som de começou sem repetir |
-| Prova | Claude Code e Codex com um `sleep 120` em segundo plano e um subagente em segundo plano: arco até o fim, check e som só depois, vigília segura no monitor de energia de cada sistema |
 
 ### Atalhos
 
@@ -404,9 +412,9 @@ Falta provar a reprodução no WKWebView do macOS, no WebView2 e no WebKitGTK, c
 
 A seção Avisos tem o interruptor geral, um por estado, o volume e um botão para ouvir cada som. O celular nasce desligado porque no Android o som da página sai no volume de mídia, não no de toque.
 
-### Botão de mudo, previsto para a 0.9.0
+### Botão de mudo
 
-Tarefa ABA-24, pedida pelo dono do produto em 21/12/2026. Ainda não implementado.
+Tarefa ABA-24, pedida pelo dono do produto em 21/12/2026, na 0.9.0. O botão mora em `packages/ui/src/desktop/AlertMuteButton.jsx`, e a gravação passa pelo comando `alert_sound_enabled`, que muda só o interruptor.
 
 | Ponto | Regra |
 | --- | --- |
@@ -419,6 +427,7 @@ Tarefa ABA-24, pedida pelo dono do produto em 21/12/2026. Ainda não implementad
 | Duração | O mudo vale até alguém religar, também depois de fechar e abrir o app |
 | Texto | Dica e nome para o leitor de tela: Silenciar avisos e Ligar o som dos avisos, nos três idiomas, com `aria-pressed` |
 | Alcance | Só os sons do computador. A página do celular tem o próprio interruptor, e a Barra de IA segue muda |
+| Preferências abertas | A troca pelo botão entra no rascunho e no que conta como salvo, sem mexer no resto do rascunho. Fechar sem salvar não a desfaz |
 | Testes | Teste do componente: o clique muda `alerts.sound` e mantém o resto de `alerts`; teste da decisão de tocar com `sound` desligado; cenário de navegador com o botão e Preferências abertas |
 
 ### Aviso nativo no celular
@@ -738,7 +747,7 @@ Cada um tem uma recomendação. Nenhum bloqueia o passo 1.
 | M4A e AAC no som próprio | Ficar fora da 0.8.1. Embutir um decodificador de AAC no app pode exigir licença de patente, a conferir antes de aceitar | Aceitar só no macOS e no Windows, pelo decodificador do sistema, com a lista diferente no Linux |
 | Opus no som próprio | Ficar fora da 0.8.1 | Entrar junto, se a biblioteca escolhida já decodificar |
 | deb e rpm sem plugins de áudio | Conferir na ABA-16 se o app cai sem o `autoaudiosink` do sistema | Declarar os plugins de áudio como dependência dos pacotes |
-| Servidor deixado rodando em segundo plano | O segundo plano deixa de contar depois de 10 minutos abaixo de 1% de CPU e sem saída, e volta a contar se voltar a trabalhar | Contar até o servidor fechar, com aviso na dica do card |
+| Servidor deixado rodando em segundo plano | Decidido em 27/12/2026: servidor com porta aberta deixa de contar depois de 15 s quieto, trabalho comum depois de 10 minutos, e o descartado só volta no próximo turno | |
 | Comando em segundo plano num terminal sem agente | Ficar fora da ABA-23. Um terminal sem agente já mostra rodando pelo processo em primeiro plano | Contar os trabalhos do shell em segundo plano como rodando |
 | Mudo do computador também na página do celular | Ficar separado: cada aparelho decide o próprio som | O botão do computador silencia também a página do celular aberta nele |
 

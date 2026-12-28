@@ -81,7 +81,9 @@ O estado abaixo se refere à aplicação da decisão nesta linha, não à conclu
 | 083 | Proposta | QR do pareamento como link `https` que abre o app ou leva à loja; sem implementação; execução nas tarefas QRL do roadmap, especificação no documento 18 |
 | 084 | Proposta | Som quando um terminal termina fora da vista, com opção em Preferências; no protótipo, sem implementação no app; execução nas tarefas ABA-10 e ABA-11, especificação no documento 18 |
 | 085 | Proposta | Computador acordado enquanto um agente trabalha num terminal local; sem implementação; execução na tarefa ABA-20, especificação no documento 18 |
-| 086 | Proposta | Trabalho do agente em segundo plano conta como trabalhando; sem implementação; execução na tarefa ABA-23, alvo 0.9.0, especificação no documento 18 |
+| 086 | Implementado | Trabalho do agente em segundo plano conta como trabalhando; na 0.9.0, sem release; tarefa ABA-23, especificação no documento 18 |
+| 087 | Implementado | Executável do túnel ausente ou barrado diz o motivo e como resolver; na 0.9.0, sem release; tarefa SEG-1 |
+| 088 | Proposta | Assinatura do Windows pela SignPath Foundation no lugar do Azure; depende de inscrição e aceite; tarefa SEG-3 |
 
 ## 001 Nome Cialai
 
@@ -872,8 +874,36 @@ Data: 21/12/2026.
 
 Contexto: o agente pode fechar o turno e deixar trabalho rodando em segundo plano, como um shell, um subagente ou um comando longo. O Claude Code mostra isso como `done 18:12 · 1 shell still running`, e o arquivo de estado dele passa a dizer `idle`. O Cialai lê só esse arquivo, então mostra entregou, toca o som de entregue e solta a vigília da decisão 085 com o trabalho ainda rodando. O caso que motivou foi uma transcrição de 77 minutos deixada em segundo plano, que o card mostrava como entregue.
 
-Decisão: prevista para a 0.9.0 e ainda não implementada. Um terminal de agente com trabalho em segundo plano vivo fica no estado trabalhando, com o arco na borda do chip, mesmo com o turno fechado. Vale para o chip, a aba, a pílula do celular, o card, a ordem de urgência, a paleta, os sons e a vigília. Entregou só aparece quando o turno fechou e nada resta em segundo plano. Pede aprovação e erro seguem acima na ordem de urgência.
+Decisão: um terminal de agente com trabalho em segundo plano vivo fica no estado trabalhando, com o arco na borda do chip, mesmo com o turno fechado. Vale para o chip, a aba, a pílula do celular, o card, a ordem de urgência, a paleta, os sons e a vigília. Entregou só aparece quando o turno fechou e nada resta em segundo plano. Pede aprovação e erro seguem acima na ordem de urgência.
 
 Alternativas rejeitadas: uma marca própria para segundo plano, porque para quem olha o agente ainda está trabalhando e a forma de cada estado já foi fechada na ABA-17. Seguir só o arquivo de estado do agente, que é o defeito de hoje. Contar qualquer processo filho do agente, que prenderia o estado por causa dos servidores MCP abertos com a sessão.
 
-Consequência: o Rust passa a cruzar o turno do agente com a árvore de processos do terminal, que já mede para o CPU do card, e com o registro dos subagentes do Claude Code. Um servidor deixado rodando pelo agente não pode prender o estado nem a máquina para sempre, e a regra de descarte segue em aberto no documento 18. A tarefa é a ABA-23 do roadmap.
+Consequência: o Rust passa a cruzar o turno do agente com a árvore de processos do terminal, que já mede para o CPU do card, com o estado `shell` que o Claude Code passou a gravar e com o registro da conversa do Codex. Um servidor deixado rodando pelo agente não prende o estado nem a máquina: a regra de descarte foi fechada em 27/12/2026 e está no documento 18, junto do que foi medido em cada agente. A vigília da decisão 085 ganha um teto próprio de 4 horas para o segundo plano. A tarefa é a ABA-23 do roadmap.
+
+## 087 Executável do túnel barrado diz o motivo
+
+Data: 27/12/2026.
+
+Contexto: em 23/12/2026 um usuário com Windows 11 Pro e a 0.8.1 teve o `cialai-tunnel.exe` posto em quarentena pelo Microsoft Defender, com o nome `Trojan:Win32/Cloxer`. O QR deixou de ser gerado, a tela não dizia por quê e o registro recebeu 4.517 linhas iguais em três dias. Restaurar o arquivo resolveu. Os registros recebidos em 28/12/2026 mostram que o túnel rodava desde 21/12 quando foi morto, e que o SHA 256 anotado pelo Defender é o do executável publicado. O arquivo não foi trocado depois da publicação. Falso positivo continua sendo hipótese até a Microsoft responder.
+
+Decisão: o supervisor separa dois impedimentos da falha comum. `tunnel_missing` é o arquivo que sumiu, e `tunnel_blocked` é o arquivo que o sistema se recusa a abrir. O motivo aparece no lugar do QR e no painel de acesso, com os passos para restaurar no Windows e um botão que abre a Segurança do Windows. Um aviso curto sai na tela uma vez por bloqueio e outro quando a conexão volta. O registro recebe uma linha por mudança, não por tentativa. O arquivo ausente é procurado a cada 5 s, sem gastar o limite de reinícios, e o barrado é tentado a cada 30 s.
+
+Alternativas rejeitadas: criar uma exclusão no Defender pelo Cialai, porque um programa não deve se isentar do antivírus. Restaurar o arquivo sozinho a partir de uma cópia, que é o comportamento que um antivírus procura. Afirmar na tela que foi engano do antivírus, porque o Cialai não tem como saber.
+
+Consequência: o texto diz que o Windows pode ter bloqueado e manda restaurar só quem instalou pelo site oficial. Os executáveis em Go do Windows passam a trazer nome, empresa e versão, gerados no build por `tools/windows-version-resource.mjs`, para a pessoa reconhecer o arquivo no Histórico de proteção. O teste `a_quarantined_running_sidecar_warns_once_and_returns_when_restored` repete a sequência do relato e passou no macOS em 28/12/2026. No Windows 11 da máquina virtual, em 28/12/2026, com a 0.9.0 instalada, o processo foi morto e o arquivo tirado do lugar: o aviso entrou no lugar do QR, o botão abriu a Segurança do Windows, o registro ganhou uma linha e, com o arquivo de volta, o túnel subiu em 0,6 s e o QR apareceu na mesma janela. Com a execução proibida por permissão o aviso foi o mesmo, e o túnel voltou depois de liberado. Quem tirou o arquivo foi um roteiro de teste, não o Defender. A mudança avisa e recupera, mas não impede o Defender de acusar o arquivo.
+
+## 088 Assinatura do Windows pela SignPath Foundation
+
+Data: 27/12/2026.
+
+Contexto: o Windows sai sem Authenticode, e o pipeline só sabe assinar pelo Azure Trusted Signing, hoje Azure Artifact Signing. A documentação da Microsoft lista os países aceitos para certificado de confiança pública, e o Brasil não está entre eles. A região Brazil South aparece na lista de regiões, mas isso só define onde o recurso é criado. Nenhum segredo do Azure chegou a ser cadastrado.
+
+Decisão proposta: pedir a assinatura gratuita da SignPath Foundation para projetos de código aberto. O Cialai atende ao que os termos pedem: licença Apache 2.0, versões publicadas, manutenção ativa e build no GitHub Actions em máquina hospedada por eles.
+
+O que muda para quem instala: o Windows mostra SignPath Foundation como editor, e o nome Cialai aparece como produto. Quem quiser ver Ordinum como editor precisa comprar um certificado OV, com custo anual e validação da empresa.
+
+O que os termos exigem do projeto: página de política de assinatura ligada ao site e à página de download, com o crédito à SignPath, os papéis da equipe e a política de privacidade; autenticação em duas etapas para todos da equipe; aprovação manual de cada versão; `tor.exe` fora da assinatura, porque é binário de outro projeto.
+
+Limite conhecido: a assinatura ajuda na reputação do SmartScreen e identifica quem publicou, e não garante que um antivírus nunca acuse o arquivo. O pedido de revisão à Microsoft segue necessário a cada detecção.
+
+Consequência: a integração com o `release.yml` espera o aceite, porque os identificadores do projeto e o formato aceito para o instalador NSIS só se conhecem depois dele. O preparo está em [release-v1.md](../engenharia/release-v1.md) e a tarefa é a SEG-3 do roadmap.
