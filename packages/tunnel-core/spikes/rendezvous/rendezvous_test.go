@@ -412,6 +412,9 @@ func (direct *fakeDirect) Dial(ctx context.Context, candidates []Candidate) (Dir
 		return nil, ctx.Err()
 	case <-direct.network.serverPunched:
 	}
+	// The whole in-memory exchange fits inside one tick of the Windows clock,
+	// which would record a switch of zero. A real dial takes longer than this.
+	time.Sleep(20 * time.Millisecond)
 	clientConnection := &fakeConnection{candidate: candidates[0]}
 	serverConnection := &fakeConnection{candidate: direct.network.clientCandidates[0]}
 	select {
