@@ -114,11 +114,11 @@ Edite `Estado` para `VERIFICADO` somente depois de anexar evidência executada n
 
 ## Assinatura do Windows
 
-Decisão 088, tarefa SEG-3. Nada abaixo foi enviado ainda.
+Decisão 088, tarefa SEG-3. A política está pronta no site e a inscrição ainda não foi enviada.
 
-1. Publicar no site a política de assinatura, em inglês, ligada à página inicial e à de download. Ela traz a frase pedida pela SignPath, `Free code signing provided by SignPath.io, certificate by SignPath Foundation`, os papéis da equipe e a política de privacidade. A página só entra no ar com a inscrição, porque antes disso a frase não é verdade.
-2. Conferir a autenticação em duas etapas de todos com escrita no repositório.
-3. Enviar a inscrição em `https://signpath.org`. O formulário pede um responsável, então quem envia é o dono do projeto.
+1. Feito em 28/12/2026: política em `https://cialai.com.br/en/code-signing-policy`, também em português e espanhol, com link no rodapé do site e no cartão do Windows da página de downloads. Ela diz que a inscrição está em andamento e que os instaladores ainda saem sem assinatura. Ao sair a resposta, atualizar esse trecho.
+2. Pendente: autenticação em duas etapas na conta `focoamorim`, exigida pelos termos.
+3. Pendente: enviar a inscrição em `https://signpath.org/apply`. O formulário cria uma conta em nome do responsável, então quem envia é o dono do projeto. Ele pede nome e endereço do projeto, downloads, privacidade, resumo, descrição, prova de reputação, tipo de mantenedor e sistema de build.
 4. Com o aceite, perguntar ao suporte se o instalador NSIS aceita assinatura do conteúdo. A documentação confirma isso para MSI e ZIP e não cita NSIS. Sem esse suporte, os executáveis são assinados antes de empacotar e o instalador depois, em dois pedidos.
 5. Ligar `signpath/github-action-submit-signing-request` ao `release.yml`. A assinatura do atualizador precisa ser refeita depois, porque o arquivo muda.
 6. Deixar `tor.exe` e `tor-gencert.exe` fora do pedido. São binários do Tor Project, e os termos proíbem assinar binário de terceiros.

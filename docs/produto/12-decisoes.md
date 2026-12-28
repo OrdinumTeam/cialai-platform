@@ -83,7 +83,7 @@ O estado abaixo se refere à aplicação da decisão nesta linha, não à conclu
 | 085 | Proposta | Computador acordado enquanto um agente trabalha num terminal local; sem implementação; execução na tarefa ABA-20, especificação no documento 18 |
 | 086 | Implementado | Trabalho do agente em segundo plano conta como trabalhando; na 0.9.0, sem release; tarefa ABA-23, especificação no documento 18 |
 | 087 | Implementado | Executável do túnel ausente ou barrado diz o motivo e como resolver; na 0.9.0, sem release; tarefa SEG-1 |
-| 088 | Proposta | Assinatura do Windows pela SignPath Foundation no lugar do Azure; depende de inscrição e aceite; tarefa SEG-3 |
+| 088 | Preparado | Assinatura do Windows pela SignPath Foundation no lugar do Azure; aprovada em 28/12/2026, política no site, inscrição ainda não enviada; tarefa SEG-3 |
 
 ## 001 Nome Cialai
 
@@ -898,12 +898,14 @@ Data: 27/12/2026.
 
 Contexto: o Windows sai sem Authenticode, e o pipeline só sabe assinar pelo Azure Trusted Signing, hoje Azure Artifact Signing. A documentação da Microsoft lista os países aceitos para certificado de confiança pública, e o Brasil não está entre eles. A região Brazil South aparece na lista de regiões, mas isso só define onde o recurso é criado. Nenhum segredo do Azure chegou a ser cadastrado.
 
-Decisão proposta: pedir a assinatura gratuita da SignPath Foundation para projetos de código aberto. O Cialai atende ao que os termos pedem: licença Apache 2.0, versões publicadas, manutenção ativa e build no GitHub Actions em máquina hospedada por eles.
+Decisão, aprovada em 28/12/2026: pedir a assinatura gratuita da SignPath Foundation para projetos de código aberto. O Cialai atende ao que os termos pedem: licença Apache 2.0, versões publicadas, manutenção ativa e build no GitHub Actions em máquina hospedada por eles.
 
 O que muda para quem instala: o Windows mostra SignPath Foundation como editor, e o nome Cialai aparece como produto. Quem quiser ver Ordinum como editor precisa comprar um certificado OV, com custo anual e validação da empresa.
 
 O que os termos exigem do projeto: página de política de assinatura ligada ao site e à página de download, com o crédito à SignPath, os papéis da equipe e a política de privacidade; autenticação em duas etapas para todos da equipe; aprovação manual de cada versão; `tor.exe` fora da assinatura, porque é binário de outro projeto.
 
 Limite conhecido: a assinatura ajuda na reputação do SmartScreen e identifica quem publicou, e não garante que um antivírus nunca acuse o arquivo. O pedido de revisão à Microsoft segue necessário a cada detecção.
+
+Equipe declarada na política: `focoamorim` como responsável e aprovador, e `viniciusdiniz21` como segunda pessoa, autor e revisor. Em 28/12/2026 a equipe `demae` deixou de ter escrita neste repositório.
 
 Consequência: a integração com o `release.yml` espera o aceite, porque os identificadores do projeto e o formato aceito para o instalador NSIS só se conhecem depois dele. O preparo está em [release-v1.md](../engenharia/release-v1.md) e a tarefa é a SEG-3 do roadmap.
