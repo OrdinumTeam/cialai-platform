@@ -10,9 +10,10 @@
 //                                               check a downloaded binary against SHA256SUMS
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stageLocalTorResource } from './fetch-tor.mjs';
+import { versionSyso } from './windows-version-resource.mjs';
 
 export const TARGETS = Object.freeze({
   'aarch64-apple-darwin': { goos: 'darwin', goarch: 'arm64' },
@@ -71,24 +72,49 @@ export function goLdflags(goos) {
   return goos === 'windows' ? '-s -w -H=windowsgui' : '-s -w';
 }
 
-export function buildSidecar(triple) {
-  const { goos, goarch } = TARGETS[triple];
-  const output = `${OUTPUT_DIR}/${binaryName(triple)}`;
-  mkdirSync(OUTPUT_DIR, { recursive: true });
-  const result = spawnSync('go', ['build', '-trimpath', '-mod=readonly', `-ldflags=${goLdflags(goos)}`, '-o', output, './cmd/cialai-tunnel'], {
-    cwd: `${root}packages/tunnel-core`,
-    env: { ...process.env, CGO_ENABLED: '0', GOOS: goos, GOARCH: goarch },
-    stdio: 'inherit',
-  });
-  if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(`go build failed for ${triple}`);
-  if (goos === 'windows') {
-    const launcher = spawnSync('go', ['build', '-trimpath', '-mod=readonly', '-ldflags=-s -w', '-o', `${OUTPUT_DIR}/cialai-command-${triple}.exe`, './cmd/cialai-command'], {
+// Nome, empresa e versão que o Windows mostra nas Propriedades, no Gerenciador de Tarefas e no
+// Histórico de proteção.
+export const WINDOWS_IDENTITY = Object.freeze({
+  'cialai-tunnel': 'Cialai phone connection',
+  'cialai-command': 'Cialai terminal command',
+});
+
+export function windowsIdentity(command) {
+  const { version, bundle } = JSON.parse(readFileSync(`${root}apps/desktop/src-tauri/tauri.conf.json`, 'utf8'));
+  return {
+    version,
+    fileName: `${command}.exe`,
+    description: WINDOWS_IDENTITY[command],
+    product: 'Cialai',
+    company: 'Ordinum',
+    copyright: bundle.copyright,
+  };
+}
+
+function goBuild(command, { goos, goarch, ldflags, output }) {
+  // O linker do Go junta sozinho o `.syso` da pasta do pacote. Ele só existe durante o build.
+  const resource = goos === 'windows' ? `${root}packages/tunnel-core/cmd/${command}/rsrc_windows_${goarch}.syso` : null;
+  if (resource) writeFileSync(resource, versionSyso(windowsIdentity(command)));
+  try {
+    const result = spawnSync('go', ['build', '-trimpath', '-mod=readonly', `-ldflags=${ldflags}`, '-o', output, `./cmd/${command}`], {
       cwd: `${root}packages/tunnel-core`,
       env: { ...process.env, CGO_ENABLED: '0', GOOS: goos, GOARCH: goarch },
       stdio: 'inherit',
     });
-    if (launcher.status !== 0) throw new Error('Native Windows command build failed');
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(`go build of ${command} failed for ${goos} ${goarch}`);
+  } finally {
+    if (resource) rmSync(resource, { force: true });
+  }
+}
+
+export function buildSidecar(triple) {
+  const { goos, goarch } = TARGETS[triple];
+  const output = `${OUTPUT_DIR}/${binaryName(triple)}`;
+  mkdirSync(OUTPUT_DIR, { recursive: true });
+  goBuild('cialai-tunnel', { goos, goarch, ldflags: goLdflags(goos), output });
+  if (goos === 'windows') {
+    goBuild('cialai-command', { goos, goarch, ldflags: '-s -w', output: `${OUTPUT_DIR}/cialai-command-${triple}.exe` });
   }
   return { triple, output, bytes: statSync(output).size };
 }

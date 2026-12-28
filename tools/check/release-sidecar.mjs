@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { TARGETS, binaryName } from '../build-tunnel.mjs';
+import { TARGETS, WINDOWS_IDENTITY, binaryName, windowsIdentity } from '../build-tunnel.mjs';
 import { RUST_TRIPLE_TARGETS, resolveTorTarget } from '../fetch-tor.mjs';
+import { readVersionStrings, versionNumbers, versionSyso } from '../windows-version-resource.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (path) => readFileSync(`${root}${path}`, 'utf8');
@@ -19,6 +20,20 @@ const tauri = JSON.parse(read('apps/desktop/src-tauri/tauri.conf.json'));
 assert.deepEqual(tauri.bundle.externalBin, ['binaries/cialai-tunnel']);
 assert.match(read('apps/desktop/src-tauri/src/tunnel/supervisor.rs'), /"cialai-tunnel"/);
 assert.match(read('.gitignore'), /^apps\/desktop\/src-tauri\/binaries\/$/m);
+
+// Identidade dos executáveis Go do Windows: nome, empresa e a mesma versão do desktop.
+assert.deepEqual(versionNumbers('0.9.0-beta.1'), [0, 9, 0, 0]);
+assert.throws(() => versionNumbers('0.9'), /Invalid version/);
+assert.throws(() => versionNumbers('0.70000.0'), /out of range/);
+for (const command of Object.keys(WINDOWS_IDENTITY)) {
+  const identity = windowsIdentity(command);
+  assert.equal(identity.version, tauri.version);
+  assert.deepEqual(readVersionStrings(versionSyso(identity)), {
+    CompanyName: 'Ordinum', FileDescription: WINDOWS_IDENTITY[command], FileVersion: tauri.version, InternalName: command,
+    LegalCopyright: tauri.bundle.copyright, OriginalFilename: `${command}.exe`, ProductName: 'Cialai', ProductVersion: tauri.version,
+  });
+}
+assert.match(read('.gitignore'), /^packages\/tunnel-core\/cmd\/\*\/\*\.syso$/m);
 
 const release = read('.github/workflows/release.yml');
 assert.match(release, /tags: \["v\*"\]/);

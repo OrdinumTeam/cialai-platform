@@ -30,6 +30,7 @@ apps/desktop/src-tauri/gen/
 apps/desktop/src-tauri/resources/mobile/
 apps/desktop/src-tauri/resources/tor/
 packages/tunnel-core/build/
+packages/tunnel-core/cmd/*/*.syso
 packages/tunnel-core/cialai-tunnel
 .local/
 *.log
