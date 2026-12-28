@@ -10,6 +10,7 @@ data e onde cada arquivo está.
 
 | Versão | Data | Tag | Onde está |
 | --- | --- | --- | --- |
+| [0.9.0](0.9.0.md) | Em produção | `v0.9.0`, ainda não criada | Trabalho do agente em segundo plano, botão de mudo na barra do topo e aviso de bloqueio do antivírus no Windows; sai calada |
 | [0.8.1](0.8.1.md) | 21/12/2026 | `v0.8.1` | Mais sons e som próprio por aviso, estado do terminal pela forma na cor da sessão, uso do plano na aba e Preferências em abas; sai calada |
 | [0.8.0](0.8.0.md) | 21/12/2026 | `v0.8.0` | Abas na sessão com chips no card, som de aviso com a seção Avisos, QR de pareamento lido pela câmera e aprovação por código ligada; sai calada |
 | [0.7.3](0.7.3.md) | 09/12/2026 | `v0.7.3` | Cialai parado quase sem CPU, barras de atividade no compositor, leituras espaçadas sem uso, marca colorida nas boas-vindas e com respiro na lateral do Mac; sai calada |

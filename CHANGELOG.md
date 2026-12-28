@@ -74,6 +74,24 @@ The format follows Keep a Changelog, and the project intends to use Semantic Ver
 
 Version 1.0.0 has not been published. Signed installers, native mobile archives, physical device testing, store review and the external release gates remain pending.
 
+## 0.9.0 · Unreleased
+
+### Added
+
+* A mute button in the top bar, next to the theme button, switches the sound of every alert on the computer. It is the same switch as Sound in Preferences, so both always agree. It cuts a sound that is playing, keeps the volume and the choice of each alert, and stays after a restart
+* When the tunnel executable is missing or refused by the system, the pairing dialog and the access panel say so and how to fix it. On Windows they list the steps to restore the file from quarantine and open Windows Security. The connection comes back by itself once the file is there
+* The Go executables on Windows carry product name, company and version, so the file is recognizable in Protection history, in Properties and in Task Manager
+
+### Changed
+
+* Work an agent leaves running in the background counts as working. The arc, the delivered sound and the unseen mark wait for the end of a background shell in Claude Code or of a background command in Codex. A server left running stops counting after 15 s of quiet, and any other command after 10 minutes without CPU and output
+* The computer stays awake for up to 4 hours while a background command of an agent is alive, also without terminal output
+
+### Fixed
+
+* The state `shell`, written by recent versions of Claude Code when a turn closes with a background shell, no longer leaves the session without a state
+* A missing tunnel executable writes one line to `app.log` instead of one per attempt, and no longer hides its reason behind the restart limit
+
 ## 0.8.1 · 2026-12-21
 
 ### Added
