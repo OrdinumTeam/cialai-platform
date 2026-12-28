@@ -217,6 +217,29 @@ test('a rede caida e o motivo visivel seguem o retrato, com o erro do sidecar na
   assert.equal(networkFailed(applyNetStatus(initialTunnelSnapshot(), readyNet())), false, 'rede de pé não é problema');
 });
 
+// Visto no app do macOS em 28/12/2026: o quadro de vincular aberto durante o
+// bloqueio lia a rede do processo morto como pronta, a chamada do código falhava
+// e, com o túnel de volta, nada mudava para pedir outro.
+test('túnel que morreu deixa de valer como rede pronta até responder de novo', async () => {
+  const { applyNetStatus, applyStartFailure, directReady, initialTunnelSnapshot, reduceTunnelEvent, tunnelState } = await load();
+  const up = applyNetStatus(initialTunnelSnapshot(), readyNet({ state: 'ready', progress: 100, published: true }));
+  assert.equal(directReady(up), true);
+  const deaths = [{ state: 'restarting' }, { state: 'failed' }, { state: 'failed', code: 'tunnel_missing' }, { state: 'failed', code: 'tunnel_blocked' }, { state: 'stopped' }];
+  for (const data of deaths) {
+    const down = reduceTunnelEvent(up, { event: 'tunnel.state', data });
+    assert.equal(directReady(down), false, JSON.stringify(data));
+    assert.equal(down.tor, null, 'a reserva era do mesmo processo');
+    const running = reduceTunnelEvent(down, { event: 'tunnel.state', data: { state: 'running' } });
+    assert.equal(directReady(running), false, 'processo novo ainda sem rede');
+    const back = applyNetStatus(running, readyNet());
+    assert.equal(directReady(back), true, 'a volta é uma mudança que a tela enxerga');
+    assert.equal(tunnelState(back), 'reserve');
+  }
+  for (const state of ['starting', 'running']) assert.equal(directReady(reduceTunnelEvent(up, { event: 'tunnel.state', data: { state } })), true, state);
+  assert.equal(directReady(applyStartFailure(up, { code: 'tunnel_missing' })), false);
+  assert.equal(directReady(applyStartFailure(up, { code: 'net_busy' })), true, 'falha de uma chamada não derruba a rede de pé');
+});
+
 test('executável do túnel ausente ou barrado fica no retrato até a rede voltar', async () => {
   const { applyNetStatus, applyStartFailure, initialTunnelSnapshot, networkFailed, reduceTunnelEvent, tunnelState } = await load();
   assert.equal(initialTunnelSnapshot().obstacle, null);

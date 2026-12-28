@@ -194,13 +194,18 @@ export function applyNetStatus(snapshot, status) {
   return { ...snapshot, startup: 'started', net: tor ? { ...net, tor } : net, tor, obstacle: null };
 }
 
+// `net` e `tor` são do processo do sidecar e morrem com ele. Sem isto a tela
+// seguia lendo a rede do processo morto como pronta e não via a volta.
+const PROCESS_GONE = Object.freeze({ net: null, tor: null });
+const GONE_STATES = Object.freeze(['restarting', 'failed', 'stopped']);
+
 // `net.start` falhou na interface. O código diz se foi o executável, para o
 // aviso aparecer mesmo quando o evento do supervisor saiu antes dos ouvintes.
 // O limite de reinícios só repete um motivo que já era conhecido.
 export function applyStartFailure(snapshot, error) {
   const code = tunnelProblemCode(error);
   const obstacle = code === 'tunnel_restart_limit' ? snapshot.obstacle || null : obstacleOf(code);
-  return { ...snapshot, startup: 'failed', obstacle };
+  return { ...snapshot, ...(obstacle ? PROCESS_GONE : null), startup: 'failed', obstacle };
 }
 
 export function reduceTunnelEvent(snapshot, frame = {}) {
@@ -211,7 +216,8 @@ export function reduceTunnelEvent(snapshot, frame = {}) {
     return { ...snapshot, tor, net: snapshot.net ? { ...snapshot.net, tor } : snapshot.net };
   }
   if (frame.event === 'tunnel.state') {
-    return { ...snapshot, supervisor: data.state || snapshot.supervisor, obstacle: data.state === 'failed' ? obstacleOf(data.code) : null };
+    const gone = GONE_STATES.includes(data.state) ? PROCESS_GONE : null;
+    return { ...snapshot, ...gone, supervisor: data.state || snapshot.supervisor, obstacle: data.state === 'failed' ? obstacleOf(data.code) : null };
   }
   return snapshot;
 }
