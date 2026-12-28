@@ -83,7 +83,7 @@ O estado abaixo se refere à aplicação da decisão nesta linha, não à conclu
 | 085 | Proposta | Computador acordado enquanto um agente trabalha num terminal local; sem implementação; execução na tarefa ABA-20, especificação no documento 18 |
 | 086 | Implementado | Trabalho do agente em segundo plano conta como trabalhando; na 0.9.0, sem release; tarefa ABA-23, especificação no documento 18 |
 | 087 | Implementado | Executável do túnel ausente ou barrado diz o motivo e como resolver; na 0.9.0, sem release; tarefa SEG-1 |
-| 088 | Preparado | Assinatura do Windows pela SignPath Foundation no lugar do Azure; aprovada em 28/12/2026, política no site, inscrição ainda não enviada; tarefa SEG-3 |
+| 088 | Preparado | Assinatura do Windows pela SignPath Foundation no lugar do Azure; aprovada em 28/12/2026, política no site e inscrição enviada no mesmo dia, sem resposta ainda; tarefa SEG-3 |
 
 ## 001 Nome Cialai
 

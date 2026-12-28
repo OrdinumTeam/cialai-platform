@@ -25,7 +25,7 @@ Ela deve falhar enquanto houver uma linha `PENDENTE`, versões diferentes de `1.
 | --- | --- |
 | Chave do atualizador | Feito em 14/09/2026: par gerado fora do repositório, chave pública na configuração e chave privada com senha nos secrets do GitHub. Guardar a cópia offline |
 | Assinatura Apple | Disponibilizar Developer ID, notarização, App Store Connect e perfis do aplicativo |
-| Assinatura Windows | Enviar a inscrição na SignPath Foundation, pela decisão 088. O Azure não aceita empresa do Brasil |
+| Assinatura Windows | Aguardar a resposta da SignPath Foundation à inscrição de 28/12/2026, pela decisão 088. O Azure não aceita empresa do Brasil |
 | Assinatura Android | Disponibilizar o keystore de upload e a conta de serviço do Google Play fora do repositório |
 | Contas de loja | Criar ou confirmar os aplicativos, contratos, contatos, política publicada, faixa interna e grupos de teste |
 | Aparelhos e ambientes | Fornecer máquinas limpas dos três sistemas desktop, iPhone, Android e um Headscale de produção ou homologação |
@@ -114,11 +114,11 @@ Edite `Estado` para `VERIFICADO` somente depois de anexar evidência executada n
 
 ## Assinatura do Windows
 
-Decisão 088, tarefa SEG-3. A política está pronta no site e a inscrição ainda não foi enviada.
+Decisão 088, tarefa SEG-3. A política está no site e a inscrição foi enviada em 28/12/2026. Falta a resposta da SignPath.
 
 1. Feito em 28/12/2026: política em `https://cialai.com.br/en/code-signing-policy`, também em português e espanhol, com link no rodapé do site e no cartão do Windows da página de downloads. Ela diz que a inscrição está em andamento e que os instaladores ainda saem sem assinatura. Ao sair a resposta, atualizar esse trecho.
-2. Pendente: autenticação em duas etapas na conta `focoamorim`, exigida pelos termos.
-3. Pendente: enviar a inscrição em `https://signpath.org/apply`. O formulário cria uma conta em nome do responsável, então quem envia é o dono do projeto. Ele pede nome e endereço do projeto, downloads, privacidade, resumo, descrição, prova de reputação, tipo de mantenedor e sistema de build.
+2. Feito em 28/12/2026: autenticação em duas etapas ligada na conta `focoamorim`. A `viniciusdiniz21` já tinha.
+3. Feito em 28/12/2026: inscrição enviada pelo dono do projeto em `https://signpath.org/apply`. O site não informa prazo de resposta.
 4. Com o aceite, perguntar ao suporte se o instalador NSIS aceita assinatura do conteúdo. A documentação confirma isso para MSI e ZIP e não cita NSIS. Sem esse suporte, os executáveis são assinados antes de empacotar e o instalador depois, em dois pedidos.
 5. Ligar `signpath/github-action-submit-signing-request` ao `release.yml`. A assinatura do atualizador precisa ser refeita depois, porque o arquivo muda.
 6. Deixar `tor.exe` e `tor-gencert.exe` fora do pedido. São binários do Tor Project, e os termos proíbem assinar binário de terceiros.
